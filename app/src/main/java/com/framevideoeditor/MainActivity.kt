@@ -426,7 +426,7 @@ private fun FrameEditorScreen() {
                     if (bitmap != null) {
                         val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
                             .setBackgroundFrameAnchor((transform.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (transform.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
-                            .setScale((0.38f * transform.scale * (if (nullCreated) perspectiveScale(nullZ) else 1f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
+                            .setScale((0.38f * transform.scale * (if (nullCreated) perspectiveScale(nullZ) else 1f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (if (nullCreated) perspectiveScale(nullZ) else 1f)).coerceIn(0.08f, 0.9f))
                             .setRotationDegrees(transform.rotation + if (nullCreated) nullRotationZ else 0f)
                             .setAlphaScale(transform.opacity)
                             .build()
