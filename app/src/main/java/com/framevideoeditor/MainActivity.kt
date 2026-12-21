@@ -243,7 +243,8 @@ private fun FrameEditorScreen() {
             }
             mediaBuilder.build()
         }
-        val videoItems = finalClips.map { media ->
+        val videoItems = finalClips.mapIndexed { index, media ->
+            val clip = projectClips[index]
             val speedProvider = object : androidx.media3.common.audio.SpeedProvider {
                 override fun getSpeed(timeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
