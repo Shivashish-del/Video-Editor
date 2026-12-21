@@ -55,6 +55,17 @@ private data class Clip(val uri: Uri, val startMs: Long = 0L, val endMs: Long = 
     fun length() = (endMs - startMs).coerceAtLeast(0L)
 }
 
+private data class EditorSnapshot(
+    val clips: List<Clip>,
+    val selected: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val overlayText: String,
+    val musicUri: Uri?,
+    val musicVolume: Float,
+    val exportResolution: Int
+)
+
 class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +91,34 @@ private fun FrameEditorScreen() {
     var exportResolution by remember { mutableIntStateOf(1080) }
     var overlayText by remember { mutableStateOf("") }
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
+    val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
+    val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
+
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution)
+    fun rememberEdit() {
+        undoHistory.add(currentSnapshot())
+        if (undoHistory.size > 50) undoHistory.removeAt(0)
+        redoHistory.clear()
+    }
+    fun restoreSnapshot(snapshot: EditorSnapshot) {
+        clips = snapshot.clips
+        selected = snapshot.selected.coerceIn(0, (snapshot.clips.size - 1).coerceAtLeast(0))
+        startMs = snapshot.startMs
+        endMs = snapshot.endMs
+        overlayText = snapshot.overlayText
+        musicUri = snapshot.musicUri
+        musicVolume = snapshot.musicVolume
+        exportResolution = snapshot.exportResolution
+        val clip = clips.getOrNull(selected)
+        if (clip == null) {
+            player.clearMediaItems()
+        } else {
+            player.setMediaItem(MediaItem.fromUri(clip.uri))
+            player.prepare()
+            player.seekTo(startMs)
+            player.pause()
+        }
+    }
 
     val activeClip = clips.getOrNull(selected)
     val player = remember {
@@ -117,6 +156,7 @@ private fun FrameEditorScreen() {
                 try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             }
             val added = uris.map { Clip(it) }
+            rememberEdit()
             clips = clips + added
             if (clips.size == added.size) loadClip(0)
             Toast.makeText(context, "${uris.size} clip(s) added", Toast.LENGTH_SHORT).show()
@@ -124,6 +164,7 @@ private fun FrameEditorScreen() {
     }
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            rememberEdit()
             musicUri = uri
             try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         }
@@ -136,6 +177,7 @@ private fun FrameEditorScreen() {
             Toast.makeText(context, "End must be after start", Toast.LENGTH_SHORT).show()
             return
         }
+        rememberEdit()
         clips = clips.toMutableList().also { it[selected] = clip.copy(startMs = startMs, endMs = end) }
     }
 
@@ -147,12 +189,14 @@ private fun FrameEditorScreen() {
             return
         }
         val parts = listOf(clip.copy(endMs = positionMs), clip.copy(startMs = positionMs, endMs = end))
+        rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
         loadClip(selected)
     }
 
     fun moveClip(from: Int, to: Int) {
         if (to !in clips.indices) return
+        rememberEdit()
         clips = clips.toMutableList().also { val item = it.removeAt(from); it.add(to, item) }
         selected = to
         loadClip(to)
@@ -254,7 +298,12 @@ private fun FrameEditorScreen() {
                     Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+                    IconButton(onClick = { if (undoHistory.isNotEmpty()) { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) } }, enabled = undoHistory.isNotEmpty()) {
+                        Icon(Icons.Default.Undo, "Undo", tint = if (undoHistory.isNotEmpty()) Color.White else Color(0xFF555762))
+                    }
+                    IconButton(onClick = { if (redoHistory.isNotEmpty()) { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) } }, enabled = redoHistory.isNotEmpty()) {
+                        Icon(Icons.Default.Redo, "Redo", tint = if (redoHistory.isNotEmpty()) Color.White else Color(0xFF555762))
+                    }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("New project", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Saved locally", color = Color(0xFF858894), style = MaterialTheme.typography.labelSmall)
@@ -380,6 +429,7 @@ private fun FrameEditorScreen() {
                                             Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White, modifier = Modifier.size(17.dp))
                                         }
                                         IconButton(onClick = {
+                                            rememberEdit()
                                             clips = clips.toMutableList().also { it.removeAt(index) }
                                             if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
                                             else loadClip(selected.coerceAtMost(clips.lastIndex))
@@ -428,27 +478,31 @@ private fun FrameEditorScreen() {
                                 Text(if (musicUri == null) "No audio selected" else "Audio track added", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Text(if (musicUri == null) "Add audio" else "Change") }
-                            if (musicUri != null) IconButton(onClick = { musicUri = null }) { Icon(Icons.Default.Close, "Remove audio", tint = Color.White) }
+                            if (musicUri != null) IconButton(onClick = { rememberEdit(); musicUri = null }) { Icon(Icons.Default.Close, "Remove audio", tint = Color.White) }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Volume", color = Color(0xFFB9BBC4), modifier = Modifier.width(62.dp))
-                            Slider(value = musicVolume, onValueChange = { musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
+                            Slider(value = musicVolume, onValueChange = { if (kotlin.math.abs(it - musicVolume) > 0.08f) rememberEdit(); musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
                             Text("${(musicVolume * 100).toInt()}%", color = Color.White)
                         }
                     }
                     "Adjust" -> {
                         Text("Export resolution", color = Color.White, fontWeight = FontWeight.SemiBold)
                         SingleChoiceSegmentedButtonRow {
-                            SegmentedButton(selected = exportResolution == 720, onClick = { exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
-                            SegmentedButton(selected = exportResolution == 1080, onClick = { exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
+                            SegmentedButton(selected = exportResolution == 720, onClick = { rememberEdit(); exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
+                            SegmentedButton(selected = exportResolution == 1080, onClick = { rememberEdit(); exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
                         }
                     }
                     "Split" -> {
                         Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { startMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
-                            OutlinedButton(onClick = { endMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
+                            OutlinedButton(onClick = { rememberEdit(); startMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
+                            OutlinedButton(onClick = { rememberEdit(); endMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
                             OutlinedButton(onClick = { splitAtPlayhead() }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCut, null); Text("Split") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { rememberEdit(); startMs = 0L; endMs = durationMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Reset trim") }
+                            OutlinedButton(onClick = { if (activeClip != null) { rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, activeClip.copy()) } } }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCopy, null); Text("Duplicate") }
                         }
                     }
                     else -> {
