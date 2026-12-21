@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -886,14 +887,6 @@ private fun FrameEditorScreen() {
                         Text("Layer opacity · ${(selectedSticker.opacity * 100).toInt()}%", color = Color(0xFFB9BBC4))
                         Slider(value = selectedSticker.opacity, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(opacity = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = 0f..1f, enabled = stickerUris.isNotEmpty())
                         OutlinedButton(onClick = { rememberEdit(); stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = StickerTransform() } }, enabled = stickerUris.isNotEmpty()) { Text("Reset selected layer") }
-                        stickerUris.forEachIndexed { index, uri ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Image layer ${index + 1}", color = Color(0xFFB9BBC4), modifier = Modifier.weight(1f))
-                                IconButton(onClick = { rememberEdit(); stickerUris = stickerUris.toMutableList().also { it.removeAt(index) } }) {
-                                    Icon(Icons.Default.Delete, "Remove image layer", tint = Color(0xFFFF8A80))
-                                }
-                            }
-                        }
                     }
                     "Audio" -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
