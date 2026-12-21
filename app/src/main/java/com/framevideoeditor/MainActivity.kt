@@ -98,6 +98,8 @@ private fun FrameEditorScreen() {
     fun loadClip(index: Int) {
         val clip = clips.getOrNull(index) ?: return
         selected = index
+        durationMs = 0L
+        positionMs = clip.startMs
         player.setMediaItem(MediaItem.fromUri(clip.uri))
         player.prepare()
         player.pause()
@@ -155,8 +157,11 @@ private fun FrameEditorScreen() {
 
     fun exportProject() {
         if (clips.isEmpty() || exporting) return
-        saveClipRange()
-        val finalClips = clips.map { clip ->
+        val projectClips = clips.mapIndexed { index, clip ->
+            if (index == selected) clip.copy(startMs = startMs, endMs = endMs.takeIf { it > 0L } ?: durationMs)
+            else clip
+        }
+        val finalClips = projectClips.map { clip ->
             val mediaBuilder = MediaItem.Builder().setUri(clip.uri)
             if (clip.endMs > clip.startMs) {
                 mediaBuilder.setClippingConfiguration(
@@ -167,13 +172,7 @@ private fun FrameEditorScreen() {
                 )
             }
             val media = mediaBuilder.build()
-            val editedBuilder = EditedMediaItem.Builder(media)
-            if (overlayText.isNotBlank()) {
-                val text = SpannableString(overlayText)
-                text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                editedBuilder.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text))))))
-            }
-            editedBuilder.build()
+            EditedMediaItem.Builder(media).build()
         }
         val videoItems = finalClips.map { item ->
             val builder = EditedMediaItem.Builder(item)
@@ -190,8 +189,11 @@ private fun FrameEditorScreen() {
         val sequences = mutableListOf(videoSequence)
         musicUri?.let { uri ->
             val mixer = ChannelMixingAudioProcessor()
-            mixer.putChannelMixingMatrix(ChannelMixingMatrix(1, 1, floatArrayOf(musicVolume)))
-            mixer.putChannelMixingMatrix(ChannelMixingMatrix(2, 2, floatArrayOf(musicVolume, 0f, 0f, musicVolume)))
+            for (channels in 1..6) {
+                val coefficients = FloatArray(channels * channels)
+                for (channel in 0 until channels) coefficients[channel * channels + channel] = musicVolume
+                mixer.putChannelMixingMatrix(ChannelMixingMatrix(channels, channels, coefficients))
+            }
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setEffects(Effects(listOf(mixer), emptyList()))
                 .build()
