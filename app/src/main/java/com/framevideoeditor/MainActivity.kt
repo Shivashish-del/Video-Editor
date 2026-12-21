@@ -79,7 +79,6 @@ private fun FrameEditorScreen() {
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
 
     val activeClip = clips.getOrNull(selected)
-    val previewPlayer = player
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             addListener(object : Player.Listener {
@@ -93,6 +92,7 @@ private fun FrameEditorScreen() {
             })
         }
     }
+    val previewPlayer = player
     DisposableEffect(player) { onDispose { player.release() } }
 
     fun loadClip(index: Int) {
