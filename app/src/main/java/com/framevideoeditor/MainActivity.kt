@@ -72,6 +72,8 @@ import kotlinx.coroutines.delay
 
 private data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f)
 
+private fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
+
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
 private data class EffectKeyframe(val progress: Float, val x: Float, val y: Float, val scale: Float, val rotation: Float)
@@ -199,7 +201,7 @@ private fun FrameEditorScreen() {
     var nullX by remember { mutableFloatStateOf(0f) }
     var nullY by remember { mutableFloatStateOf(0f) }
     var nullZ by remember { mutableFloatStateOf(0f) }
-    var nullRotationZ by remember { mutableFloatStateOf(0f) }
+    var nullRotationZ by remember { mutableFloatStateOf(0f) }\n    var nullRotationX by remember { mutableFloatStateOf(0f) }\n    var nullRotationY by remember { mutableFloatStateOf(0f) }
     var stickerX by remember { mutableFloatStateOf(0f) }
     var stickerY by remember { mutableFloatStateOf(0f) }
     var stickerScale by remember { mutableFloatStateOf(1f) }
@@ -208,7 +210,7 @@ private fun FrameEditorScreen() {
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -960,7 +962,7 @@ private fun FrameEditorScreen() {
                             Button(onClick = {
                                 rememberEdit()
                                 nullCreated = !nullCreated
-                                if (!nullCreated) { nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f }
+                                if (!nullCreated) { nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f; nullRotationX = 0f; nullRotationY = 0f }
                             }) { Text(if (nullCreated) "Remove null" else "＋ Create null") }
                         }
                         if (nullCreated) {
@@ -972,7 +974,7 @@ private fun FrameEditorScreen() {
                             Slider(value = nullZ, onValueChange = { nullZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -1f..1f)
                             Text("Z rotation · ${nullRotationZ.toInt()}°", color = Color(0xFFB9BBC4))
                             Slider(value = nullRotationZ, onValueChange = { nullRotationZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f)
-                            OutlinedButton(onClick = { rememberEdit(); nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f }) { Text("Reset null transform") }
+                            OutlinedButton(onClick = { rememberEdit(); nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f; nullRotationX = 0f; nullRotationY = 0f }) { Text("Reset null transform") }
                         }
                     }
                     "Adjust" -> {
