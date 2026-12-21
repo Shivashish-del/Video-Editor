@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import androidx.compose.foundation.horizontalScroll
@@ -355,6 +356,8 @@ private fun FrameEditorScreen() {
     }
 
     var activeTool by remember { mutableStateOf("Media") }
+    var draggingClipIndex by remember { mutableIntStateOf(-1) }
+    var timelineDragOffset by remember { mutableFloatStateOf(0f) }
 
     Scaffold(
         containerColor = Color(0xFF08090D),
@@ -505,6 +508,30 @@ private fun FrameEditorScreen() {
                         clips.forEachIndexed { index, clip ->
                             Surface(
                                 onClick = { loadClip(index) },
+                                modifier = Modifier
+                                    .graphicsLayer { translationX = if (draggingClipIndex == index) timelineDragOffset else 0f }
+                                    .pointerInput(index, clips.size) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggingClipIndex = index
+                                                timelineDragOffset = 0f
+                                            },
+                                            onDragEnd = {
+                                                val step = (timelineDragOffset / (113.dp.toPx())).roundToInt()
+                                                timelineDragOffset = 0f
+                                                draggingClipIndex = -1
+                                                if (step != 0) moveClip(index, (index + step).coerceIn(clips.indices))
+                                            },
+                                            onDragCancel = {
+                                                timelineDragOffset = 0f
+                                                draggingClipIndex = -1
+                                            },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                timelineDragOffset += amount.x
+                                            }
+                                        )
+                                    },
                                 color = if (index == selected) Color(0xFF1C3C39) else Color(0xFF292B33),
                                 shape = RoundedCornerShape(5.dp),
                                 border = if (index == selected) androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF35D8C4)) else null
