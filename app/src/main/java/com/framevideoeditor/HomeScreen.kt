@@ -22,7 +22,7 @@ fun EditorRoot() {
     var open by remember { mutableStateOf(false) }
     if (open) {
         Column {
-            SmallTopAppBar(title = { Text("Editor") }, navigationIcon = { IconButton(onClick = { open = false }) { Icon(Icons.Default.ArrowBack, "Back") } })
+            TopAppBar(title = { Text("Editor") }, navigationIcon = { IconButton(onClick = { open = false }) { Icon(Icons.Default.ArrowBack, "Back") } })
             Box(Modifier.weight(1f)) { FrameEditorScreen() }
         }
     } else {

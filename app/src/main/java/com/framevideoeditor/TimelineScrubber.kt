@@ -45,6 +45,11 @@ fun TimelineScrubber(
             drawLine(Color(0xFFFFD166), Offset(startX, 0f), Offset(startX, size.height), 7f)
             drawLine(Color(0xFFFFD166), Offset(endX, 0f), Offset(endX, size.height), 7f)
         }
-        Text(formatTime(positionMs) + " / " + formatTime(durationMs), color = Color.White, modifier = Modifier.padding(8.dp))
+        Text(formatTimelineTime(positionMs) + " / " + formatTimelineTime(durationMs), color = Color.White, modifier = Modifier.padding(8.dp))
     }
+}
+
+private fun formatTimelineTime(ms: Long): String {
+    val totalSeconds = ms.coerceAtLeast(0L) / 1000L
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
