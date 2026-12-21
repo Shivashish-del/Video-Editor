@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorRoot() {
     val context = androidx.compose.ui.platform.LocalContext.current
