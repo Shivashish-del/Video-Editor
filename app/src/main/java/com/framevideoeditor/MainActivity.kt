@@ -337,15 +337,20 @@ private fun FrameEditorScreen() {
         }
     }
 
-    fun saveClipRange() {
+    fun saveClipRange(newStart: Long = startMs, newEnd: Long = if (endMs > 0) endMs else durationMs) {
         val clip = clips.getOrNull(selected) ?: return
-        val end = if (endMs > 0) endMs else durationMs
-        if (end <= startMs) {
-            Toast.makeText(context, "End must be after start", Toast.LENGTH_SHORT).show()
+        val sourceEnd = if (durationMs > 0) durationMs else newEnd
+        if (newStart < 0L || newEnd <= newStart || newEnd > sourceEnd) {
+            Toast.makeText(context, "Choose a valid range inside the clip", Toast.LENGTH_SHORT).show()
             return
         }
         rememberEdit()
-        clips = clips.toMutableList().also { it[selected] = clip.copy(startMs = startMs, endMs = end) }
+        startMs = newStart
+        endMs = newEnd
+        positionMs = newStart
+        clips = clips.toMutableList().also { it[selected] = clip.copy(startMs = newStart, endMs = newEnd) }
+        player.seekTo(newStart)
+        Toast.makeText(context, "Trim applied", Toast.LENGTH_SHORT).show()
     }
 
     fun splitAtPlayhead() {
@@ -541,7 +546,7 @@ private fun FrameEditorScreen() {
                         contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
                         shape = RoundedCornerShape(7.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24D5C0), contentColor = Color(0xFF07110F))
-                    ) { Text(if (exporting) "..." else "Export", fontWeight = FontWeight.Bold) }
+                    ) { Text(if (exporting) "${exportProgress.toInt()}%" else "Export", fontWeight = FontWeight.Bold) }
                 }
             }
         },
@@ -567,11 +572,14 @@ private fun FrameEditorScreen() {
                         }
                     }
                     Tool(Icons.Default.VideoLibrary, "Media", { videoPicker.launch(arrayOf("video/*")) })
+                    Tool(Icons.Default.ContentCut, "Trim", { activeTool = "Edit" }, activeClip != null)
                     Tool(Icons.Default.ContentCut, "Split", { splitAtPlayhead() }, activeClip != null)
                     Tool(Icons.Default.MusicNote, "Audio", { musicPicker.launch(arrayOf("audio/*")) })
                     Tool(Icons.Default.TextFields, "Text", { }, activeClip != null)
                     Tool(Icons.Default.AddPhotoAlternate, "Stickers", { stickerPicker.launch(arrayOf("image/*")) }, activeClip != null)
-                    Tool(Icons.Default.Tune, "Adjust", { }, activeClip != null)
+                    Tool(Icons.Default.Tune, "Effects", { }, activeClip != null)
+                    Tool(Icons.Default.VolumeUp, "Volume", { activeTool = "Audio" }, activeClip != null)
+                    Tool(Icons.Default.AutoAwesome, "Animate", { activeTool = "Text" }, activeClip != null)
                     Tool(Icons.Default.Layers, "3D/Null", { }, activeClip != null)
                 }
             }
@@ -1061,12 +1069,12 @@ private fun FrameEditorScreen() {
                     "Split" -> {
                         Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { rememberEdit(); startMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
-                            OutlinedButton(onClick = { rememberEdit(); endMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
+                            OutlinedButton(onClick = { saveClipRange(positionMs, endMs.takeIf { it > positionMs } ?: durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
+                            OutlinedButton(onClick = { saveClipRange(startMs, positionMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
                             OutlinedButton(onClick = { splitAtPlayhead() }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCut, null); Text("Split") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { rememberEdit(); startMs = 0L; endMs = durationMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Reset trim") }
+                            OutlinedButton(onClick = { saveClipRange(0L, durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Reset trim") }
                             OutlinedButton(onClick = { if (activeClip != null) { rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, activeClip.copy()) } } }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCopy, null); Text("Duplicate") }
                         }
                     }
