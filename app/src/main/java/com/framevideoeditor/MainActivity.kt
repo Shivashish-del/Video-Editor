@@ -575,12 +575,13 @@ private fun FrameEditorScreen() {
         ) {
             // Large, centered portrait preview like a mobile editing workspace.
             Box(
-                Modifier.fillMaxWidth().height(264.dp).background(Color(0xFF08090D)),
+                Modifier.fillMaxWidth().height(220.dp).background(Color(0xFF08090D)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    Modifier.height(242.dp).aspectRatio(9f / 16f)
-                        .background(Color(0xFF020204), RoundedCornerShape(3.dp)),
+                    Modifier.height(200.dp).aspectRatio(9f / 16f)
+                        .background(Color(0xFF020204), RoundedCornerShape(4.dp))
+                        .border(1.dp, Color(0xFF30333D), RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (activeClip != null) {
