@@ -508,18 +508,23 @@ private fun FrameEditorScreen() {
             }
         },
         bottomBar = {
-            Surface(color = Color(0xFF111217), tonalElevation = 5.dp) {
+            Surface(color = Color(0xFF101116), tonalElevation = 8.dp, shadowElevation = 14.dp) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 3.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     @Composable fun Tool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit, enabled: Boolean = true) {
                         val chosen = activeTool == label
-                        TextButton(onClick = { activeTool = label; action() }, enabled = enabled, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Icon(icon, null, tint = if (chosen) Color(0xFF35D8C4) else Color(0xFFE2E3E8), modifier = Modifier.size(22.dp))
-                                Text(label, color = if (chosen) Color(0xFF35D8C4) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                        Surface(
+                            color = if (chosen) Color(0xFF203B39) else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            TextButton(onClick = { activeTool = label; action() }, enabled = enabled, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.widthIn(min = 42.dp)) {
+                                    Icon(icon, null, tint = if (chosen) Color(0xFF42E5CF) else Color(0xFFE2E3E8), modifier = Modifier.size(21.dp))
+                                    Text(label, color = if (chosen) Color(0xFF42E5CF) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -635,11 +640,11 @@ private fun FrameEditorScreen() {
 
             // Multi-clip timeline.
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF14151B)).padding(top = 12.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Timeline", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.weight(1f))
                     Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                     IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
@@ -680,11 +685,11 @@ private fun FrameEditorScreen() {
                                             }
                                         )
                                     },
-                                color = if (index == selected) Color(0xFF1C3C39) else Color(0xFF292B33),
+                                color = if (index == selected) Color(0xFF173B38) else Color(0xFF24262E),
                                 shape = RoundedCornerShape(5.dp),
-                                border = if (index == selected) androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF35D8C4)) else null
+                                border = if (index == selected) androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF42E5CF)) else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343742))
                             ) {
-                                Column(Modifier.width(108.dp).height(76.dp).padding(6.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.width(116.dp).height(82.dp).padding(7.dp), verticalArrangement = Arrangement.SpaceBetween) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.Movie, null, tint = Color(0xFFB9BBC4), modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -728,7 +733,10 @@ private fun FrameEditorScreen() {
 
             // Contextual editing panel, kept compact beneath the timeline.
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF0D0E13)).padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF12141A), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .border(1.dp, Color(0xFF252832), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (activeTool) {
