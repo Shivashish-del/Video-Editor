@@ -1,30 +1,26 @@
 # Frame Video Editor
 
-A dark-themed, offline-first Android video editor built with Kotlin, Jetpack Compose, and AndroidX Media3.
+Kotlin + Jetpack Compose + AndroidX Media3 offline video editor.
 
-## Current implementation
+## Current status
 
-- Import a video through Android's system document picker.
-- Preview with ExoPlayer (play/pause and seek).
-- Choose trim start and end points.
-- Export the selected range as MP4 with Media3 Transformer.
-- Save the exported MP4 to Movies/FrameEditor.
+Stage 1 foundation is in place. The editor includes the CapCut-style workspace, multi-clip timeline, trim and split operations, text and image layers, audio controls, speed, adjustment tools, undo/redo and Media3 export.
+
+The domain model represents projects, canvas settings, multi-track timelines, clips, keyframes and an empty effects registry. Effects are intentionally excluded from this phase.
 
 ## Build
 
-The GitHub Actions workflow at `.github/workflows/android.yml` builds a debug APK on pushes to `main` and uploads it as the `Frame-Video-Editor-debug` artifact.
-
-To build locally, use JDK 17, Gradle 8.9, and Android SDK platform 35:
-
-```bash
-gradle :app:assembleDebug
+Run:
+```
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-## Planned work
+The GitHub Actions workflow produces Frame-Video-Editor-debug under the Actions run artifacts.
 
-Split/delete sections, multi-clip merge and reordering, text overlays, background music and volume controls, export resolution selection, and export progress reporting are not implemented yet.
+## Next stages
 
-This is an early development build, not a release-ready editor. Device testing is still required.
-
-
-Build validation: Media3 export and timeline implementation update.
+1. Project home screen with persistent Room metadata and crash recovery
+2. Multi-track timeline gestures, edge handles and snapping
+3. Audio, transform, masks and keyframe editing
+4. Captions, stickers, adjustments and canvas tools
+5. Export settings, proxies, performance and polish
