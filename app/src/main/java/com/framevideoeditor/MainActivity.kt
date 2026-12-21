@@ -56,7 +56,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.*
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.OverlaySettings
+import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Presentation
@@ -389,7 +389,7 @@ private fun FrameEditorScreen() {
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val textOverlay = object : TextOverlay() {
                     override fun getText(presentationTimeUs: Long): SpannableString = text
-                    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.effect.OverlaySettings {
+                    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
                         val progress = (presentationTimeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
                         val key = interpolateEffect(effectKeyframes, progress)
                         val scale = (key.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
