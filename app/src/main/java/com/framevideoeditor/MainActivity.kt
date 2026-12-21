@@ -47,6 +47,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.RgbFilter
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -66,7 +67,8 @@ private data class EditorSnapshot(
     val musicVolume: Float,
     val exportResolution: Int,
     val rotationDegrees: Int,
-    val removeOriginalAudio: Boolean
+    val removeOriginalAudio: Boolean,
+    val filterPreset: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -96,10 +98,11 @@ private fun FrameEditorScreen() {
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var removeOriginalAudio by remember { mutableStateOf(false) }
+    var filterPreset by remember { mutableStateOf("None") }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -133,6 +136,7 @@ private fun FrameEditorScreen() {
         exportResolution = snapshot.exportResolution
         rotationDegrees = snapshot.rotationDegrees
         removeOriginalAudio = snapshot.removeOriginalAudio
+        filterPreset = snapshot.filterPreset
         val clip = clips.getOrNull(selected)
         if (clip == null) {
             player.clearMediaItems()
@@ -234,6 +238,19 @@ private fun FrameEditorScreen() {
             effects.add(Presentation.createForHeight(exportResolution))
             if (rotationDegrees != 0) {
                 effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
+            }
+            when (filterPreset) {
+                "B&W" -> effects.add(RgbFilter.createGrayscaleFilter())
+                "Negative" -> effects.add(RgbFilter.createInvertedFilter())
+                "Sepia" -> {
+                    val sepiaMatrix = floatArrayOf(
+                        0.393f, 0.349f, 0.272f, 0f,
+                        0.769f, 0.686f, 0.534f, 0f,
+                        0.189f, 0.168f, 0.131f, 0f,
+                        0f, 0f, 0f, 1f
+                    )
+                    effects.add(androidx.media3.effect.RgbMatrix { _, _ -> sepiaMatrix })
+                }
             }
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
@@ -502,7 +519,13 @@ private fun FrameEditorScreen() {
                         }
                     }
                     "Adjust" -> {
-                        Text("Transform & export", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Transform & filters", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Color filter", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("None", "B&W", "Sepia", "Negative").forEach { preset ->
+                                FilterChip(selected = filterPreset == preset, onClick = { rememberEdit(); filterPreset = preset }, label = { Text(preset) })
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Rotation", color = Color(0xFFB9BBC4))
