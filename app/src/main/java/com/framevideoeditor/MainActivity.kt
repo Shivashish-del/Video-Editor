@@ -443,7 +443,7 @@ private fun FrameEditorScreen() {
                                             scaleX = depthScale
                                             scaleY = depthScale
                                             rotationZ = if (nullCreated) nullRotationZ else 0f
-                                            translationZ = if (nullCreated) nullZ * 300f else 0f
+                                            shadowElevation = if (nullCreated) kotlin.math.abs(nullZ) * 24f else 0f
                                         }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
                                         .padding(horizontal = 5.dp, vertical = 3.dp)
