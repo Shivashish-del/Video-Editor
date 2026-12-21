@@ -31,7 +31,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -39,6 +42,9 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.*
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
+import androidx.media3.effect.Presentation
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
 
@@ -67,10 +73,13 @@ private fun FrameEditorScreen() {
     var endMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableFloatStateOf(0f) }
+    var exportResolution by remember { mutableIntStateOf(1080) }
     var overlayText by remember { mutableStateOf("") }
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
 
     val activeClip = clips.getOrNull(selected)
+    val previewPlayer = player
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             addListener(object : Player.Listener {
@@ -166,17 +175,34 @@ private fun FrameEditorScreen() {
             }
             editedBuilder.build()
         }
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(finalClips)
+        val videoItems = finalClips.map { item ->
+            val builder = EditedMediaItem.Builder(item)
+            val effects = mutableListOf<androidx.media3.common.Effect>()
+            effects.add(Presentation.createForHeight(exportResolution))
+            if (overlayText.isNotBlank()) {
+                val text = SpannableString(overlayText)
+                text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                effects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text))))
+            }
+            builder.setEffects(Effects(emptyList(), effects)).build()
+        }
+        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
         val sequences = mutableListOf(videoSequence)
         musicUri?.let { uri ->
-            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri)).build()
+            val mixer = ChannelMixingAudioProcessor()
+            mixer.putChannelMixingMatrix(ChannelMixingMatrix(1, 1, floatArrayOf(musicVolume)))
+            mixer.putChannelMixingMatrix(ChannelMixingMatrix(2, 2, floatArrayOf(musicVolume, 0f, 0f, musicVolume)))
+            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
+                .setEffects(Effects(listOf(mixer), emptyList()))
+                .build()
             sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)).buildUpon().setIsLooping(true).build())
         }
-        val composition = Composition.Builder(sequences).build()
+        val composition = androidx.media3.transformer.Composition.Builder(sequences).build()
         exporting = true
+        exportProgress = 0f
         val output = File(context.cacheDir, "frame_export_${System.currentTimeMillis()}.mp4")
         val transformer = Transformer.Builder(context).addListener(object : Transformer.Listener {
-            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+            override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
                 try {
                     val values = ContentValues().apply {
                         put(MediaStore.Video.Media.DISPLAY_NAME, "FrameEditor_${System.currentTimeMillis()}.mp4")
@@ -194,12 +220,24 @@ private fun FrameEditorScreen() {
                 } catch (e: Exception) { Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show() }
                 finally { exporting = false }
             }
-            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+            override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
                 exporting = false
                 Toast.makeText(context, "Export failed: ${exportException.message}", Toast.LENGTH_LONG).show()
             }
         }).build()
         transformer.start(composition, output.absolutePath)
+        val progressHolder = ProgressHolder()
+        val handler = Handler(Looper.getMainLooper())
+        val pollProgress = object : Runnable {
+            override fun run() {
+                if (!exporting) return
+                if (transformer.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    exportProgress = (progressHolder.progress / 100f).coerceIn(0f, 1f)
+                }
+                handler.postDelayed(this, 300)
+            }
+        }
+        handler.post(pollProgress)
     }
 
     Scaffold(
@@ -209,7 +247,7 @@ private fun FrameEditorScreen() {
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth().weight(0.9f).background(Color(0xFF050609), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                if (activeClip != null) AndroidView(factory = { PlayerView(it).apply { player = this@FrameEditorScreen.run { player }; useController = false } }, modifier = Modifier.fillMaxSize())
+                if (activeClip != null) AndroidView(factory = { PlayerView(it).apply { player = previewPlayer; useController = false } }, modifier = Modifier.fillMaxSize())
                 else Text("Import one or more videos to begin", color = Color.LightGray)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -249,10 +287,22 @@ private fun FrameEditorScreen() {
                 OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Icon(Icons.Default.MusicNote, null); Text(if (musicUri == null) "Choose audio" else "Change audio") }
                 if (musicUri != null) IconButton(onClick = { musicUri = null }) { Icon(Icons.Default.Close, "Remove music", tint = Color.White) }
             }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Export size", color = Color.White)
+                SegmentedButtonRow {
+                    SegmentedButton(selected = exportResolution == 720, onClick = { exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
+                    SegmentedButton(selected = exportResolution == 1080, onClick = { exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Music volume", color = Color.White, modifier = Modifier.width(104.dp))
+                Slider(value = musicVolume, onValueChange = { musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
+                Text("${(musicVolume * 100).toInt()}%", color = Color.White)
+            }
             Button(onClick = { exportProject() }, enabled = clips.isNotEmpty() && !exporting, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.SaveAlt, null); Text(if (exporting) " Exporting…" else " Export merged MP4")
             }
-            if (exporting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (exporting) LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth())
             Text("Offline editing • No account • No watermark", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         }
     }
