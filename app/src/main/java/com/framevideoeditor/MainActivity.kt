@@ -69,6 +69,20 @@ import kotlinx.coroutines.delay
 
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
+private data class EffectKeyframe(val progress: Float, val x: Float, val y: Float, val scale: Float, val rotation: Float)
+
+private fun interpolateEffect(points: List<EffectKeyframe>, progress: Float): EffectKeyframe {
+    if (points.isEmpty()) return EffectKeyframe(progress, 0f, 0f, 1f, 0f)
+    val sorted = points.sortedBy { it.progress }
+    if (progress <= sorted.first().progress) return sorted.first()
+    if (progress >= sorted.last().progress) return sorted.last()
+    val right = sorted.indexOfFirst { it.progress >= progress }.coerceAtLeast(1)
+    val a = sorted[right - 1]
+    val b = sorted[right]
+    val t = ((progress - a.progress) / (b.progress - a.progress).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
+    return EffectKeyframe(progress, a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t, a.scale + (b.scale-a.scale)*t, a.rotation + (b.rotation-a.rotation)*t)
+}
+
 private data class Clip(val uri: Uri, val startMs: Long = 0L, val endMs: Long = 0L, val speed: Float = 1f, val speedPoints: List<SpeedPoint> = emptyList()) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -108,7 +122,8 @@ private data class EditorSnapshot(
     val stickerX: Float,
     val stickerY: Float,
     val stickerScale: Float,
-    val stickerRotation: Float
+    val stickerRotation: Float,
+    val effectKeyframes: List<EffectKeyframe>
 )
 
 class MainActivity : ComponentActivity() {
@@ -151,16 +166,19 @@ private fun FrameEditorScreen() {
     var stickerY by remember { mutableFloatStateOf(0f) }
     var stickerScale by remember { mutableFloatStateOf(1f) }
     var stickerRotation by remember { mutableFloatStateOf(0f) }
+    var effectKeyframes by remember { mutableStateOf(listOf<EffectKeyframe>()) }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, stickerX, stickerY, stickerScale, stickerRotation)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
         redoHistory.clear()
     }
     val activeClip = clips.getOrNull(selected)
+    val effectProgress = ((positionMs - startMs).toFloat() / ((endMs.takeIf { it > startMs } ?: durationMs) - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    val animatedEffect = interpolateEffect(effectKeyframes, effectProgress)
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             addListener(object : Player.Listener {
@@ -211,6 +229,7 @@ private fun FrameEditorScreen() {
         stickerY = snapshot.stickerY
         stickerScale = snapshot.stickerScale
         stickerRotation = snapshot.stickerRotation
+        effectKeyframes = snapshot.effectKeyframes
         player.setPlaybackSpeed(clips.getOrNull(selected)?.speed ?: 1f)
         val clip = clips.getOrNull(selected)
         if (clip == null) {
@@ -362,12 +381,20 @@ private fun FrameEditorScreen() {
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val textSettings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor((overlayX + if (nullCreated) nullX else 0f).coerceIn(-0.85f, 0.85f), (overlayY + if (nullCreated) nullY else 0f).coerceIn(-0.85f, 0.85f))
-                    .setRotationDegrees(if (nullCreated) nullRotationZ else 0f)
-                    .setScale((1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f), (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f))
-                    .build()
-                visualOverlays.add(TextOverlay.createStaticTextOverlay(text, textSettings))
+                val textOverlay = object : TextOverlay() {
+                    override fun getText(presentationTimeUs: Long): SpannableString = text
+                    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.effect.OverlaySettings {
+                        val progress = (presentationTimeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
+                        val key = interpolateEffect(effectKeyframes, progress)
+                        val scale = (key.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
+                        return androidx.media3.effect.StaticOverlaySettings.Builder()
+                            .setBackgroundFrameAnchor((overlayX + key.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (overlayY + key.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
+                            .setRotationDegrees(key.rotation + if (nullCreated) nullRotationZ else 0f)
+                            .setScale(scale, scale)
+                            .build()
+                    }
+                }
+                visualOverlays.add(textOverlay)
             }
             if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             builder.setEffects(Effects(emptyList(), effects)).build()
@@ -540,7 +567,7 @@ private fun FrameEditorScreen() {
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .offset(x = ((overlayX + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((overlayY + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
+                                        .offset(x = ((overlayX + animatedEffect.x + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((overlayY + animatedEffect.y + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
                                         .graphicsLayer {
                                             val depthScale = (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f)
                                             scaleX = depthScale
@@ -685,7 +712,51 @@ private fun FrameEditorScreen() {
             ) {
                 when (activeTool) {
                     "Text" -> {
-                        Text("Text overlay", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Text overlay · keyframe graph", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Add transform keyframes at the playhead. Position, scale and rotation interpolate in preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Canvas(Modifier.fillMaxWidth().height(96.dp).background(Color(0xFF171920), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                            val w = size.width
+                            val h = size.height
+                            for (i in 0..4) drawLine(Color(0xFF343742), Offset(0f, h - i / 4f * h), Offset(w, h - i / 4f * h), 1f)
+                            val points = effectKeyframes.sortedBy { it.progress }
+                            if (points.isNotEmpty()) {
+                                val path = Path()
+                                points.forEachIndexed { i, point ->
+                                    val x = point.progress * w
+                                    val y = h - ((point.scale - 0.2f) / 2.3f).coerceIn(0f, 1f) * h
+                                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                    drawCircle(Color(0xFF35D8C4), 5.dp.toPx(), Offset(x, y))
+                                }
+                                drawPath(path, Color(0xFF35D8C4), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                rememberEdit()
+                                val point = EffectKeyframe(effectProgress, overlayX, overlayY, animatedEffect.scale, animatedEffect.rotation)
+                                effectKeyframes = (effectKeyframes.filterNot { kotlin.math.abs(it.progress - effectProgress) < 0.015f } + point).sortedBy { it.progress }
+                            }, enabled = activeClip != null) { Text("＋ Add keyframe") }
+                            OutlinedButton(onClick = { rememberEdit(); effectKeyframes = emptyList() }, enabled = effectKeyframes.isNotEmpty()) { Text("Clear keys") }
+                        }
+                        Text(effectKeyframes.size.toString() + " keyframe(s) · " + (effectProgress * 100).toInt() + "% through clip", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                        Text("Scale · " + (animatedEffect.scale * 100).toInt() + "%", color = Color(0xFFB9BBC4))
+                        Slider(value = animatedEffect.scale, onValueChange = { value ->
+                            val point = EffectKeyframe(effectProgress, overlayX, overlayY, value, animatedEffect.rotation)
+                            effectKeyframes = (effectKeyframes.filterNot { kotlin.math.abs(it.progress - effectProgress) < 0.015f } + point).sortedBy { it.progress }
+                        }, valueRange = 0.2f..2.5f)
+                        Text("Rotation · " + animatedEffect.rotation.toInt() + "°", color = Color(0xFFB9BBC4))
+                        Slider(value = animatedEffect.rotation, onValueChange = { value ->
+                            val point = EffectKeyframe(effectProgress, overlayX, overlayY, animatedEffect.scale, value)
+                            effectKeyframes = (effectKeyframes.filterNot { kotlin.math.abs(it.progress - effectProgress) < 0.015f } + point).sortedBy { it.progress }
+                        }, valueRange = -180f..180f)
+                        OutlinedTextField(value = overlayText, onValueChange = { rememberEdit(); overlayText = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Type your text") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+                        Text("Drag the text directly on the preview to move it.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.45f }) { Text("Top") }
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0f }) { Text("Center") }
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.55f }) { Text("Bottom") }
+                        }
+                    }
                         OutlinedTextField(
                             value = overlayText, onValueChange = { rememberEdit(); overlayText = it },
                             modifier = Modifier.fillMaxWidth(), singleLine = true,
