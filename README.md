@@ -25,3 +25,6 @@ gradle :app:assembleDebug
 Split/delete sections, multi-clip merge and reordering, text overlays, background music and volume controls, export resolution selection, and export progress reporting are not implemented yet.
 
 This is an early development build, not a release-ready editor. Device testing is still required.
+
+
+Build validation: Media3 export and timeline implementation update.
