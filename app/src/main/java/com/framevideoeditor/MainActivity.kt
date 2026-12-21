@@ -2,6 +2,7 @@ package com.framevideoeditor
 
 import android.content.ContentValues
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -132,6 +133,34 @@ private data class EditorSnapshot(
     val effectKeyframes: List<EffectKeyframe>
 )
 
+@Composable
+private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val thumbnail = remember(clip.uri) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, clip.uri)
+            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.asImageBitmap()
+        } catch (_: Exception) { null }
+        finally { try { retriever.release() } catch (_: Exception) { } }
+    }
+    Surface(onClick = onClick, modifier = Modifier.width(136.dp).height(66.dp),
+        color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
+        shape = RoundedCornerShape(6.dp),
+        border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
+        Box(Modifier.fillMaxSize()) {
+            if (thumbnail != null) Image(bitmap = thumbnail, contentDescription = "Clip thumbnail", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else Box(Modifier.fillMaxSize().background(Color(0xFF252832)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Videocam, null, tint = Color(0xFF777B88), modifier = Modifier.size(24.dp)) }
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xCC08090D)).padding(horizontal = 6.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                    Text(formatTime(clip.length()), color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (selected) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
+        }
+    }
+}
 class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -736,9 +765,7 @@ private fun FrameEditorScreen() {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             clips.forEachIndexed { index, clip ->
-                                Surface(onClick = { loadClip(index) }, color = if (index == selected) Color(0xFF245B54) else Color(0xFF30333D), shape = RoundedCornerShape(5.dp), border = androidx.compose.foundation.BorderStroke(1.dp, if (index == selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
-                                    Text("▥  Clip ${index + 1}  ·  ${formatTime(clip.length())}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(112.dp).padding(horizontal = 7.dp, vertical = 9.dp), maxLines = 1)
-                                }
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = { loadClip(index) })
                             }
                         }
                     }
