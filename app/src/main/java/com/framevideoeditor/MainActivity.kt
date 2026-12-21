@@ -688,7 +688,7 @@ private fun FrameEditorScreen() {
                         Text("Layer rotation · ${stickerRotation.toInt()}°", color = Color(0xFFB9BBC4))
                         Slider(value = stickerRotation, onValueChange = { stickerRotation = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f)
                         OutlinedButton(onClick = { rememberEdit(); stickerX = 0f; stickerY = 0f; stickerScale = 1f; stickerRotation = 0f }) { Text("Reset image transform") }
-                        stickerUris.forEachIndexed { index, uri |
+                        stickerUris.forEachIndexed { index, uri ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Image layer ${index + 1}", color = Color(0xFFB9BBC4), modifier = Modifier.weight(1f))
                                 IconButton(onClick = { rememberEdit(); stickerUris = stickerUris.toMutableList().also { it.removeAt(index) } }) {
