@@ -442,7 +442,7 @@ private fun FrameEditorScreen() {
                     override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
                         val progress = (presentationTimeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
                         val key = interpolateEffect(effectKeyframes, progress)
-                        val scale = (key.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
+                        val scale = (key.scale * (if (nullCreated) perspectiveScale(nullZ) else 1f)).coerceIn(0.2f, 2.8f)
                         return androidx.media3.effect.StaticOverlaySettings.Builder()
                             .setBackgroundFrameAnchor((key.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (key.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
                             .setRotationDegrees(key.rotation + if (nullCreated) nullRotationZ else 0f)
