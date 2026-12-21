@@ -821,6 +821,16 @@ fun FrameEditorScreen() {
                         }
                     }
                 }
+                if (activeClip != null && durationMs > 0) {
+                    TimelineScrubber(
+                        durationMs = durationMs,
+                        positionMs = positionMs,
+                        range = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs),
+                        onPositionChange = { positionMs = it; player.seekTo(it) },
+                        onRangeChange = { saveClipRange(it.startMs, it.endMs) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                    )
+                }
                 Slider(
                     value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
                     onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
