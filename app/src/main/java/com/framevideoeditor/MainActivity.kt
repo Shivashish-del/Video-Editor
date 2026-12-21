@@ -808,8 +808,8 @@ private fun FrameEditorScreen() {
                     colors = SliderDefaults.colors(thumbColor = Color(0xFF35D8C4), activeTrackColor = Color(0xFF35D8C4))
                 )
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("00:00", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
-                    Text("PLAYHEAD  ${formatTime(positionMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                    Text(formatTime(positionMs), color = Color(0xFF35D8C4), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    Text("TOTAL  ${formatTime(durationMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                 }
             }
 
