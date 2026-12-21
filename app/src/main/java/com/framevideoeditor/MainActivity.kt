@@ -467,6 +467,29 @@ private fun FrameEditorScreen() {
                                 factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
                                 modifier = Modifier.fillMaxSize()
                             )
+                            stickerUris.forEach { stickerUri ->
+                                val stickerBitmap = remember(stickerUri) {
+                                    try {
+                                        context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                                    } catch (_: Exception) { null }
+                                }
+                                if (stickerBitmap != null) {
+                                    Image(
+                                        bitmap = stickerBitmap,
+                                        contentDescription = "Image layer",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(112.dp)
+                                            .graphicsLayer {
+                                                val depthScale = (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f)
+                                                scaleX = depthScale
+                                                scaleY = depthScale
+                                                rotationZ = if (nullCreated) nullRotationZ else 0f
+                                            }
+                                    )
+                                }
+                            }
                             if (overlayText.isNotBlank()) {
                                 Text(
                                     text = overlayText,
