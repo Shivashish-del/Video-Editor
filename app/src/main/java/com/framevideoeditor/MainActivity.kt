@@ -204,7 +204,8 @@ private fun FrameEditorScreen() {
     var nullY by remember { mutableFloatStateOf(0f) }
     var nullZ by remember { mutableFloatStateOf(0f) }
     var nullRotationZ by remember { mutableFloatStateOf(0f) }
-    var nullRotationX by remember { mutableFloatStateOf(0f) }\n    var nullRotationY by remember { mutableFloatStateOf(0f) }
+    var nullRotationX by remember { mutableFloatStateOf(0f) }
+    var nullRotationY by remember { mutableFloatStateOf(0f) }
     var stickerX by remember { mutableFloatStateOf(0f) }
     var stickerY by remember { mutableFloatStateOf(0f) }
     var stickerScale by remember { mutableFloatStateOf(1f) }
@@ -615,7 +616,6 @@ private fun FrameEditorScreen() {
                                             .graphicsLayer {
                                                 val depthScale = transform.scale * if (nullCreated) perspectiveScale(nullZ) else 1f
                                                 cameraDistance = 8f * density
-                                                translationZ = if (nullCreated) nullZ * 420f else 0f
                                                 rotationX = if (nullCreated) nullRotationX else 0f
                                                 rotationY = if (nullCreated) nullRotationY else 0f
                                                 scaleX = depthScale
@@ -639,7 +639,6 @@ private fun FrameEditorScreen() {
                                         .graphicsLayer {
                                             val depthScale = if (nullCreated) perspectiveScale(nullZ) else 1f
                                             cameraDistance = 8f * density
-                                            translationZ = if (nullCreated) nullZ * 420f else 0f
                                             rotationX = if (nullCreated) nullRotationX else 0f
                                             rotationY = if (nullCreated) nullRotationY else 0f
                                             scaleX = depthScale
