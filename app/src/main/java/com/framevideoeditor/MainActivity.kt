@@ -46,6 +46,7 @@ import androidx.media3.transformer.*
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -63,7 +64,9 @@ private data class EditorSnapshot(
     val overlayText: String,
     val musicUri: Uri?,
     val musicVolume: Float,
-    val exportResolution: Int
+    val exportResolution: Int,
+    val rotationDegrees: Int,
+    val removeOriginalAudio: Boolean
 )
 
 class MainActivity : ComponentActivity() {
@@ -91,10 +94,12 @@ private fun FrameEditorScreen() {
     var exportResolution by remember { mutableIntStateOf(1080) }
     var overlayText by remember { mutableStateOf("") }
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
+    var rotationDegrees by remember { mutableIntStateOf(0) }
+    var removeOriginalAudio by remember { mutableStateOf(false) }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -126,6 +131,8 @@ private fun FrameEditorScreen() {
         musicUri = snapshot.musicUri
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
+        rotationDegrees = snapshot.rotationDegrees
+        removeOriginalAudio = snapshot.removeOriginalAudio
         val clip = clips.getOrNull(selected)
         if (clip == null) {
             player.clearMediaItems()
@@ -222,8 +229,12 @@ private fun FrameEditorScreen() {
         }
         val videoItems = finalClips.map { media ->
             val builder = EditedMediaItem.Builder(media)
+                .setRemoveAudio(removeOriginalAudio)
             val effects = mutableListOf<androidx.media3.common.Effect>()
             effects.add(Presentation.createForHeight(exportResolution))
+            if (rotationDegrees != 0) {
+                effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
+            }
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -473,6 +484,10 @@ private fun FrameEditorScreen() {
                     }
                     "Audio" -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = removeOriginalAudio, onCheckedChange = { rememberEdit(); removeOriginalAudio = it })
+                            Text("Mute clip audio", color = Color.White)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Background music", color = Color.White, fontWeight = FontWeight.SemiBold)
                                 Text(if (musicUri == null) "No audio selected" else "Audio track added", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
@@ -487,7 +502,16 @@ private fun FrameEditorScreen() {
                         }
                     }
                     "Adjust" -> {
-                        Text("Export resolution", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Transform & export", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Rotation", color = Color(0xFFB9BBC4))
+                                Text("${rotationDegrees}°", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { rememberEdit(); rotationDegrees = (rotationDegrees + 270) % 360 }) { Icon(Icons.Default.RotateLeft, "Rotate left") }
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedButton(onClick = { rememberEdit(); rotationDegrees = (rotationDegrees + 90) % 360 }) { Icon(Icons.Default.RotateRight, "Rotate right") }
+                        }
                         SingleChoiceSegmentedButtonRow {
                             SegmentedButton(selected = exportResolution == 720, onClick = { rememberEdit(); exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
                             SegmentedButton(selected = exportResolution == 1080, onClick = { rememberEdit(); exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
