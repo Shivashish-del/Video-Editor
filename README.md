@@ -17,7 +17,13 @@ Run:
 
 The GitHub Actions workflow produces Frame-Video-Editor-debug under the Actions run artifacts.
 
-## Stage 2 in progress
+## Stage 2 foundation complete
+
+The timeline now has trim validation, snapping, zoom, playhead scrubbing, interactive trim boundaries, ripple/reorder primitives and full-screen preview. Gesture instrumentation and final multi-track polish remain part of the next UI pass.
+
+## Stage 3 started
+
+Stage 3 models now cover transforms, speed curves, masks and audio settings. Effects remain excluded and are available only through the empty registry extension point.
 
 Timeline math now includes validated trim ranges, nearest-edge snapping and a zoomable time-to-pixel viewport. The editor timeline will use these primitives for draggable handles and magnetic playhead behavior.
 
