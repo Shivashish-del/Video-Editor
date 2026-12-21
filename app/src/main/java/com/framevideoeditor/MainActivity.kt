@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -74,7 +75,12 @@ private data class EditorSnapshot(
     val removeOriginalAudio: Boolean,
     val filterPreset: String,
     val overlayX: Float,
-    val overlayY: Float
+    val overlayY: Float,
+    val nullCreated: Boolean,
+    val nullX: Float,
+    val nullY: Float,
+    val nullZ: Float,
+    val nullRotationZ: Float
 )
 
 class MainActivity : ComponentActivity() {
@@ -107,10 +113,15 @@ private fun FrameEditorScreen() {
     var filterPreset by remember { mutableStateOf("None") }
     var overlayX by remember { mutableFloatStateOf(0f) }
     var overlayY by remember { mutableFloatStateOf(0f) }
+    var nullCreated by remember { mutableStateOf(false) }
+    var nullX by remember { mutableFloatStateOf(0f) }
+    var nullY by remember { mutableFloatStateOf(0f) }
+    var nullZ by remember { mutableFloatStateOf(0f) }
+    var nullRotationZ by remember { mutableFloatStateOf(0f) }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -147,6 +158,11 @@ private fun FrameEditorScreen() {
         filterPreset = snapshot.filterPreset
         overlayX = snapshot.overlayX
         overlayY = snapshot.overlayY
+        nullCreated = snapshot.nullCreated
+        nullX = snapshot.nullX
+        nullY = snapshot.nullY
+        nullZ = snapshot.nullZ
+        nullRotationZ = snapshot.nullRotationZ
         player.setPlaybackSpeed(clips.getOrNull(selected)?.speed ?: 1f)
         val clip = clips.getOrNull(selected)
         if (clip == null) {
@@ -274,7 +290,9 @@ private fun FrameEditorScreen() {
                 val text = SpannableString(overlayText)
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val textSettings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor(overlayX.coerceIn(-0.85f, 0.85f), overlayY.coerceIn(-0.85f, 0.85f))
+                    .setBackgroundFrameAnchor((overlayX + if (nullCreated) nullX else 0f).coerceIn(-0.85f, 0.85f), (overlayY + if (nullCreated) nullY else 0f).coerceIn(-0.85f, 0.85f))
+                    .setRotationDegrees(if (nullCreated) nullRotationZ else 0f)
+                    .setScale((1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f), (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f))
                     .build()
                 effects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text, textSettings))))
             }
@@ -388,6 +406,7 @@ private fun FrameEditorScreen() {
                     Tool(Icons.Default.MusicNote, "Audio", { musicPicker.launch(arrayOf("audio/*")) })
                     Tool(Icons.Default.TextFields, "Text", { }, activeClip != null)
                     Tool(Icons.Default.Tune, "Adjust", { }, activeClip != null)
+                    Tool(Icons.Default.Layers, "3D/Null", { }, activeClip != null)
                 }
             }
         }
@@ -419,7 +438,14 @@ private fun FrameEditorScreen() {
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .offset(x = (overlayX * maxWidth.value).dp, y = (overlayY * maxHeight.value).dp)
+                                        .offset(x = ((overlayX + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((overlayY + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
+                                        .graphicsLayer {
+                                            val depthScale = (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f)
+                                            scaleX = depthScale
+                                            scaleY = depthScale
+                                            rotationZ = if (nullCreated) nullRotationZ else 0f
+                                            translationZ = if (nullCreated) nullZ * 300f else 0f
+                                        }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
                                         .padding(horizontal = 5.dp, vertical = 3.dp)
                                         .pointerInput(Unit) {
@@ -564,6 +590,29 @@ private fun FrameEditorScreen() {
                             Text("Volume", color = Color(0xFFB9BBC4), modifier = Modifier.width(62.dp))
                             Slider(value = musicVolume, onValueChange = { if (kotlin.math.abs(it - musicVolume) > 0.08f) rememberEdit(); musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
                             Text("${(musicVolume * 100).toInt()}%", color = Color.White)
+                        }
+                    }
+                    "3D/Null" -> {
+                        Text("Null object controller", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("A null is an invisible parent controller. The text overlay follows its transform.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (nullCreated) "Null 1 · active" else "No null object", color = Color.White, modifier = Modifier.weight(1f))
+                            Button(onClick = {
+                                rememberEdit()
+                                nullCreated = !nullCreated
+                                if (!nullCreated) { nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f }
+                            }) { Text(if (nullCreated) "Remove null" else "＋ Create null") }
+                        }
+                        if (nullCreated) {
+                            Text("X position", color = Color(0xFFB9BBC4))
+                            Slider(value = nullX, onValueChange = { nullX = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f)
+                            Text("Y position", color = Color(0xFFB9BBC4))
+                            Slider(value = nullY, onValueChange = { nullY = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f)
+                            Text("Z depth · front / back", color = Color(0xFFB9BBC4))
+                            Slider(value = nullZ, onValueChange = { nullZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -1f..1f)
+                            Text("Z rotation · ${nullRotationZ.toInt()}°", color = Color(0xFFB9BBC4))
+                            Slider(value = nullRotationZ, onValueChange = { nullRotationZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f)
+                            OutlinedButton(onClick = { rememberEdit(); nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f }) { Text("Reset null transform") }
                         }
                     }
                     "Adjust" -> {
