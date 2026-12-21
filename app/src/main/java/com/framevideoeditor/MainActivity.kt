@@ -14,6 +14,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
+import kotlin.math.roundToInt
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -68,7 +72,9 @@ private data class EditorSnapshot(
     val exportResolution: Int,
     val rotationDegrees: Int,
     val removeOriginalAudio: Boolean,
-    val filterPreset: String
+    val filterPreset: String,
+    val overlayX: Float,
+    val overlayY: Float
 )
 
 class MainActivity : ComponentActivity() {
@@ -99,10 +105,12 @@ private fun FrameEditorScreen() {
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var removeOriginalAudio by remember { mutableStateOf(false) }
     var filterPreset by remember { mutableStateOf("None") }
+    var overlayX by remember { mutableFloatStateOf(0f) }
+    var overlayY by remember { mutableFloatStateOf(0f) }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -137,6 +145,8 @@ private fun FrameEditorScreen() {
         rotationDegrees = snapshot.rotationDegrees
         removeOriginalAudio = snapshot.removeOriginalAudio
         filterPreset = snapshot.filterPreset
+        overlayX = snapshot.overlayX
+        overlayY = snapshot.overlayY
         val clip = clips.getOrNull(selected)
         if (clip == null) {
             player.clearMediaItems()
@@ -255,7 +265,10 @@ private fun FrameEditorScreen() {
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                effects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text))))
+                val textSettings = androidx.media3.effect.StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(overlayX.coerceIn(-0.85f, 0.85f), overlayY.coerceIn(-0.85f, 0.85f))
+                    .build()
+                effects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text, textSettings))))
             }
             builder.setEffects(Effects(emptyList(), effects)).build()
         }
@@ -386,10 +399,31 @@ private fun FrameEditorScreen() {
                     contentAlignment = Alignment.Center
                 ) {
                     if (activeClip != null) {
-                        AndroidView(
-                            factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            AndroidView(
+                                factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (overlayText.isNotBlank()) {
+                                Text(
+                                    text = overlayText,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .offset(x = (overlayX * maxWidth.value).dp, y = (overlayY * maxHeight.value).dp)
+                                        .background(Color(0x55000000), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                overlayX = (overlayX + dragAmount.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
+                                                overlayY = (overlayY + dragAmount.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
+                                            }
+                                        }
+                                )
+                            }
+                        }
                     } else {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Movie, null, tint = Color(0xFF656A78), modifier = Modifier.size(38.dp))
@@ -493,11 +527,17 @@ private fun FrameEditorScreen() {
                     "Text" -> {
                         Text("Text overlay", color = Color.White, fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(
-                            value = overlayText, onValueChange = { overlayText = it },
+                            value = overlayText, onValueChange = { rememberEdit(); overlayText = it },
                             modifier = Modifier.fillMaxWidth(), singleLine = true,
                             placeholder = { Text("Type your text") },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                         )
+                        Text("Drag the text directly on the preview to move it.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.45f }) { Text("Top") }
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0f }) { Text("Center") }
+                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.55f }) { Text("Bottom") }
+                        }
                     }
                     "Audio" -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
