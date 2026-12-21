@@ -1,6 +1,7 @@
 package com.framevideoeditor
 
 import android.content.ContentValues
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -34,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -50,6 +54,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.*
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
@@ -68,6 +73,7 @@ private data class EditorSnapshot(
     val startMs: Long,
     val endMs: Long,
     val overlayText: String,
+    val stickerUris: List<Uri>,
     val musicUri: Uri?,
     val musicVolume: Float,
     val exportResolution: Int,
@@ -107,6 +113,7 @@ private fun FrameEditorScreen() {
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var exportResolution by remember { mutableIntStateOf(1080) }
     var overlayText by remember { mutableStateOf("") }
+    var stickerUris by remember { mutableStateOf(listOf<Uri>()) }
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var removeOriginalAudio by remember { mutableStateOf(false) }
@@ -121,7 +128,7 @@ private fun FrameEditorScreen() {
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -150,6 +157,7 @@ private fun FrameEditorScreen() {
         startMs = snapshot.startMs
         endMs = snapshot.endMs
         overlayText = snapshot.overlayText
+        stickerUris = snapshot.stickerUris
         musicUri = snapshot.musicUri
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
@@ -206,6 +214,17 @@ private fun FrameEditorScreen() {
             rememberEdit()
             musicUri = uri
             try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        }
+    }
+
+    val stickerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            }
+            rememberEdit()
+            stickerUris = stickerUris + uris
+            Toast.makeText(context, "${uris.size} image layer(s) added", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -286,6 +305,19 @@ private fun FrameEditorScreen() {
                     effects.add(androidx.media3.effect.RgbMatrix { _, _ -> sepiaMatrix })
                 }
             }
+            val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+            stickerUris.forEach { stickerUri ->
+                try {
+                    val bitmap = context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
+                    if (bitmap != null) {
+                        val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
+                            .setBackgroundFrameAnchor(0f, 0f)
+                            .setScale(0.38f, 0.38f)
+                            .build()
+                        visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
+                    }
+                } catch (_: Exception) { }
+            }
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
                 text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -294,8 +326,9 @@ private fun FrameEditorScreen() {
                     .setRotationDegrees(if (nullCreated) nullRotationZ else 0f)
                     .setScale((1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f), (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f))
                     .build()
-                effects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text, textSettings))))
+                visualOverlays.add(TextOverlay.createStaticTextOverlay(text, textSettings))
             }
+            if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             builder.setEffects(Effects(emptyList(), effects)).build()
         }
         val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
@@ -407,6 +440,7 @@ private fun FrameEditorScreen() {
                     Tool(Icons.Default.ContentCut, "Split", { splitAtPlayhead() }, activeClip != null)
                     Tool(Icons.Default.MusicNote, "Audio", { musicPicker.launch(arrayOf("audio/*")) })
                     Tool(Icons.Default.TextFields, "Text", { }, activeClip != null)
+                    Tool(Icons.Default.AddPhotoAlternate, "Stickers", { stickerPicker.launch(arrayOf("image/*")) }, activeClip != null)
                     Tool(Icons.Default.Tune, "Adjust", { }, activeClip != null)
                     Tool(Icons.Default.Layers, "3D/Null", { }, activeClip != null)
                 }
@@ -597,6 +631,23 @@ private fun FrameEditorScreen() {
                             OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.45f }) { Text("Top") }
                             OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0f }) { Text("Center") }
                             OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.55f }) { Text("Bottom") }
+                        }
+                    }
+                    "Stickers" -> {
+                        Text("Image & sticker layers", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Add transparent PNGs or photos as overlay layers. Layers are included in export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { stickerPicker.launch(arrayOf("image/*")) }) { Icon(Icons.Default.AddPhotoAlternate, null); Text(" Add image") }
+                            Spacer(Modifier.width(8.dp))
+                            Text("${stickerUris.size} layer(s)", color = Color.White)
+                        }
+                        stickerUris.forEachIndexed { index, uri ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Image layer ${index + 1}", color = Color(0xFFB9BBC4), modifier = Modifier.weight(1f))
+                                IconButton(onClick = { rememberEdit(); stickerUris = stickerUris.toMutableList().also { it.removeAt(index) } }) {
+                                    Icon(Icons.Default.Delete, "Remove image layer", tint = Color(0xFFFF8A80))
+                                }
+                            }
                         }
                     }
                     "Audio" -> {
