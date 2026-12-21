@@ -148,11 +148,16 @@ private fun FrameEditorScreen() {
         if (clips.isEmpty() || exporting) return
         saveClipRange()
         val finalClips = clips.map { clip ->
-            val media = MediaItem.Builder().setUri(clip.uri)
-                .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(clip.startMs)
-                    .setEndPositionMs(clip.endMs.takeIf { it > 0 } ?: durationMs.coerceAtLeast(clip.startMs + 1))
-                    .build()).build()
+            val mediaBuilder = MediaItem.Builder().setUri(clip.uri)
+            if (clip.endMs > clip.startMs) {
+                mediaBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.startMs)
+                        .setEndPositionMs(clip.endMs)
+                        .build()
+                )
+            }
+            val media = mediaBuilder.build()
             val editedBuilder = EditedMediaItem.Builder(media)
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
@@ -243,11 +248,6 @@ private fun FrameEditorScreen() {
                 Text("Music", color = Color.White, modifier = Modifier.width(104.dp))
                 OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Icon(Icons.Default.MusicNote, null); Text(if (musicUri == null) "Choose audio" else "Change audio") }
                 if (musicUri != null) IconButton(onClick = { musicUri = null }) { Icon(Icons.Default.Close, "Remove music", tint = Color.White) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Music volume", color = Color.White, modifier = Modifier.width(104.dp))
-                Slider(value = musicVolume, onValueChange = { musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
-                Text("${(musicVolume * 100).toInt()}%", color = Color.White)
             }
             Button(onClick = { exportProject() }, enabled = clips.isNotEmpty() && !exporting, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.SaveAlt, null); Text(if (exporting) " Exporting…" else " Export merged MP4")
