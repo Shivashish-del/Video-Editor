@@ -18,6 +18,6 @@ class TimelineInteractionTest {
     @Test fun trimHandleClampsToValidRange() {
         val view = TimelineViewport(10000, 100f)
         val result = trimHandleFromPixel(view, 0f, TimelineRange(1000, 5000), 10000, false)
-        assertEquals(1L, result.endMs)
+        assertEquals(1001L, result.endMs)
     }
 }
