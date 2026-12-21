@@ -718,6 +718,18 @@ private fun FrameEditorScreen() {
                         }
                     }
                 }
+                // Timeline ruler keeps clip positions readable while the tracks scroll horizontally.
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 3.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TIME", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceBetween) {
+                        (0..10).forEach { tick ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (durationMs > 0L) formatTime(durationMs * tick / 10L) else "—", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
+                                Box(Modifier.width(1.dp).height(5.dp).background(Color(0xFF555965)))
+                            }
+                        }
+                    }
+                }
                 // Stacked editing tracks for video, text, overlays and audio.
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
