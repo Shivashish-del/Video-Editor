@@ -323,9 +323,9 @@ private fun FrameEditorScreen() {
                     val bitmap = context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
                     if (bitmap != null) {
                         val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                            .setBackgroundFrameAnchor(stickerX.coerceIn(-0.9f, 0.9f), stickerY.coerceIn(-0.9f, 0.9f))
-                            .setScale((0.38f * stickerScale).coerceIn(0.08f, 0.9f), (0.38f * stickerScale).coerceIn(0.08f, 0.9f))
-                            .setRotationDegrees(stickerRotation)
+                            .setBackgroundFrameAnchor((stickerX + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (stickerY + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
+                            .setScale((0.38f * stickerScale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f), (0.38f * stickerScale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
+                            .setRotationDegrees(stickerRotation + if (nullCreated) nullRotationZ else 0f)
                             .build()
                         visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
                     }
@@ -499,8 +499,8 @@ private fun FrameEditorScreen() {
                                                 scaleX = depthScale
                                                 scaleY = depthScale
                                                 rotationZ = stickerRotation + if (nullCreated) nullRotationZ else 0f
-                                                translationX = stickerX * size.width
-                                                translationY = stickerY * size.height
+                                                translationX = (stickerX + if (nullCreated) nullX else 0f) * size.width
+                                                translationY = (stickerY + if (nullCreated) nullY else 0f) * size.height
                                             }
                                     )
                                 }
