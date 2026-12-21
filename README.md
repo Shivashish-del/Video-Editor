@@ -28,3 +28,5 @@ This is an early development build, not a release-ready editor. Device testing i
 
 
 Build validation: Media3 export and timeline implementation update.
+
+CI validation branch for current editor feature set.
