@@ -717,6 +717,42 @@ private fun FrameEditorScreen() {
                         }
                     }
                 }
+                // Stacked editing tracks for video, text, overlays and audio.
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            clips.forEachIndexed { index, clip ->
+                                Surface(onClick = { loadClip(index) }, color = if (index == selected) Color(0xFF245B54) else Color(0xFF30333D), shape = RoundedCornerShape(5.dp), border = androidx.compose.foundation.BorderStroke(1.dp, if (index == selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
+                                    Text("▥  Clip ${index + 1}  ·  ${formatTime(clip.length())}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(112.dp).padding(horizontal = 7.dp, vertical = 9.dp), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("TEXT", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Surface(onClick = { activeTool = "Text" }, color = if (overlayText.isNotBlank()) Color(0xFF59442B) else Color(0xFF20232B), shape = RoundedCornerShape(4.dp)) {
+                            Text(if (overlayText.isBlank()) "+ Add text" else overlayText, color = Color(0xFFFFD59A), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 88.dp, max = 220.dp).padding(horizontal = 8.dp, vertical = 7.dp), maxLines = 1)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("OVERLAY", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                            stickerUris.forEachIndexed { index, _ ->
+                                Surface(onClick = { selectedStickerIndex = index; activeTool = "Stickers" }, color = if (selectedStickerIndex == index) Color(0xFF3B315B) else Color(0xFF29243A), shape = RoundedCornerShape(4.dp)) {
+                                    Text("Image ${index + 1}", color = Color(0xFFD5C4FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp))
+                                }
+                            }
+                            if (stickerUris.isEmpty()) Text("＋ Add overlay", color = Color(0xFF8E83AD), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AUDIO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Surface(onClick = { activeTool = "Audio" }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
+                            Text(if (musicUri != null) "♫  Background music" else "+ Add audio", color = Color(0xFF9BE7B8), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 104.dp).padding(horizontal = 8.dp, vertical = 7.dp))
+                        }
+                    }
+                }
                 Slider(
                     value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
                     onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
