@@ -68,6 +68,8 @@ import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.delay
 
+private data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f)
+
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
 private data class EffectKeyframe(val progress: Float, val x: Float, val y: Float, val scale: Float, val rotation: Float)
@@ -107,6 +109,8 @@ private data class EditorSnapshot(
     val endMs: Long,
     val overlayText: String,
     val stickerUris: List<Uri>,
+    val stickerTransforms: List<StickerTransform>,
+    val selectedStickerIndex: Int,
     val musicUri: Uri?,
     val musicVolume: Float,
     val exportResolution: Int,
@@ -152,6 +156,9 @@ private fun FrameEditorScreen() {
     var exportResolution by remember { mutableIntStateOf(1080) }
     var overlayText by remember { mutableStateOf("") }
     var stickerUris by remember { mutableStateOf(listOf<Uri>()) }
+    var stickerTransforms by remember { mutableStateOf(listOf<StickerTransform>()) }
+    var selectedStickerIndex by remember { mutableIntStateOf(0) }
+    val selectedSticker = stickerTransforms.getOrNull(selectedStickerIndex) ?: StickerTransform()
     var musicVolume by remember { mutableFloatStateOf(0.8f) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var removeOriginalAudio by remember { mutableStateOf(false) }
@@ -171,7 +178,7 @@ private fun FrameEditorScreen() {
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -213,6 +220,8 @@ private fun FrameEditorScreen() {
         endMs = snapshot.endMs
         overlayText = snapshot.overlayText
         stickerUris = snapshot.stickerUris
+        stickerTransforms = snapshot.stickerTransforms
+        selectedStickerIndex = snapshot.selectedStickerIndex.coerceAtLeast(0)
         musicUri = snapshot.musicUri
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
@@ -284,6 +293,8 @@ private fun FrameEditorScreen() {
             }
             rememberEdit()
             stickerUris = stickerUris + uris
+            stickerTransforms = stickerTransforms + uris.map { StickerTransform() }
+            selectedStickerIndex = stickerUris.size + uris.size - 1
             Toast.makeText(context, "${uris.size} image layer(s) added", Toast.LENGTH_SHORT).show()
         }
     }
@@ -371,14 +382,15 @@ private fun FrameEditorScreen() {
                 }
             }
             val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
-            stickerUris.forEach { stickerUri ->
+            stickerUris.forEachIndexed { layerIndex, stickerUri ->
+                val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
                 try {
                     val bitmap = context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
                     if (bitmap != null) {
                         val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                            .setBackgroundFrameAnchor((stickerX + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (stickerY + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
-                            .setScale((0.38f * stickerScale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f), (0.38f * stickerScale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
-                            .setRotationDegrees(stickerRotation + if (nullCreated) nullRotationZ else 0f)
+                            .setBackgroundFrameAnchor((transform.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (transform.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
+                            .setScale((0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
+                            .setRotationDegrees(transform.rotation + if (nullCreated) nullRotationZ else 0f)
                             .build()
                         visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
                     }
@@ -541,7 +553,8 @@ private fun FrameEditorScreen() {
                                 factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
                                 modifier = Modifier.fillMaxSize()
                             )
-                            stickerUris.forEach { stickerUri ->
+                            stickerUris.forEachIndexed { layerIndex, stickerUri ->
+                                val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
                                 val stickerBitmap = remember(stickerUri) {
                                     try {
                                         context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
@@ -556,12 +569,12 @@ private fun FrameEditorScreen() {
                                             .align(Alignment.Center)
                                             .size(112.dp)
                                             .graphicsLayer {
-                                                val depthScale = (stickerScale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
+                                                val depthScale = (transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
                                                 scaleX = depthScale
                                                 scaleY = depthScale
-                                                rotationZ = stickerRotation + if (nullCreated) nullRotationZ else 0f
-                                                translationX = (stickerX + if (nullCreated) nullX else 0f) * size.width
-                                                translationY = (stickerY + if (nullCreated) nullY else 0f) * size.height
+                                                rotationZ = transform.rotation + if (nullCreated) nullRotationZ else 0f
+                                                translationX = (transform.x + if (nullCreated) nullX else 0f) * size.width
+                                                translationY = (transform.y + if (nullCreated) nullY else 0f) * size.height
                                             }
                                     )
                                 }
@@ -803,15 +816,28 @@ private fun FrameEditorScreen() {
                             Spacer(Modifier.width(8.dp))
                             Text("${stickerUris.size} layer(s)", color = Color.White)
                         }
-                        Text("Layer position X · ${stickerX.toInt()}", color = Color(0xFFB9BBC4))
-                        Slider(value = stickerX, onValueChange = { stickerX = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f)
-                        Text("Layer position Y · ${stickerY.toInt()}", color = Color(0xFFB9BBC4))
-                        Slider(value = stickerY, onValueChange = { stickerY = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f)
-                        Text("Layer scale · ${(stickerScale * 100).toInt()}%", color = Color(0xFFB9BBC4))
-                        Slider(value = stickerScale, onValueChange = { stickerScale = it }, onValueChangeFinished = { rememberEdit() }, valueRange = 0.25f..2.5f)
-                        Text("Layer rotation · ${stickerRotation.toInt()}°", color = Color(0xFFB9BBC4))
-                        Slider(value = stickerRotation, onValueChange = { stickerRotation = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f)
-                        OutlinedButton(onClick = { rememberEdit(); stickerX = 0f; stickerY = 0f; stickerScale = 1f; stickerRotation = 0f }) { Text("Reset image transform") }
+                        Text("Select a layer to edit its independent transform.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                        stickerUris.forEachIndexed { index, uri ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(selected = selectedStickerIndex == index, onClick = { selectedStickerIndex = index }, label = { Text("Image ${index + 1}") })
+                                Spacer(Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    rememberEdit()
+                                    stickerUris = stickerUris.toMutableList().also { it.removeAt(index) }
+                                    stickerTransforms = stickerTransforms.toMutableList().also { if (index in it.indices) it.removeAt(index) }
+                                    selectedStickerIndex = (selectedStickerIndex - if (index <= selectedStickerIndex) 1 else 0).coerceAtLeast(0)
+                                }) { Icon(Icons.Default.Delete, "Remove image layer", tint = Color(0xFFFF8A80)) }
+                            }
+                        }
+                        Text("Layer position X · ${selectedSticker.x.toInt()}", color = Color(0xFFB9BBC4))
+                        Slider(value = selectedSticker.x, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(x = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f, enabled = stickerUris.isNotEmpty())
+                        Text("Layer position Y · ${selectedSticker.y.toInt()}", color = Color(0xFFB9BBC4))
+                        Slider(value = selectedSticker.y, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(y = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f, enabled = stickerUris.isNotEmpty())
+                        Text("Layer scale · ${(selectedSticker.scale * 100).toInt()}%", color = Color(0xFFB9BBC4))
+                        Slider(value = selectedSticker.scale, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(scale = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = 0.25f..2.5f, enabled = stickerUris.isNotEmpty())
+                        Text("Layer rotation · ${selectedSticker.rotation.toInt()}°", color = Color(0xFFB9BBC4))
+                        Slider(value = selectedSticker.rotation, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(rotation = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f, enabled = stickerUris.isNotEmpty())
+                        OutlinedButton(onClick = { rememberEdit(); stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = StickerTransform() } }, enabled = stickerUris.isNotEmpty()) { Text("Reset selected layer") }
                         stickerUris.forEachIndexed { index, uri ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Image layer ${index + 1}", color = Color(0xFFB9BBC4), modifier = Modifier.weight(1f))
