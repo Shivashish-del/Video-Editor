@@ -519,6 +519,15 @@ fun FrameEditorScreen() {
     }
 
     var activeTool by remember { mutableStateOf("Media") }
+    var fullScreenPreview by remember { mutableStateOf(false) }
+    if (fullScreenPreview && activeClip != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreenPreview = false }) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = true } }, modifier = Modifier.fillMaxSize())
+                IconButton(onClick = { fullScreenPreview = false }, modifier = Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Close, "Close preview", tint = Color.White) }
+            }
+        }
+    }
     var draggingClipIndex by remember { mutableIntStateOf(-1) }
     var timelineDragOffset by remember { mutableFloatStateOf(0f) }
 
