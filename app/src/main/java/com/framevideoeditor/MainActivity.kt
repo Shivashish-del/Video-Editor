@@ -15,6 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,9 +65,24 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
+import kotlinx.coroutines.delay
 
-private data class Clip(val uri: Uri, val startMs: Long = 0L, val endMs: Long = 0L, val speed: Float = 1f) {
+private data class SpeedPoint(val progress: Float, val speed: Float)
+
+private data class Clip(val uri: Uri, val startMs: Long = 0L, val endMs: Long = 0L, val speed: Float = 1f, val speedPoints: List<SpeedPoint> = emptyList()) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
+    fun speedAt(progress: Float): Float {
+        if (speedPoints.isEmpty()) return speed
+        val p = progress.coerceIn(0f, 1f)
+        val points = speedPoints.sortedBy { it.progress }
+        if (p <= points.first().progress) return points.first().speed
+        if (p >= points.last().progress) return points.last().speed
+        val right = points.indexOfFirst { it.progress >= p }.coerceAtLeast(1)
+        val a = points[right - 1]
+        val b = points[right]
+        val t = ((p - a.progress) / (b.progress - a.progress).coerceAtLeast(0.0001f))
+        return a.speed + (b.speed - a.speed) * t
+    }
 }
 
 private data class EditorSnapshot(
@@ -157,6 +175,16 @@ private fun FrameEditorScreen() {
         }
     }
     val previewPlayer = player
+    LaunchedEffect(player, playing, activeClip, durationMs) {
+        while (playing && activeClip != null) {
+            val clip = activeClip
+            val clipDuration = (clip.endMs.takeIf { it > clip.startMs } ?: durationMs).coerceAtLeast(1L)
+            val progress = ((player.currentPosition - clip.startMs).toFloat() / (clipDuration - clip.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            player.setPlaybackSpeed(clip.speedAt(progress))
+            positionMs = player.currentPosition
+            delay(80)
+        }
+    }
     DisposableEffect(player) { onDispose { player.release() } }
 
     fun restoreSnapshot(snapshot: EditorSnapshot) {
@@ -740,21 +768,47 @@ private fun FrameEditorScreen() {
                         }
                     }
                     "Adjust" -> {
-                        Text("Clip speed", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Speed ramp · curve editor", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Shape the speed over the clip. The curve is interpolated during preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        val ramp = activeClip?.speedPoints?.takeIf { it.isNotEmpty() } ?: listOf(SpeedPoint(0f, 1f), SpeedPoint(1f, 1f))
+                        Canvas(Modifier.fillMaxWidth().height(116.dp).background(Color(0xFF171920), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                            val w = size.width
+                            val h = size.height
+                            for (i in 0..4) {
+                                val y = h - (i / 4f) * h
+                                drawLine(Color(0xFF343742), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                            }
+                            val path = Path()
+                            val sorted = ramp.sortedBy { it.progress }
+                            sorted.forEachIndexed { i, point ->
+                                val x = point.progress * w
+                                val y = h - ((point.speed - 0.25f) / 3.75f).coerceIn(0f, 1f) * h
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                drawCircle(Color(0xFF35D8C4), 5.dp.toPx(), Offset(x, y))
+                            }
+                            drawPath(path, Color(0xFF35D8C4), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+                        }
+                        Text("Ramp presets", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Normal" to listOf(SpeedPoint(0f,1f),SpeedPoint(1f,1f)), "Ramp up" to listOf(SpeedPoint(0f,0.5f),SpeedPoint(0.45f,1f),SpeedPoint(1f,3f)), "Ramp down" to listOf(SpeedPoint(0f,3f),SpeedPoint(0.55f,1f),SpeedPoint(1f,0.5f)), "Montage" to listOf(SpeedPoint(0f,0.5f),SpeedPoint(0.25f,2.5f),SpeedPoint(0.5f,0.5f),SpeedPoint(0.75f,2.5f),SpeedPoint(1f,1f))).forEach { (name, points) ->
+                                FilterChip(selected = activeClip?.speedPoints == points, onClick = {
+                                    if (activeClip != null) {
+                                        rememberEdit()
+                                        clips = clips.toMutableList().also { it[selected] = it[selected].copy(speedPoints = points, speed = 1f) }
+                                    }
+                                }, label = { Text(name) })
+                            }
+                        }
+                        Text("Base speed", color = Color(0xFFB9BBC4))
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { rate ->
-                                FilterChip(
-                                    selected = (activeClip?.speed ?: 1f) == rate,
-                                    onClick = {
-                                        if (activeClip != null) {
-                                            rememberEdit()
-                                            clips = clips.toMutableList().also { it[selected] = it[selected].copy(speed = rate) }
-                                            player.setPlaybackSpeed(rate)
-                                        }
-                                    },
-                                    enabled = activeClip != null,
-                                    label = { Text("${rate}x") }
-                                )
+                                FilterChip(selected = (activeClip?.speed ?: 1f) == rate && activeClip?.speedPoints.isNullOrEmpty(), onClick = {
+                                    if (activeClip != null) {
+                                        rememberEdit()
+                                        clips = clips.toMutableList().also { it[selected] = it[selected].copy(speed = rate, speedPoints = emptyList()) }
+                                        player.setPlaybackSpeed(rate)
+                                    }
+                                }, enabled = activeClip != null, label = { Text("${rate}x") })
                             }
                         }
                         Text("Transform & filters", color = Color.White, fontWeight = FontWeight.SemiBold)
