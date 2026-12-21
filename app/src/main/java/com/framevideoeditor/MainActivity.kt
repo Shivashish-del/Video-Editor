@@ -100,6 +100,23 @@ private fun FrameEditorScreen() {
         if (undoHistory.size > 50) undoHistory.removeAt(0)
         redoHistory.clear()
     }
+    val activeClip = clips.getOrNull(selected)
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) {
+                        durationMs = duration.coerceAtLeast(0L)
+                        if (endMs == 0L) endMs = durationMs
+                    }
+                }
+            })
+        }
+    }
+    val previewPlayer = player
+    DisposableEffect(player) { onDispose { player.release() } }
+
     fun restoreSnapshot(snapshot: EditorSnapshot) {
         clips = snapshot.clips
         selected = snapshot.selected.coerceIn(0, (snapshot.clips.size - 1).coerceAtLeast(0))
@@ -119,23 +136,6 @@ private fun FrameEditorScreen() {
             player.pause()
         }
     }
-
-    val activeClip = clips.getOrNull(selected)
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) {
-                        durationMs = duration.coerceAtLeast(0L)
-                        if (endMs == 0L) endMs = durationMs
-                    }
-                }
-            })
-        }
-    }
-    val previewPlayer = player
-    DisposableEffect(player) { onDispose { player.release() } }
 
     fun loadClip(index: Int) {
         val clip = clips.getOrNull(index) ?: return
