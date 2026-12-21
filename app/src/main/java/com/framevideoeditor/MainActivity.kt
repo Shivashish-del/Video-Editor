@@ -762,19 +762,6 @@ private fun FrameEditorScreen() {
                             OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.55f }) { Text("Bottom") }
                         }
                     }
-                        OutlinedTextField(
-                            value = overlayText, onValueChange = { rememberEdit(); overlayText = it },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("Type your text") },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-                        )
-                        Text("Drag the text directly on the preview to move it.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.45f }) { Text("Top") }
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0f }) { Text("Center") }
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.55f }) { Text("Bottom") }
-                        }
-                    }
                     "Stickers" -> {
                         Text("Image & sticker layers", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Add transparent PNGs or photos as overlay layers. Layers are included in export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
