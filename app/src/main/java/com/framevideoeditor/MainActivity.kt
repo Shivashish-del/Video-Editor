@@ -720,7 +720,38 @@ private fun FrameEditorScreen() {
                     "Text" -> {
                         Text("Text overlay · keyframe graph", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Add transform keyframes at the playhead. Position, scale and rotation interpolate in preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
-                        Canvas(Modifier.fillMaxWidth().height(96.dp).background(Color(0xFF171920), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                        var draggedKeyIndex by remember { mutableIntStateOf(-1) }
+                        Canvas(
+                            Modifier.fillMaxWidth().height(112.dp)
+                                .background(Color(0xFF171920), RoundedCornerShape(8.dp))
+                                .pointerInput(effectKeyframes) {
+                                    detectDragGestures(
+                                        onDragStart = { touch ->
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            draggedKeyIndex = effectKeyframes.indices.minByOrNull { index ->
+                                                val point = effectKeyframes[index]
+                                                val dx = point.progress * w - touch.x
+                                                val dy = h - ((point.scale - 0.2f) / 2.3f).coerceIn(0f, 1f) * h - touch.y
+                                                dx * dx + dy * dy
+                                            } ?: -1
+                                        },
+                                        onDrag = { change, _ ->
+                                            val index = draggedKeyIndex
+                                            if (index in effectKeyframes.indices) {
+                                                val progress = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                val scale = (0.2f + (1f - change.position.y / size.height.toFloat()).coerceIn(0f, 1f) * 2.3f).coerceIn(0.2f, 2.5f)
+                                                effectKeyframes = effectKeyframes.toMutableList().also { keys ->
+                                                    keys[index] = keys[index].copy(progress = progress, scale = scale)
+                                                }.sortedBy { it.progress }
+                                                change.consume()
+                                            }
+                                        },
+                                        onDragEnd = { draggedKeyIndex = -1; rememberEdit() },
+                                        onDragCancel = { draggedKeyIndex = -1 }
+                                    )
+                                }.padding(8.dp)
+                        ) {
                             val w = size.width
                             val h = size.height
                             for (i in 0..4) drawLine(Color(0xFF343742), Offset(0f, h - i / 4f * h), Offset(w, h - i / 4f * h), 1f)
@@ -731,11 +762,12 @@ private fun FrameEditorScreen() {
                                     val x = point.progress * w
                                     val y = h - ((point.scale - 0.2f) / 2.3f).coerceIn(0f, 1f) * h
                                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                                    drawCircle(Color(0xFF35D8C4), 5.dp.toPx(), Offset(x, y))
+                                    drawCircle(if (i == draggedKeyIndex) Color.White else Color(0xFF35D8C4), 6.dp.toPx(), Offset(x, y))
                                 }
                                 drawPath(path, Color(0xFF35D8C4), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
                             }
                         }
+                        Text("Drag graph points horizontally to change timing and vertically to change scale.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
                                 rememberEdit()
