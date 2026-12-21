@@ -128,6 +128,8 @@ private data class EditorSnapshot(
     val nullY: Float,
     val nullZ: Float,
     val nullRotationZ: Float,
+    val nullRotationX: Float,
+    val nullRotationY: Float,
     val stickerX: Float,
     val stickerY: Float,
     val stickerScale: Float,
@@ -201,7 +203,8 @@ private fun FrameEditorScreen() {
     var nullX by remember { mutableFloatStateOf(0f) }
     var nullY by remember { mutableFloatStateOf(0f) }
     var nullZ by remember { mutableFloatStateOf(0f) }
-    var nullRotationZ by remember { mutableFloatStateOf(0f) }\n    var nullRotationX by remember { mutableFloatStateOf(0f) }\n    var nullRotationY by remember { mutableFloatStateOf(0f) }
+    var nullRotationZ by remember { mutableFloatStateOf(0f) }
+    var nullRotationX by remember { mutableFloatStateOf(0f) }\n    var nullRotationY by remember { mutableFloatStateOf(0f) }
     var stickerX by remember { mutableFloatStateOf(0f) }
     var stickerY by remember { mutableFloatStateOf(0f) }
     var stickerScale by remember { mutableFloatStateOf(1f) }
@@ -267,6 +270,8 @@ private fun FrameEditorScreen() {
         nullY = snapshot.nullY
         nullZ = snapshot.nullZ
         nullRotationZ = snapshot.nullRotationZ
+        nullRotationX = snapshot.nullRotationX
+        nullRotationY = snapshot.nullRotationY
         stickerX = snapshot.stickerX
         stickerY = snapshot.stickerY
         stickerScale = snapshot.stickerScale
@@ -421,7 +426,7 @@ private fun FrameEditorScreen() {
                     if (bitmap != null) {
                         val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
                             .setBackgroundFrameAnchor((transform.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (transform.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
-                            .setScale((0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
+                            .setScale((0.38f * transform.scale * (if (nullCreated) perspectiveScale(nullZ) else 1f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
                             .setRotationDegrees(transform.rotation + if (nullCreated) nullRotationZ else 0f)
                             .setAlphaScale(transform.opacity)
                             .build()
@@ -608,7 +613,11 @@ private fun FrameEditorScreen() {
                                             .align(Alignment.Center)
                                             .size(112.dp)
                                             .graphicsLayer {
-                                                val depthScale = (transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
+                                                val depthScale = transform.scale * if (nullCreated) perspectiveScale(nullZ) else 1f
+                                                cameraDistance = 8f * density
+                                                translationZ = if (nullCreated) nullZ * 420f else 0f
+                                                rotationX = if (nullCreated) nullRotationX else 0f
+                                                rotationY = if (nullCreated) nullRotationY else 0f
                                                 scaleX = depthScale
                                                 scaleY = depthScale
                                                 rotationZ = transform.rotation + if (nullCreated) nullRotationZ else 0f
@@ -628,7 +637,11 @@ private fun FrameEditorScreen() {
                                         .align(Alignment.Center)
                                         .offset(x = ((animatedEffect.x + if (effectKeyframes.isNotEmpty()) 0f else overlayX + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((animatedEffect.y + if (effectKeyframes.isNotEmpty()) 0f else overlayY + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
                                         .graphicsLayer {
-                                            val depthScale = (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f)
+                                            val depthScale = if (nullCreated) perspectiveScale(nullZ) else 1f
+                                            cameraDistance = 8f * density
+                                            translationZ = if (nullCreated) nullZ * 420f else 0f
+                                            rotationX = if (nullCreated) nullRotationX else 0f
+                                            rotationY = if (nullCreated) nullRotationY else 0f
                                             scaleX = depthScale
                                             scaleY = depthScale
                                             rotationZ = if (nullCreated) nullRotationZ else 0f
@@ -972,6 +985,10 @@ private fun FrameEditorScreen() {
                             Slider(value = nullY, onValueChange = { nullY = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -0.8f..0.8f)
                             Text("Z depth · front / back", color = Color(0xFFB9BBC4))
                             Slider(value = nullZ, onValueChange = { nullZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -1f..1f)
+                            Text("X rotation · ${nullRotationX.toInt()}°", color = Color(0xFFB9BBC4))
+                            Slider(value = nullRotationX, onValueChange = { nullRotationX = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -80f..80f)
+                            Text("Y rotation · ${nullRotationY.toInt()}°", color = Color(0xFFB9BBC4))
+                            Slider(value = nullRotationY, onValueChange = { nullRotationY = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -80f..80f)
                             Text("Z rotation · ${nullRotationZ.toInt()}°", color = Color(0xFFB9BBC4))
                             Slider(value = nullRotationZ, onValueChange = { nullRotationZ = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f)
                             OutlinedButton(onClick = { rememberEdit(); nullX = 0f; nullY = 0f; nullZ = 0f; nullRotationZ = 0f; nullRotationX = 0f; nullRotationY = 0f }) { Text("Reset null transform") }
