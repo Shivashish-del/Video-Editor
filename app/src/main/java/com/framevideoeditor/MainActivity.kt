@@ -68,7 +68,7 @@ import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.delay
 
-private data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f)
+private data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f)
 
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
@@ -391,6 +391,7 @@ private fun FrameEditorScreen() {
                             .setBackgroundFrameAnchor((transform.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (transform.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
                             .setScale((0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f), (0.38f * transform.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.08f, 0.9f))
                             .setRotationDegrees(transform.rotation + if (nullCreated) nullRotationZ else 0f)
+                            .setAlphaScale(transform.opacity)
                             .build()
                         visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
                     }
@@ -573,6 +574,7 @@ private fun FrameEditorScreen() {
                                                 scaleX = depthScale
                                                 scaleY = depthScale
                                                 rotationZ = transform.rotation + if (nullCreated) nullRotationZ else 0f
+                                                alpha = transform.opacity
                                                 translationX = (transform.x + if (nullCreated) nullX else 0f) * size.width
                                                 translationY = (transform.y + if (nullCreated) nullY else 0f) * size.height
                                             }
@@ -837,6 +839,8 @@ private fun FrameEditorScreen() {
                         Slider(value = selectedSticker.scale, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(scale = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = 0.25f..2.5f, enabled = stickerUris.isNotEmpty())
                         Text("Layer rotation · ${selectedSticker.rotation.toInt()}°", color = Color(0xFFB9BBC4))
                         Slider(value = selectedSticker.rotation, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(rotation = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = -180f..180f, enabled = stickerUris.isNotEmpty())
+                        Text("Layer opacity · ${(selectedSticker.opacity * 100).toInt()}%", color = Color(0xFFB9BBC4))
+                        Slider(value = selectedSticker.opacity, onValueChange = { v -> stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = it[selectedStickerIndex].copy(opacity = v) } }, onValueChangeFinished = { rememberEdit() }, valueRange = 0f..1f, enabled = stickerUris.isNotEmpty())
                         OutlinedButton(onClick = { rememberEdit(); stickerTransforms = stickerTransforms.toMutableList().also { while (it.size <= selectedStickerIndex) it.add(StickerTransform()); it[selectedStickerIndex] = StickerTransform() } }, enabled = stickerUris.isNotEmpty()) { Text("Reset selected layer") }
                         stickerUris.forEachIndexed { index, uri ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
