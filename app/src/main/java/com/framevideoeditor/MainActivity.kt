@@ -339,9 +339,14 @@ private fun FrameEditorScreen() {
         }
         val videoItems = finalClips.mapIndexed { index, media ->
             val clip = projectClips[index]
+            val sourceDurationUs = ((clip.endMs - clip.startMs).coerceAtLeast(1L)) * 1000L
             val speedProvider = object : androidx.media3.common.audio.SpeedProvider {
-                override fun getSpeed(timeUs: Long): Float = clip.speed
-                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                override fun getSpeed(timeUs: Long): Float = clip.speedAt((timeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f))
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
+                    return clip.speedPoints.sortedBy { it.progress }
+                        .firstOrNull { it.progress * sourceDurationUs > timeUs }
+                        ?.let { (it.progress * sourceDurationUs).toLong() } ?: C.TIME_UNSET
+                }
             }
             val builder = EditedMediaItem.Builder(media)
                 .setRemoveAudio(removeOriginalAudio)
