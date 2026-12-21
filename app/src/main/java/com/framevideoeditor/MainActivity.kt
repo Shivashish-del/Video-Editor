@@ -74,7 +74,8 @@ private data class EditorSnapshot(
     val removeOriginalAudio: Boolean,
     val filterPreset: String,
     val overlayX: Float,
-    val overlayY: Float
+    val overlayY: Float,
+    val clipSpeed: Float
 )
 
 class MainActivity : ComponentActivity() {
@@ -107,10 +108,11 @@ private fun FrameEditorScreen() {
     var filterPreset by remember { mutableStateOf("None") }
     var overlayX by remember { mutableFloatStateOf(0f) }
     var overlayY by remember { mutableFloatStateOf(0f) }
+    var clipSpeed by remember { mutableFloatStateOf(1f) }
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, clipSpeed)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -147,6 +149,8 @@ private fun FrameEditorScreen() {
         filterPreset = snapshot.filterPreset
         overlayX = snapshot.overlayX
         overlayY = snapshot.overlayY
+        clipSpeed = snapshot.clipSpeed
+        player.setPlaybackSpeed(clipSpeed)
         val clip = clips.getOrNull(selected)
         if (clip == null) {
             player.clearMediaItems()
@@ -165,6 +169,7 @@ private fun FrameEditorScreen() {
         positionMs = clip.startMs
         player.setMediaItem(MediaItem.fromUri(clip.uri))
         player.prepare()
+        player.setPlaybackSpeed(clipSpeed)
         player.pause()
         startMs = clip.startMs
         endMs = clip.endMs
@@ -242,8 +247,13 @@ private fun FrameEditorScreen() {
             mediaBuilder.build()
         }
         val videoItems = finalClips.map { media ->
+            val speedProvider = object : androidx.media3.common.audio.SpeedProvider {
+                override fun getSpeed(timeUs: Long): Float = clipSpeed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+            }
             val builder = EditedMediaItem.Builder(media)
                 .setRemoveAudio(removeOriginalAudio)
+                .setSpeed(speedProvider)
             val effects = mutableListOf<androidx.media3.common.Effect>()
             effects.add(Presentation.createForHeight(exportResolution))
             if (rotationDegrees != 0) {
@@ -559,6 +569,12 @@ private fun FrameEditorScreen() {
                         }
                     }
                     "Adjust" -> {
+                        Text("Clip speed", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { rate ->
+                                FilterChip(selected = clipSpeed == rate, onClick = { rememberEdit(); clipSpeed = rate; player.setPlaybackSpeed(rate) }, label = { Text("${rate}x") })
+                            }
+                        }
                         Text("Transform & filters", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Color filter", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
