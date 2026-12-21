@@ -388,7 +388,7 @@ private fun FrameEditorScreen() {
                         val key = interpolateEffect(effectKeyframes, progress)
                         val scale = (key.scale * (1f - if (nullCreated) nullZ * 0.55f else 0f)).coerceIn(0.2f, 2.5f)
                         return androidx.media3.effect.StaticOverlaySettings.Builder()
-                            .setBackgroundFrameAnchor((overlayX + key.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (overlayY + key.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
+                            .setBackgroundFrameAnchor((key.x + if (nullCreated) nullX else 0f).coerceIn(-0.9f, 0.9f), (key.y + if (nullCreated) nullY else 0f).coerceIn(-0.9f, 0.9f))
                             .setRotationDegrees(key.rotation + if (nullCreated) nullRotationZ else 0f)
                             .setScale(scale, scale)
                             .build()
@@ -567,7 +567,7 @@ private fun FrameEditorScreen() {
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .offset(x = ((overlayX + animatedEffect.x + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((overlayY + animatedEffect.y + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
+                                        .offset(x = ((animatedEffect.x + if (effectKeyframes.isNotEmpty()) 0f else overlayX + if (nullCreated) nullX else 0f) * maxWidth.value).dp, y = ((animatedEffect.y + if (effectKeyframes.isNotEmpty()) 0f else overlayY + if (nullCreated) nullY else 0f) * maxHeight.value).dp)
                                         .graphicsLayer {
                                             val depthScale = (1f - if (nullCreated) nullZ * 0.55f else 0f).coerceIn(0.35f, 1.8f)
                                             scaleX = depthScale
