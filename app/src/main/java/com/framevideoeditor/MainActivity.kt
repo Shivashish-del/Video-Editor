@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
-private fun FrameEditorScreen() {
+fun FrameEditorScreen() {
     val context = LocalContext.current
     var clips by remember { mutableStateOf(listOf<Clip>()) }
     var selected by remember { mutableIntStateOf(0) }
