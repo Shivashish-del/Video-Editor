@@ -244,41 +244,44 @@ private fun FrameEditorScreen() {
         handler.post(pollProgress)
     }
 
+    var activeTool by remember { mutableStateOf("Media") }
+
     Scaffold(
         containerColor = Color(0xFF08090D),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Frame", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("Video project", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+            Surface(color = Color(0xFF101116)) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("New project", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Saved locally", color = Color(0xFF858894), style = MaterialTheme.typography.labelSmall)
                     }
-                },
-                actions = {
-                    IconButton(onClick = { }) { Icon(Icons.Default.Undo, "Undo", tint = Color.White) }
-                    IconButton(onClick = { }) { Icon(Icons.Default.Redo, "Redo", tint = Color.White) }
                     Button(
                         onClick = { exportProject() },
                         enabled = clips.isNotEmpty() && !exporting,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.padding(end = 10.dp)
-                    ) { Text(if (exporting) "Exporting" else "Export") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF11131A))
-            )
+                        contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
+                        shape = RoundedCornerShape(7.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24D5C0), contentColor = Color(0xFF07110F))
+                    ) { Text(if (exporting) "..." else "Export", fontWeight = FontWeight.Bold) }
+                }
+            }
         },
         bottomBar = {
-            Surface(color = Color(0xFF11131A), tonalElevation = 8.dp) {
+            Surface(color = Color(0xFF111217), tonalElevation = 5.dp) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 7.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 3.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     @Composable fun Tool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit, enabled: Boolean = true) {
-                        TextButton(onClick = action, enabled = enabled) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icon, null, tint = if (enabled) Color.White else Color.Gray)
-                                Text(label, color = if (enabled) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
+                        val chosen = activeTool == label
+                        TextButton(onClick = { activeTool = label; action() }, enabled = enabled, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Icon(icon, null, tint = if (chosen) Color(0xFF35D8C4) else Color(0xFFE2E3E8), modifier = Modifier.size(22.dp))
+                                Text(label, color = if (chosen) Color(0xFF35D8C4) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -293,84 +296,96 @@ private fun FrameEditorScreen() {
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // Preview stage
+            // Large, centered portrait preview like a mobile editing workspace.
             Box(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(238.dp)
-                    .background(Color(0xFF020307), RoundedCornerShape(12.dp)),
+                Modifier.fillMaxWidth().height(264.dp).background(Color(0xFF08090D)),
                 contentAlignment = Alignment.Center
             ) {
-                if (activeClip != null) {
-                    AndroidView(
-                        factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Movie, null, tint = Color(0xFF656A78), modifier = Modifier.size(42.dp))
-                        Text("Your preview appears here", color = Color(0xFF9295A1))
-                        Button(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("Add video") }
+                Box(
+                    Modifier.height(242.dp).aspectRatio(9f / 16f)
+                        .background(Color(0xFF020204), RoundedCornerShape(3.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeClip != null) {
+                        AndroidView(
+                            factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Movie, null, tint = Color(0xFF656A78), modifier = Modifier.size(38.dp))
+                            Text("Preview", color = Color(0xFF9295A1))
+                            TextButton(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("＋ Add video", color = Color(0xFF35D8C4)) }
+                        }
                     }
                 }
             }
-            // Playback and time ruler
+
+            // Transport controls and current time.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(formatTime(positionMs) + " / " + formatTime(durationMs), color = Color(0xFFB8BBC5), style = MaterialTheme.typography.labelMedium)
+                Text(formatTime(positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Text(" / " + formatTime(durationMs), color = Color(0xFF858894), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.weight(1f))
                 IconButton(onClick = { if (playing) player.pause() else player.play() }, enabled = activeClip != null) {
                     Icon(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }
-                Text("9:16", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.width(8.dp))
+                Text("9:16", color = Color(0xFFB7B9C2), style = MaterialTheme.typography.labelSmall)
             }
-            // Timeline
+
+            // Multi-clip timeline.
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF11131A)).padding(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth().background(Color(0xFF14151B)).padding(top = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("TIMELINE", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Timeline", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
                     Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Add, "Add clips", tint = Color(0xFF35D8C4))
+                    }
                 }
                 if (clips.isEmpty()) {
-                    Text("Import videos to start editing", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp))
+                    Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                 } else {
                     Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         clips.forEachIndexed { index, clip ->
                             Surface(
                                 onClick = { loadClip(index) },
-                                color = if (index == selected) Color(0xFF254F50) else Color(0xFF252833),
-                                shape = RoundedCornerShape(8.dp),
-                                border = if (index == selected) androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF55D6C2)) else null
+                                color = if (index == selected) Color(0xFF1C3C39) else Color(0xFF292B33),
+                                shape = RoundedCornerShape(5.dp),
+                                border = if (index == selected) androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF35D8C4)) else null
                             ) {
-                                Column(Modifier.width(116.dp).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Column(Modifier.width(108.dp).height(76.dp).padding(6.dp), verticalArrangement = Arrangement.SpaceBetween) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Movie, null, tint = Color(0xFFB7C5C8), modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Clip ${index + 1}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Default.Movie, null, tint = Color(0xFFB9BBC4), modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text(formatTime(clip.length().takeIf { it > 0 } ?: 0L), color = Color(0xFFB8BBC5), style = MaterialTheme.typography.labelSmall)
-                                    Row {
-                                        IconButton(onClick = { moveClip(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Default.ChevronLeft, "Move earlier", tint = Color.White)
+                                    Text(formatTime(clip.length().takeIf { it > 0 } ?: 0L), color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        IconButton(onClick = { moveClip(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.ChevronLeft, "Move earlier", tint = Color.White, modifier = Modifier.size(17.dp))
                                         }
-                                        IconButton(onClick = { moveClip(index, index + 1) }, enabled = index < clips.lastIndex, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White)
+                                        IconButton(onClick = { moveClip(index, index + 1) }, enabled = index < clips.lastIndex, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White, modifier = Modifier.size(17.dp))
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                clips = clips.toMutableList().also { it.removeAt(index) }
-                                                if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
-                                                else loadClip(selected.coerceAtMost(clips.lastIndex))
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) { Icon(Icons.Default.Delete, "Delete clip", tint = Color(0xFFFF8A80)) }
+                                        IconButton(onClick = {
+                                            clips = clips.toMutableList().also { it.removeAt(index) }
+                                            if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
+                                            else loadClip(selected.coerceAtMost(clips.lastIndex))
+                                        }, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.Delete, "Delete clip", tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
@@ -382,48 +397,69 @@ private fun FrameEditorScreen() {
                     onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
                     valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
                     enabled = activeClip != null && durationMs > 0,
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp).height(28.dp),
+                    colors = SliderDefaults.colors(thumbColor = Color(0xFF35D8C4), activeTrackColor = Color(0xFF35D8C4))
                 )
-                Text("PLAYHEAD  ${formatTime(positionMs)}", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 14.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("00:00", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
+                    Text("PLAYHEAD  ${formatTime(positionMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                }
             }
-            // Editing inspector
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Clip controls", color = Color.White, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { startMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
-                    OutlinedButton(onClick = { endMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
-                    OutlinedButton(onClick = { splitAtPlayhead() }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCut, null); Text("Split") }
-                }
-                Text("Text overlay", color = Color.White, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = overlayText, onValueChange = { overlayText = it },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("Add text to your video") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Background music", color = Color.White, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Text(if (musicUri == null) "Choose" else "Change") }
-                    if (musicUri != null) IconButton(onClick = { musicUri = null }) { Icon(Icons.Default.Close, "Remove music", tint = Color.White) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Volume", color = Color(0xFFB8BBC5), modifier = Modifier.width(70.dp))
-                    Slider(value = musicVolume, onValueChange = { musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
-                    Text("${(musicVolume * 100).toInt()}%", color = Color.White)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Resolution", color = Color.White)
-                    SingleChoiceSegmentedButtonRow {
-                        SegmentedButton(selected = exportResolution == 720, onClick = { exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
-                        SegmentedButton(selected = exportResolution == 1080, onClick = { exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
+
+            // Contextual editing panel, kept compact beneath the timeline.
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xFF0D0E13)).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (activeTool) {
+                    "Text" -> {
+                        Text("Text overlay", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            value = overlayText, onValueChange = { overlayText = it },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            placeholder = { Text("Type your text") },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                        )
+                    }
+                    "Audio" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Background music", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(if (musicUri == null) "No audio selected" else "Audio track added", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Text(if (musicUri == null) "Add audio" else "Change") }
+                            if (musicUri != null) IconButton(onClick = { musicUri = null }) { Icon(Icons.Default.Close, "Remove audio", tint = Color.White) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Volume", color = Color(0xFFB9BBC4), modifier = Modifier.width(62.dp))
+                            Slider(value = musicVolume, onValueChange = { musicVolume = it }, modifier = Modifier.weight(1f), enabled = musicUri != null)
+                            Text("${(musicVolume * 100).toInt()}%", color = Color.White)
+                        }
+                    }
+                    "Adjust" -> {
+                        Text("Export resolution", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        SingleChoiceSegmentedButtonRow {
+                            SegmentedButton(selected = exportResolution == 720, onClick = { exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
+                            SegmentedButton(selected = exportResolution == 1080, onClick = { exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
+                        }
+                    }
+                    "Split" -> {
+                        Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { startMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
+                            OutlinedButton(onClick = { endMs = positionMs }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
+                            OutlinedButton(onClick = { splitAtPlayhead() }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentCut, null); Text("Split") }
+                        }
+                    }
+                    else -> {
+                        Text("Edit your video", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Select a clip in the timeline, then choose a tool below.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (exporting) {
-                    LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth())
-                    Text("Rendering video… ${(exportProgress * 100).toInt()}%", color = Color(0xFFB8BBC5))
+                    LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF35D8C4))
+                    Text("Exporting video… ${(exportProgress * 100).toInt()}%", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                 }
-                Text("Offline editing • No account • No watermark", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
-                Spacer(Modifier.height(8.dp))
             }
         }
     }
