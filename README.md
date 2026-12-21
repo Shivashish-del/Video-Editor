@@ -17,6 +17,10 @@ Run:
 
 The GitHub Actions workflow produces Frame-Video-Editor-debug under the Actions run artifacts.
 
+## Stage 2 in progress
+
+Timeline math now includes validated trim ranges, nearest-edge snapping and a zoomable time-to-pixel viewport. The editor timeline will use these primitives for draggable handles and magnetic playhead behavior.
+
 ## Next stages
 
 1. Project home screen with persistent Room metadata and crash recovery
