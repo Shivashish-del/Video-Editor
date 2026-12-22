@@ -3,25 +3,109 @@
   "catalogVersion": 1,
   "effects": [
     {
-      "id": "soft-vignette",
-      "name": "Soft Vignette",
-      "category": "Color and light",
+      "id": "reorient-sphere",
+      "name": "360\u00ba Reorient Sphere",
+      "category": "3D and shape",
       "version": 1,
-      "package": "packages/soft-vignette/"
+      "package": "packages/reorient-sphere/"
     },
     {
-      "id": "monochrome",
-      "name": "Monochrome",
-      "category": "Color and light",
+      "id": "360-viewer",
+      "name": "360\u00ba Viewer",
+      "category": "3D and shape",
       "version": 1,
-      "package": "packages/monochrome/"
+      "package": "packages/360-viewer/"
     },
     {
-      "id": "channel-shift",
-      "name": "Channel Shift",
-      "category": "Color and light",
+      "id": "box",
+      "name": "Box",
+      "category": "3D and shape",
       "version": 1,
-      "package": "packages/channel-shift/"
+      "package": "packages/box/"
+    },
+    {
+      "id": "cube",
+      "name": "Cube",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/cube/"
+    },
+    {
+      "id": "cylinder",
+      "name": "Cylinder",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/cylinder/"
+    },
+    {
+      "id": "ellipsoid",
+      "name": "Ellipsoid",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/ellipsoid/"
+    },
+    {
+      "id": "hexagonal-prism",
+      "name": "Hexagonal Prism",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/hexagonal-prism/"
+    },
+    {
+      "id": "hollow-box",
+      "name": "Hollow Box",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/hollow-box/"
+    },
+    {
+      "id": "octahedron",
+      "name": "Octahedron",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/octahedron/"
+    },
+    {
+      "id": "pyramid",
+      "name": "Pyramid",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/pyramid/"
+    },
+    {
+      "id": "smooth-bevel",
+      "name": "Smooth Bevel",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/smooth-bevel/"
+    },
+    {
+      "id": "star-polyhedron",
+      "name": "Star Polyhedron",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/star-polyhedron/"
+    },
+    {
+      "id": "star-prism",
+      "name": "Star Prism",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/star-prism/"
+    },
+    {
+      "id": "three-axis-cross",
+      "name": "Three-axis Cross",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/three-axis-cross/"
+    },
+    {
+      "id": "torus",
+      "name": "Torus",
+      "category": "3D and shape",
+      "version": 1,
+      "package": "packages/torus/"
     },
     {
       "id": "box-blur",
@@ -113,6 +197,930 @@
       "category": "Blur and focus",
       "version": 1,
       "package": "packages/zoom-blur/"
+    },
+    {
+      "id": "brightness-contrast",
+      "name": "Brightness / Contrast",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/brightness-contrast/"
+    },
+    {
+      "id": "channel-shift",
+      "name": "Channel Shift",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/channel-shift/"
+    },
+    {
+      "id": "color-temperature",
+      "name": "Color Temperature",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/color-temperature/"
+    },
+    {
+      "id": "color-tune",
+      "name": "Color Tune",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/color-tune/"
+    },
+    {
+      "id": "colorize",
+      "name": "Colorize",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/colorize/"
+    },
+    {
+      "id": "dark-glow",
+      "name": "Dark Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/dark-glow/"
+    },
+    {
+      "id": "edge-glow",
+      "name": "Edge Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/edge-glow/"
+    },
+    {
+      "id": "electric-edges",
+      "name": "Electric Edges",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/electric-edges/"
+    },
+    {
+      "id": "exposure-gamma",
+      "name": "Exposure / Gamma",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/exposure-gamma/"
+    },
+    {
+      "id": "four-color-gradient",
+      "name": "Four-color Gradient",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/four-color-gradient/"
+    },
+    {
+      "id": "glow",
+      "name": "Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/glow/"
+    },
+    {
+      "id": "glow-scan",
+      "name": "Glow Scan",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/glow-scan/"
+    },
+    {
+      "id": "gradient-map",
+      "name": "Gradient Map",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/gradient-map/"
+    },
+    {
+      "id": "gradient-overlay",
+      "name": "Gradient Overlay",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/gradient-overlay/"
+    },
+    {
+      "id": "highlights-shadows",
+      "name": "Highlights and Shadows",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/highlights-shadows/"
+    },
+    {
+      "id": "hot-color",
+      "name": "Hot Color",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/hot-color/"
+    },
+    {
+      "id": "hue-shift",
+      "name": "Hue Shift",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/hue-shift/"
+    },
+    {
+      "id": "inner-glow",
+      "name": "Inner Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/inner-glow/"
+    },
+    {
+      "id": "invert",
+      "name": "Invert",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/invert/"
+    },
+    {
+      "id": "iridescence",
+      "name": "Iridescence",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/iridescence/"
+    },
+    {
+      "id": "lens-flare",
+      "name": "Lens Flare",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/lens-flare/"
+    },
+    {
+      "id": "light-glow",
+      "name": "Light Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/light-glow/"
+    },
+    {
+      "id": "linear-streaks",
+      "name": "Linear Streaks",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/linear-streaks/"
+    },
+    {
+      "id": "monochrome",
+      "name": "Monochrome",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/monochrome/"
+    },
+    {
+      "id": "rays",
+      "name": "Rays",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/rays/"
+    },
+    {
+      "id": "saturation-vibrance",
+      "name": "Saturation / Vibrance",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/saturation-vibrance/"
+    },
+    {
+      "id": "soft-glow",
+      "name": "Soft Glow",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/soft-glow/"
+    },
+    {
+      "id": "soft-vignette",
+      "name": "Soft Vignette",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/soft-vignette/"
+    },
+    {
+      "id": "solid-color",
+      "name": "Solid Color",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/solid-color/"
+    },
+    {
+      "id": "spot-color",
+      "name": "Spot Color",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/spot-color/"
+    },
+    {
+      "id": "stroke-color",
+      "name": "Stroke Color",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/stroke-color/"
+    },
+    {
+      "id": "threshold",
+      "name": "Threshold",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/threshold/"
+    },
+    {
+      "id": "zoom-streaks",
+      "name": "Zoom Streaks",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/zoom-streaks/"
+    },
+    {
+      "id": "bend",
+      "name": "Bend",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/bend/"
+    },
+    {
+      "id": "bump-map",
+      "name": "Bump Map",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/bump-map/"
+    },
+    {
+      "id": "circular-ripple",
+      "name": "Circular Ripple",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/circular-ripple/"
+    },
+    {
+      "id": "curl",
+      "name": "Curl",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/curl/"
+    },
+    {
+      "id": "displacement-map",
+      "name": "Displacement Map",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/displacement-map/"
+    },
+    {
+      "id": "fractal-warp",
+      "name": "Fractal Warp",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/fractal-warp/"
+    },
+    {
+      "id": "glass",
+      "name": "Glass",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/glass/"
+    },
+    {
+      "id": "inner-pinch-bulge",
+      "name": "Inner Pinch/Bulge",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/inner-pinch-bulge/"
+    },
+    {
+      "id": "omino-glass",
+      "name": "Omino Glass",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/omino-glass/"
+    },
+    {
+      "id": "pinch-bulge",
+      "name": "Pinch/Bulge",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/pinch-bulge/"
+    },
+    {
+      "id": "polar-coordinates",
+      "name": "Polar Coordinates",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/polar-coordinates/"
+    },
+    {
+      "id": "polar-displacement-map",
+      "name": "Polar Displacement Map",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/polar-displacement-map/"
+    },
+    {
+      "id": "random-displacement",
+      "name": "Random Displacement",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/random-displacement/"
+    },
+    {
+      "id": "roughen-edges",
+      "name": "Roughen Edges",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/roughen-edges/"
+    },
+    {
+      "id": "spherize",
+      "name": "Spherize",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/spherize/"
+    },
+    {
+      "id": "squeeze",
+      "name": "Squeeze",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/squeeze/"
+    },
+    {
+      "id": "stretch-axis",
+      "name": "Stretch Axis",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/stretch-axis/"
+    },
+    {
+      "id": "stretch-segment",
+      "name": "Stretch Segment",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/stretch-segment/"
+    },
+    {
+      "id": "swirl",
+      "name": "Swirl",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/swirl/"
+    },
+    {
+      "id": "turbulence",
+      "name": "Turbulence",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/turbulence/"
+    },
+    {
+      "id": "turbulent-displace",
+      "name": "Turbulent Displace",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/turbulent-displace/"
+    },
+    {
+      "id": "wave-warp",
+      "name": "Wave Warp",
+      "category": "Distortion and geometry",
+      "version": 1,
+      "package": "packages/wave-warp/"
+    },
+    {
+      "id": "chroma-key",
+      "name": "Chroma Key",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/chroma-key/"
+    },
+    {
+      "id": "feather",
+      "name": "Feather",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/feather/"
+    },
+    {
+      "id": "find-edges",
+      "name": "Find Edges",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/find-edges/"
+    },
+    {
+      "id": "luma-key",
+      "name": "Luma Key",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/luma-key/"
+    },
+    {
+      "id": "matte-choker",
+      "name": "Matte Choker",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/matte-choker/"
+    },
+    {
+      "id": "smooth-edges",
+      "name": "Smooth Edges",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/smooth-edges/"
+    },
+    {
+      "id": "solid-matte",
+      "name": "Solid Matte",
+      "category": "Keying, edges and matte",
+      "version": 1,
+      "package": "packages/solid-matte/"
+    },
+    {
+      "id": "auto-shake",
+      "name": "Auto-Shake",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/auto-shake/"
+    },
+    {
+      "id": "blink",
+      "name": "Blink",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/blink/"
+    },
+    {
+      "id": "echo-keyframes",
+      "name": "Echo Keyframes",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/echo-keyframes/"
+    },
+    {
+      "id": "fade-in-out",
+      "name": "Fade In/Out",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/fade-in-out/"
+    },
+    {
+      "id": "flicker",
+      "name": "Flicker",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/flicker/"
+    },
+    {
+      "id": "flip-layer",
+      "name": "Flip Layer",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/flip-layer/"
+    },
+    {
+      "id": "move-along-path",
+      "name": "Move Along Path",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/move-along-path/"
+    },
+    {
+      "id": "offset",
+      "name": "Offset",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/offset/"
+    },
+    {
+      "id": "oscillate",
+      "name": "Oscillate",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/oscillate/"
+    },
+    {
+      "id": "pulse-opacity",
+      "name": "Pulse Opacity",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/pulse-opacity/"
+    },
+    {
+      "id": "pulse-size",
+      "name": "Pulse Size",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/pulse-size/"
+    },
+    {
+      "id": "random-jitter",
+      "name": "Random Jitter",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/random-jitter/"
+    },
+    {
+      "id": "spin",
+      "name": "Spin",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/spin/"
+    },
+    {
+      "id": "swing",
+      "name": "Swing",
+      "category": "Movement and animation",
+      "version": 1,
+      "package": "packages/swing/"
+    },
+    {
+      "id": "block-noise",
+      "name": "Block Noise",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/block-noise/"
+    },
+    {
+      "id": "clouds",
+      "name": "Clouds",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/clouds/"
+    },
+    {
+      "id": "contour-gradient",
+      "name": "Contour Gradient",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/contour-gradient/"
+    },
+    {
+      "id": "contour-lines",
+      "name": "Contour Lines",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/contour-lines/"
+    },
+    {
+      "id": "contour-strips",
+      "name": "Contour Strips",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/contour-strips/"
+    },
+    {
+      "id": "fractal-ridges",
+      "name": "Fractal Ridges",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/fractal-ridges/"
+    },
+    {
+      "id": "lightning",
+      "name": "Lightning",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/lightning/"
+    },
+    {
+      "id": "noise",
+      "name": "Noise",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/noise/"
+    },
+    {
+      "id": "simple-starfield",
+      "name": "Simple Starfield",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/simple-starfield/"
+    },
+    {
+      "id": "starfield",
+      "name": "Starfield",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/starfield/"
+    },
+    {
+      "id": "voronoi-cells",
+      "name": "Voronoi Cells",
+      "category": "Noise, texture and procedural",
+      "version": 1,
+      "package": "packages/voronoi-cells/"
+    },
+    {
+      "id": "channel-remap-hsv",
+      "name": "Channel Remap (HSV)",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/channel-remap-hsv/"
+    },
+    {
+      "id": "channel-remap-rgb",
+      "name": "Channel Remap (RGB)",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/channel-remap-rgb/"
+    },
+    {
+      "id": "cmyk-halftone-dots",
+      "name": "CMYK Halftone Dots",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/cmyk-halftone-dots/"
+    },
+    {
+      "id": "copy-background",
+      "name": "Copy Background",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/copy-background/"
+    },
+    {
+      "id": "fill-behind",
+      "name": "Fill Behind",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/fill-behind/"
+    },
+    {
+      "id": "long-shadow",
+      "name": "Long Shadow",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/long-shadow/"
+    },
+    {
+      "id": "magnify-background",
+      "name": "Magnify Background",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/magnify-background/"
+    },
+    {
+      "id": "palette-map",
+      "name": "Palette Map",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/palette-map/"
+    },
+    {
+      "id": "posterize",
+      "name": "Posterize",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/posterize/"
+    },
+    {
+      "id": "radial-rays",
+      "name": "Radial Rays",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/radial-rays/"
+    },
+    {
+      "id": "radial-shadow",
+      "name": "Radial Shadow",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/radial-shadow/"
+    },
+    {
+      "id": "raster-extrude",
+      "name": "Raster Extrude",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/raster-extrude/"
+    },
+    {
+      "id": "ribbon",
+      "name": "Ribbon",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/ribbon/"
+    },
+    {
+      "id": "spectral-map",
+      "name": "Spectral Map",
+      "category": "Other effects",
+      "version": 1,
+      "package": "packages/spectral-map/"
+    },
+    {
+      "id": "block-dissolve",
+      "name": "Block Dissolve",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/block-dissolve/"
+    },
+    {
+      "id": "checker",
+      "name": "Checker",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/checker/"
+    },
+    {
+      "id": "dots",
+      "name": "Dots",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/dots/"
+    },
+    {
+      "id": "grid",
+      "name": "Grid",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/grid/"
+    },
+    {
+      "id": "grid-repeat",
+      "name": "Grid Repeat",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/grid-repeat/"
+    },
+    {
+      "id": "halftone-dots",
+      "name": "Halftone Dots",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/halftone-dots/"
+    },
+    {
+      "id": "halftone-lines",
+      "name": "Halftone Lines",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/halftone-lines/"
+    },
+    {
+      "id": "heart",
+      "name": "Heart",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/heart/"
+    },
+    {
+      "id": "hexagon-array",
+      "name": "Hexagon Array",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/hexagon-array/"
+    },
+    {
+      "id": "hexagon-tile-rotate",
+      "name": "Hexagon Tile Rotate",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/hexagon-tile-rotate/"
+    },
+    {
+      "id": "hexagon-tile-shift",
+      "name": "Hexagon Tile Shift",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/hexagon-tile-shift/"
+    },
+    {
+      "id": "hexagon-tiling",
+      "name": "Hexagon Tiling",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/hexagon-tiling/"
+    },
+    {
+      "id": "kaleidoscope",
+      "name": "Kaleidoscope",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/kaleidoscope/"
+    },
+    {
+      "id": "linear-repeat",
+      "name": "Linear Repeat",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/linear-repeat/"
+    },
+    {
+      "id": "mirror",
+      "name": "Mirror",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/mirror/"
+    },
+    {
+      "id": "mosaic",
+      "name": "Mosaic",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/mosaic/"
+    },
+    {
+      "id": "pixelate",
+      "name": "Pixelate",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/pixelate/"
+    },
+    {
+      "id": "radial-repeat",
+      "name": "Radial Repeat",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/radial-repeat/"
+    },
+    {
+      "id": "repeat",
+      "name": "Repeat",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/repeat/"
+    },
+    {
+      "id": "repeat-along-path",
+      "name": "Repeat Along Path",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/repeat-along-path/"
+    },
+    {
+      "id": "replace-color",
+      "name": "Replace Color",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/replace-color/"
+    },
+    {
+      "id": "scatter-repeat",
+      "name": "Scatter Repeat",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/scatter-repeat/"
+    },
+    {
+      "id": "spin-streaks",
+      "name": "Spin Streaks",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/spin-streaks/"
+    },
+    {
+      "id": "star",
+      "name": "Star",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/star/"
+    },
+    {
+      "id": "stripes",
+      "name": "Stripes",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/stripes/"
+    },
+    {
+      "id": "tile-rotate",
+      "name": "Tile Rotate",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/tile-rotate/"
+    },
+    {
+      "id": "tile-shift",
+      "name": "Tile Shift",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/tile-shift/"
+    },
+    {
+      "id": "tiles",
+      "name": "Tiles",
+      "category": "Patterns, tiles and repeats",
+      "version": 1,
+      "package": "packages/tiles/"
+    },
+    {
+      "id": "dissolve",
+      "name": "Dissolve",
+      "category": "Transitions",
+      "version": 1,
+      "package": "packages/dissolve/"
+    },
+    {
+      "id": "radial-wipe",
+      "name": "Radial Wipe",
+      "category": "Transitions",
+      "version": 1,
+      "package": "packages/radial-wipe/"
+    },
+    {
+      "id": "wipe",
+      "name": "Wipe",
+      "category": "Transitions",
+      "version": 1,
+      "package": "packages/wipe/"
     }
   ]
 }

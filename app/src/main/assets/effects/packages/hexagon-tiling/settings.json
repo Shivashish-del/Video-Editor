@@ -1,0 +1,15 @@
+{
+  "id": "hexagon-tiling",
+  "name": "Hexagon Tiling",
+  "category": "Patterns, tiles and repeats",
+  "version": 1,
+  "parameters": [
+    {
+      "id": "amount",
+      "label": "Amount",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5
+    }
+  ]
+}

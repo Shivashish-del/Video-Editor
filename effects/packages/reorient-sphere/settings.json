@@ -1,0 +1,15 @@
+{
+  "id": "reorient-sphere",
+  "name": "360\u00ba Reorient Sphere",
+  "category": "3D and shape",
+  "version": 1,
+  "parameters": [
+    {
+      "id": "amount",
+      "label": "Yaw",
+      "min": -1.0,
+      "max": 1.0,
+      "default": 0.0
+    }
+  ]
+}

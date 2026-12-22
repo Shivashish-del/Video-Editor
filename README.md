@@ -49,6 +49,13 @@ Timed caption cues can be added at the playhead, edited directly, trimmed on the
 
 Export offers 720p or 1080p output and Compact (4 Mbps), Standard (8 Mbps), or High (12 Mbps) video bitrate presets through the Media3 encoder settings. The Adjust panel can generate a local 540p, 2 Mbps proxy and switch preview playback between the proxy and original; final export keeps using original media. Proxy generation and switching need Android runtime verification. Device-based performance checks remain pending.
 
-## Effects work started
+## Effects implementation status
 
-`docs/effects-checklist.md` tracks the 169 named Effects Guide entries with inferred family groupings. The Effects panel reads an HTTPS catalog, falls back to a bundled catalog, filters by category, downloads the shader/settings/thumbnail package to app-private storage with progress, and can delete installed packages. Installed packages are available offline. The first three sample packages and all 13 Blur and Focus packages use an original GLES fragment shader; installed effects can be applied, adjusted with sliders, stacked, reordered, removed, and sent to Media3 preview and export. Keyframe animation for effect parameters and device rendering verification remain pending. Catalog cards show package preview art, while the processed video preview displays active effects.
+`docs/effects-checklist.md` inventories 169 named entries from the public Effects Guide, with inferred family groupings. The online and bundled catalogs contain 159 original shader packages: 13 blur/focus, 32 color/light entries plus the sample Monochrome package, 22 distortion/geometry, 14 movement/animation, 28 patterns, 7 keying/matte, 11 procedural, 14 other, 14 3D/shape shader overlays, and 3 transition prototypes. The Effects panel supports package download, offline use, deletion, slider controls and stacking. The package renderer passes presentation time to `uTime` shaders. Eight text modes are wired into the text layer for preview and export.
+
+Six checklist entries remain pending integration: Time Quantization, Dissolve/Radial Wipe/Wipe as adjacent-clip transitions, Stroke Taper, and Tunnel. Effect-parameter keyframing is also not implemented. The latest local Android debug build and JVM unit tests pass; shader compilation on a device and rendered device checks remain pending.
+
+
+## XML project import
+
+Use **More → Import XML** to select an Alight Motion scene/project XML. Import reads the canvas size/background and text layer content/timing; the first text layer becomes the editable text overlay and additional text layers become timed captions. When the XML has media layers, select their referenced video, image, and audio files in the same order as the XML layers. Video and image layers are added with their XML timing, and the first audio layer is selected as music. Shapes and effects are reported but not converted. Embedded `.alight` bundles and full Alight Motion project compatibility are not supported. XML parsing disables external entities and rejects files larger than 10 MB.

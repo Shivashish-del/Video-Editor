@@ -1,0 +1,15 @@
+{
+  "id": "hexagon-tile-shift",
+  "name": "Hexagon Tile Shift",
+  "category": "Patterns, tiles and repeats",
+  "version": 1,
+  "parameters": [
+    {
+      "id": "amount",
+      "label": "Amount",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5
+    }
+  ]
+}

@@ -36,6 +36,7 @@ private class PackageShaderProgram(
 ) : BaseGlShaderProgram(useHdr, 1) {
     private val program = GlProgram(context, VERTEX_SHADER, fragmentShader)
     private val hasResolutionUniform = fragmentShader.contains("uTexelStep")
+    private val hasTimeUniform = fragmentShader.contains("uniform float uTime")
 
     init {
         program.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
@@ -53,6 +54,7 @@ private class PackageShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             program.use()
+            if (hasTimeUniform) program.setFloatUniform("uTime", presentationTimeUs.coerceAtLeast(0L) / 1_000_000f)
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)

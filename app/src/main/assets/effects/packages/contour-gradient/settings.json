@@ -1,0 +1,15 @@
+{
+  "id": "contour-gradient",
+  "name": "Contour Gradient",
+  "category": "Noise, texture and procedural",
+  "version": 1,
+  "parameters": [
+    {
+      "id": "amount",
+      "label": "Amount",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5
+    }
+  ]
+}

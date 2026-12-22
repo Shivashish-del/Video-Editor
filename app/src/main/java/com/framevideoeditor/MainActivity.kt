@@ -7,6 +7,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
+import android.graphics.Color as AndroidColor
 import android.graphics.PorterDuff
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -30,6 +31,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +56,13 @@ import com.framevideoeditor.domain.EffectPackageStore
 import com.framevideoeditor.domain.EffectPackageSettings
 import com.framevideoeditor.domain.PackageShaderEffect
 import androidx.compose.runtime.*
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import com.google.android.gms.tasks.Tasks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
@@ -87,7 +96,6 @@ import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private const val EFFECT_CATALOG_URL = "https://raw.githubusercontent.com/Shivashish-del/Video-Editor/stage2-recovery/effects/catalog.json"
 
@@ -114,6 +122,33 @@ private fun maskStickerBitmap(source: Bitmap, shape: com.framevideoeditor.domain
     return output
 }
 
+/** Creates an alpha cutout from ML Kit's person confidence mask. */
+private fun removePersonBackground(source: Bitmap): Bitmap {
+    val options = SelfieSegmenterOptions.Builder()
+        .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+        .build()
+    val segmenter = Segmentation.getClient(options)
+    try {
+        val result = Tasks.await(segmenter.process(InputImage.fromBitmap(source, 0)))
+        val mask = result.buffer
+        val maskWidth = result.width
+        val maskHeight = result.height
+        val pixels = IntArray(source.width * source.height)
+        for (y in 0 until source.height) {
+            val my = (y.toFloat() * maskHeight / source.height).toInt().coerceIn(0, maskHeight - 1)
+            for (x in 0 until source.width) {
+                val mx = (x.toFloat() * maskWidth / source.width).toInt().coerceIn(0, maskWidth - 1)
+                val confidence = mask.getFloat((my * maskWidth + mx) * 4).coerceIn(0f, 1f)
+                val original = source.getPixel(x, y)
+                pixels[y * source.width + x] = AndroidColor.argb((confidence * 255f).toInt(), AndroidColor.red(original), AndroidColor.green(original), AndroidColor.blue(original))
+            }
+        }
+        return Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
+    } finally {
+        segmenter.close()
+    }
+}
+
 private fun canvasMatte(width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, mask: com.framevideoeditor.domain.MaskShape, background: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(2), height.coerceAtLeast(2), Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bitmap)
@@ -133,6 +168,65 @@ private fun canvasMatte(width: Int, height: Int, sourceWidth: Int, sourceHeight:
         }
     }
     return bitmap
+}
+
+private data class LumaScopeData(val bins: List<Float> = List(48) { 0f }, val shadows: Float = 0f, val highlights: Float = 0f)
+
+@Composable
+private fun LumaScope(uri: Uri?, frameTimeMs: Long) {
+    val context = LocalContext.current
+    val scopeData by produceState(LumaScopeData(), uri, frameTimeMs / 500L) {
+        value = if (uri == null) LumaScopeData() else withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val frame = retriever.getFrameAtTime((frameTimeMs * 1000L).coerceAtLeast(0L), MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: return@withContext LumaScopeData()
+                val small = Bitmap.createScaledBitmap(frame, 128, 72, true)
+                if (small !== frame) frame.recycle()
+                val pixels = IntArray(small.width * small.height)
+                small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+                small.recycle()
+                val counts = IntArray(48)
+                var dark = 0
+                var bright = 0
+                pixels.forEach { color ->
+                    val y = (0.2126f * AndroidColor.red(color) + 0.7152f * AndroidColor.green(color) + 0.0722f * AndroidColor.blue(color)).toInt().coerceIn(0, 255)
+                    counts[(y * counts.size / 256).coerceIn(0, counts.lastIndex)]++
+                    if (y <= 8) dark++
+                    if (y >= 247) bright++
+                }
+                val maxCount = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
+                LumaScopeData(counts.map { it.toFloat() / maxCount }, dark.toFloat() / pixels.size, bright.toFloat() / pixels.size)
+            } catch (_: Exception) { LumaScopeData() } finally { runCatching { retriever.release() } }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text("Luminance scope · current frame", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Canvas(Modifier.fillMaxWidth().height(92.dp).background(Color(0xFF12151B), RoundedCornerShape(8.dp)).padding(8.dp)) {
+            val chartHeight = size.height
+            val chartWidth = size.width
+            for (i in 0..4) {
+                val y = chartHeight * i / 4f
+                drawLine(Color(0xFF30343D), Offset(0f, y), Offset(chartWidth, y), 1f)
+            }
+            val barWidth = chartWidth / scopeData.bins.size
+            scopeData.bins.forEachIndexed { index, amount ->
+                val height = amount * chartHeight
+                drawRect(Color(0xFF56D8CB), Offset(index * barWidth + 1f, chartHeight - height), androidx.compose.ui.geometry.Size((barWidth - 2f).coerceAtLeast(1f), height))
+            }
+            drawLine(Color(0x66FFFFFF), Offset(chartWidth * 0.04f, 0f), Offset(chartWidth * 0.04f, chartHeight), 1f)
+            drawLine(Color(0x66FFFFFF), Offset(chartWidth * 0.96f, 0f), Offset(chartWidth * 0.96f, chartHeight), 1f)
+        }
+        val warning = when {
+            scopeData.shadows >= 0.08f && scopeData.highlights >= 0.08f -> "High and low clipping: ${(scopeData.shadows * 100).toInt()}% shadows · ${(scopeData.highlights * 100).toInt()}% highlights"
+            scopeData.shadows >= 0.08f -> "Shadows too low: ${(scopeData.shadows * 100).toInt()}% near black"
+            scopeData.highlights >= 0.08f -> "Highlights too high: ${(scopeData.highlights * 100).toInt()}% near white"
+            else -> "No strong clipping detected · ${(scopeData.shadows * 100).toInt()}% shadows · ${(scopeData.highlights * 100).toInt()}% highlights"
+        }
+        Text(warning, color = if (scopeData.shadows >= 0.08f || scopeData.highlights >= 0.08f) Color(0xFFFFC56D) else Color(0xFF9DA5B2), style = MaterialTheme.typography.labelSmall)
+        Text("Left = dark · right = bright. Scope is sampled from the source preview frame.", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 private data class SpeedPoint(val progress: Float, val speed: Float)
@@ -180,6 +274,7 @@ private data class EditorSnapshot(
     val startMs: Long,
     val endMs: Long,
     val overlayText: String,
+    val textEffectPreset: String,
     val textTiming: com.framevideoeditor.domain.TimelineRange?,
     val captions: List<CaptionCue>,
     val canvasAspect: Float,
@@ -310,13 +405,19 @@ fun FrameEditorScreen() {
         effectParameterValues = effectSettings.mapValues { (_, settings) -> settings.parameters.associate { it.id to it.default } }
     }
     var overlayText by remember { mutableStateOf("") }
+    var textEffectPreset by remember { mutableStateOf("None") }
     var textTiming by remember { mutableStateOf<com.framevideoeditor.domain.TimelineRange?>(null) }
     var captions by remember { mutableStateOf(listOf<CaptionCue>()) }
     var captionDraft by remember { mutableStateOf("") }
+    var xmlImportNotice by remember { mutableStateOf<String?>(null) }
+    var pendingXmlMedia by remember { mutableStateOf<List<ImportedXmlMedia>>(emptyList()) }
+    var activeTool by remember { mutableStateOf("Media") }
     var canvasAspect by remember { mutableFloatStateOf(9f / 16f) }
     var canvasBackground by remember { mutableIntStateOf(android.graphics.Color.BLACK) }
     var stickerTimings by remember { mutableStateOf(listOf<com.framevideoeditor.domain.TimelineRange>()) }
     var stickerUris by remember { mutableStateOf(listOf<Uri>()) }
+    val backgroundRemovedImages = remember { mutableStateMapOf<String, Bitmap>() }
+    var backgroundRemovalBusy by remember { mutableStateOf(false) }
     var stickerTransforms by remember { mutableStateOf(listOf<StickerTransform>()) }
     var stickerMasks by remember { mutableStateOf(listOf<com.framevideoeditor.domain.MaskShape>()) }
     var stickerKeyframes by remember { mutableStateOf(listOf<List<EffectKeyframe>>()) }
@@ -347,7 +448,7 @@ fun FrameEditorScreen() {
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(positionMs, clips.toList(), selected, startMs, endMs, overlayText, textTiming, captions.toList(), canvasAspect, canvasBackground, stickerTimings.toList(), stickerUris.toList(), stickerTransforms.toList(), stickerMasks.toList(), stickerKeyframes.map { it.toList() }, selectedStickerIndex, musicUri, musicVolume, exportResolution, exportBitrate, rotationDegrees, videoScale, videoMask, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullGroups, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
+    fun currentSnapshot() = EditorSnapshot(positionMs, clips.toList(), selected, startMs, endMs, overlayText, textEffectPreset, textTiming, captions.toList(), canvasAspect, canvasBackground, stickerTimings.toList(), stickerUris.toList(), stickerTransforms.toList(), stickerMasks.toList(), stickerKeyframes.map { it.toList() }, selectedStickerIndex, musicUri, musicVolume, exportResolution, exportBitrate, rotationDegrees, videoScale, videoMask, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullGroups, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -417,6 +518,7 @@ fun FrameEditorScreen() {
         startMs = snapshot.startMs
         endMs = snapshot.endMs
         overlayText = snapshot.overlayText
+        textEffectPreset = snapshot.textEffectPreset
         textTiming = snapshot.textTiming
         captions = snapshot.captions
         canvasAspect = snapshot.canvasAspect
@@ -561,6 +663,94 @@ fun FrameEditorScreen() {
         }
     }
 
+    val xmlMediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val media = pendingXmlMedia
+        pendingXmlMedia = emptyList()
+        if (uris.isNotEmpty() && media.isNotEmpty()) {
+            uris.forEach { picked -> try { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
+            rememberEdit()
+            // XML scene files usually retain a MIME type. When they do not, use the
+            // selected document's content type so ordinary media refs can still relink.
+            val matched = media.zip(uris).map { (layer, picked) ->
+                val rawType = layer.type.lowercase()
+                val mime = when (rawType) {
+                    "video" -> "video/*"
+                    "image" -> "image/*"
+                    "audio" -> "audio/*"
+                    else -> rawType.ifBlank { context.contentResolver.getType(picked).orEmpty() }.lowercase()
+                }
+                Triple(layer, picked, mime)
+            }
+            val videos = matched.filter { it.third.startsWith("video/") }.map { Clip(it.second) }
+            val images = matched.filter { it.third.startsWith("image/") }
+            val audios = matched.filter { it.third.startsWith("audio/") }
+            val oldClipCount = clips.size
+            if (videos.isNotEmpty()) clips = clips + videos
+            if (images.isNotEmpty()) {
+                stickerUris = stickerUris + images.map { it.second }
+                stickerTimings = stickerTimings + images.map { com.framevideoeditor.domain.TimelineRange(it.first.startMs, it.first.endMs) }
+                stickerTransforms = stickerTransforms + images.map { StickerTransform() }
+                stickerMasks = stickerMasks + images.map { com.framevideoeditor.domain.MaskShape.NONE }
+                stickerKeyframes = stickerKeyframes + images.map { emptyList() }
+                selectedStickerIndex = (stickerUris.size - 1).coerceAtLeast(0)
+            }
+            audios.firstOrNull()?.let { musicUri = it.second }
+            if (videos.isNotEmpty() && oldClipCount == 0) loadClip(oldClipCount)
+            xmlImportNotice = "Relinked ${minOf(uris.size, media.size)} of ${media.size} media layer(s)" + if (uris.size != media.size) " · unmatched files were skipped" else ""
+            Toast.makeText(context, xmlImportNotice, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val xmlProjectPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            val result = runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 10 * 1024 * 1024) { "XML file is larger than 10 MB" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: error("Could not open XML file")
+                AlightXmlImporter.parse(bytes)
+            }
+            result.onSuccess { imported ->
+                rememberEdit()
+                if (imported.width > 0 && imported.height > 0) canvasAspect = imported.width.toFloat() / imported.height.toFloat()
+                imported.backgroundColor?.let { canvasBackground = it }
+                val firstText = imported.texts.firstOrNull()
+                if (firstText != null) {
+                    overlayText = firstText.text
+                    textEffectPreset = "None"
+                    textTiming = com.framevideoeditor.domain.TimelineRange(firstText.startMs, firstText.endMs)
+                    captions = captions + imported.texts.drop(1).map { CaptionCue(it.startMs, it.endMs, it.text) }
+                    activeTool = "Text"
+                }
+                val ignored = buildList {
+                    if (imported.shapeLayerCount > 0) add("${imported.shapeLayerCount} shape layer(s) aren’t supported yet")
+                    if (imported.effectCount > 0) add("${imported.effectCount} effect(s) weren’t imported")
+                    if (imported.texts.size > 1) add("extra text layers were imported as captions")
+                }
+            xmlImportNotice = "${imported.title}: canvas and ${imported.texts.size} text layer(s) imported" + if (ignored.isNotEmpty()) " · " + ignored.joinToString(" · ") else ""
+                Toast.makeText(context, xmlImportNotice, Toast.LENGTH_LONG).show()
+                if (imported.media.isNotEmpty()) {
+                    pendingXmlMedia = imported.media
+                    Toast.makeText(context, "Select the referenced media files in the same order as their XML layers", Toast.LENGTH_LONG).show()
+                    xmlMediaPicker.launch(arrayOf("video/*", "image/*", "audio/*"))
+                }
+            }.onFailure { error ->
+                xmlImportNotice = "XML import failed: ${error.message ?: "unsupported file"}"
+                Toast.makeText(context, xmlImportNotice, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val stickerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             uris.forEach { uri ->
@@ -701,7 +891,8 @@ fun FrameEditorScreen() {
                 val baseTransform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
                 try {
                     val decodedBitmap = context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
-                    val bitmap = decodedBitmap?.let { maskStickerBitmap(it, stickerMasks.getOrNull(layerIndex) ?: com.framevideoeditor.domain.MaskShape.NONE) }
+                    val sourceBitmap = backgroundRemovedImages[stickerUri.toString()] ?: decodedBitmap
+                    val bitmap = sourceBitmap?.let { maskStickerBitmap(it, stickerMasks.getOrNull(layerIndex) ?: com.framevideoeditor.domain.MaskShape.NONE) }
                     if (bitmap != null) {
                         val followsNull = nullCreated && layerIndex in nullGroups.stickerIndices
                         val depthScale = if (followsNull) perspectiveDepthScale(nullZ) else 1f
@@ -730,10 +921,14 @@ fun FrameEditorScreen() {
                 } catch (_: Exception) { }
             }
             if (overlayText.isNotBlank()) {
-                val text = SpannableString(overlayText)
-                text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val textOverlay = object : TextOverlay() {
-                    override fun getText(presentationTimeUs: Long): SpannableString = if (textTiming?.let { clip.startMs + presentationTimeUs / 1000L in it.startMs until it.endMs } != false) text else SpannableString("")
+                    override fun getText(presentationTimeUs: Long): SpannableString {
+                        val sourceMs = clip.startMs + presentationTimeUs / 1000L
+                        if (textTiming?.let { sourceMs in it.startMs until it.endMs } == false) return SpannableString("")
+                        val value = SpannableString(applyTextEffect(overlayText, textEffectPreset, sourceMs, durationMs))
+                        if (value.isNotEmpty()) value.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        return value
+                    }
                     override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
                         val progress = (presentationTimeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
                         val key = interpolateEffect(effectKeyframes, progress)
@@ -823,7 +1018,6 @@ fun FrameEditorScreen() {
         handler.post(pollProgress)
     }
 
-    var activeTool by remember { mutableStateOf("Media") }
     var fullScreenPreview by remember { mutableStateOf(false) }
     if (fullScreenPreview && activeClip != null) {
         androidx.compose.ui.window.Dialog(
@@ -886,8 +1080,8 @@ fun FrameEditorScreen() {
         bottomBar = {
             Surface(color = Color(0xFF101116), tonalElevation = 8.dp, shadowElevation = 14.dp) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     @Composable fun Tool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit, enabled: Boolean = true) {
@@ -905,26 +1099,18 @@ fun FrameEditorScreen() {
                         }
                     }
                     Tool(Icons.Default.VideoLibrary, "Media", { videoPicker.launch(arrayOf("video/*")) })
-                    Tool(Icons.Default.ContentCut, "Trim", { activeTool = "Edit" }, activeClip != null)
-                    Tool(Icons.Default.ContentCut, "Split", { splitAtPlayhead() }, activeClip != null)
+                    Tool(Icons.Default.ContentCut, "Edit", { activeTool = "Split" }, activeClip != null)
                     Tool(Icons.Default.MusicNote, "Audio", { musicPicker.launch(arrayOf("audio/*")) })
                     Tool(Icons.Default.TextFields, "Text", { }, activeClip != null)
-                    Tool(Icons.Default.Subtitles, "Captions", { }, activeClip != null)
-                    Tool(Icons.Default.AddPhotoAlternate, "Stickers", { stickerPicker.launch(arrayOf("image/*")) }, activeClip != null)
-                    Tool(Icons.Default.AspectRatio, "Transform", { }, activeClip != null)
-                    Tool(Icons.Default.Crop, "Mask", { }, activeClip != null || stickerUris.isNotEmpty())
-                    Tool(Icons.Default.Tune, "Adjust", { activeTool = "Adjust" }, activeClip != null)
+                    Tool(Icons.Default.AddPhotoAlternate, "Overlay", { stickerPicker.launch(arrayOf("image/*")) }, activeClip != null)
                     Tool(Icons.Default.AutoAwesome, "Effects", { activeTool = "Effects" }, activeClip != null)
-                    Tool(Icons.Default.AspectRatio, "Canvas", { }, activeClip != null)
-                    Tool(Icons.Default.VolumeUp, "Volume", { activeTool = "Audio" }, activeClip != null)
-                    Tool(Icons.Default.AutoAwesome, "Animate", { activeTool = "Text" }, activeClip != null)
-                    Tool(Icons.Default.Layers, "3D/Null", { }, activeClip != null)
+                    Tool(Icons.Default.MoreHoriz, "More", { }, activeClip != null || clips.isNotEmpty())
                 }
             }
         }
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().padding(padding),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             // Large, centered portrait preview like a mobile editing workspace.
@@ -966,9 +1152,10 @@ fun FrameEditorScreen() {
                                 if ((stickerTimings.getOrNull(layerIndex) ?: com.framevideoeditor.domain.TimelineRange(startMs, endMs)).let { positionMs >= it.startMs && positionMs < it.endMs }) {
                                 val transform = interpolateStickerTransform(stickerTransforms.getOrNull(layerIndex) ?: StickerTransform(), stickerKeyframes.getOrNull(layerIndex).orEmpty(), effectProgress)
                                 val layerMask = stickerMasks.getOrNull(layerIndex) ?: com.framevideoeditor.domain.MaskShape.NONE
-                                val stickerBitmap = remember(stickerUri, layerMask) {
+                                val stickerBitmap = remember(stickerUri, layerMask, backgroundRemovedImages[stickerUri.toString()]) {
                                     try {
-                                        context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.let { bitmap -> maskStickerBitmap(bitmap, layerMask).asImageBitmap() } }
+                                        val source = backgroundRemovedImages[stickerUri.toString()] ?: context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
+                                        source?.let { bitmap -> maskStickerBitmap(bitmap, layerMask).asImageBitmap() }
                                     } catch (_: Exception) { null }
                                 }
                                 if (stickerBitmap != null) {
@@ -998,7 +1185,7 @@ fun FrameEditorScreen() {
                             }
                             if (overlayText.isNotBlank() && textTiming?.let { positionMs >= it.startMs && positionMs < it.endMs } != false) {
                                 Text(
-                                    text = overlayText,
+                                    text = applyTextEffect(overlayText, textEffectPreset, positionMs, durationMs),
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
@@ -1068,6 +1255,11 @@ fun FrameEditorScreen() {
                 }
             }
 
+            // Keep the player and transport controls pinned while the timeline and tool
+            // controls scroll independently below them.
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            ) {
             // Multi-clip timeline.
             Column(
                 Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
@@ -1242,6 +1434,46 @@ fun FrameEditorScreen() {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (activeTool) {
+                    "More" -> {
+                        Text("More editing tools", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Choose a tool. Your preview stays fixed above while this panel changes.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        val moreTools = listOf(
+                            "Split" to Icons.Default.ContentCut,
+                            "Captions" to Icons.Default.Subtitles,
+                            "Mask" to Icons.Default.Crop,
+                            "Adjust" to Icons.Default.Tune,
+                            "Transform" to Icons.Default.AspectRatio,
+                            "Canvas" to Icons.Default.AspectRatio,
+                            "3D/Null" to Icons.Default.Layers,
+                            "Animate" to Icons.Default.Animation,
+                            "Volume" to Icons.Default.VolumeUp,
+                            "Import XML" to Icons.Default.FileOpen
+                        )
+                        xmlImportNotice?.let { Text(it, color = Color(0xFFB9D5FF), style = MaterialTheme.typography.labelSmall) }
+                        moreTools.chunked(3).forEach { rowTools ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowTools.forEach { (name, icon) ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (name == "Import XML") xmlProjectPicker.launch(arrayOf("application/xml", "text/xml", "text/*", "*/*"))
+                                            else activeTool = when (name) { "Animate" -> "Text"; "Volume" -> "Audio"; else -> name }
+                                            if (name == "Split") splitAtPlayhead()
+                                            if (name == "Captions") activeTool = "Captions"
+                                        },
+                                        enabled = name !in setOf("Mask", "Adjust", "Transform", "3D/Null") || activeClip != null,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(icon, null, modifier = Modifier.size(19.dp))
+                                            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowTools.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
                     "Canvas" -> {
                         Text("Canvas format", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Choose the composition ratio and background. These settings affect preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
@@ -1350,6 +1582,13 @@ fun FrameEditorScreen() {
                             effectKeyframes = (effectKeyframes.filterNot { kotlin.math.abs(it.progress - effectProgress) < 0.015f } + point).sortedBy { it.progress }
                         }, valueRange = -180f..180f)
                         OutlinedTextField(value = overlayText, onValueChange = { rememberEdit(); overlayText = it; if (it.isNotBlank() && textTiming == null) textTiming = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { end -> end > startMs } ?: durationMs) }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Type your text") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+                        Text("Text effect", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("None", "Count Up", "Count Down", "Drawing Progress", "Text Progress", "Text Randomizer", "Text Spacing", "Text Transform", "Timecode").forEach { mode ->
+                                FilterChip(selected = textEffectPreset == mode, onClick = { rememberEdit(); textEffectPreset = mode }, label = { Text(mode) })
+                            }
+                        }
+                        Text("Effect updates in preview and export as the playhead moves.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                         Text("Drag the text directly on the preview to move it.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.45f }) { Text("Top") }
@@ -1365,6 +1604,38 @@ fun FrameEditorScreen() {
                             Spacer(Modifier.width(8.dp))
                             Text("${stickerUris.size} layer(s)", color = Color.White)
                         }
+                        OutlinedButton(
+                            onClick = {
+                                val uri = stickerUris.getOrNull(selectedStickerIndex) ?: return@OutlinedButton
+                                if (backgroundRemovedImages.containsKey(uri.toString())) {
+                                    backgroundRemovedImages.remove(uri.toString())
+                                    Toast.makeText(context, "Original image restored", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    backgroundRemovalBusy = true
+                                    effectScope.launch {
+                                        val result = runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                                                    ?: error("Could not open image")
+                                                removePersonBackground(bitmap)
+                                            }
+                                        }
+                                        backgroundRemovalBusy = false
+                                        result.onSuccess {
+                                            rememberEdit()
+                                            backgroundRemovedImages[uri.toString()] = it
+                                            Toast.makeText(context, "Image background removed", Toast.LENGTH_SHORT).show()
+                                        }.onFailure {
+                                            Toast.makeText(context, "Background removal failed: ${it.message ?: "try another image"}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = stickerUris.isNotEmpty() && !backgroundRemovalBusy
+                        ) {
+                            Text(if (backgroundRemovalBusy) "Removing background…" else if (stickerUris.getOrNull(selectedStickerIndex)?.let { backgroundRemovedImages.containsKey(it.toString()) } == true) "Restore original background" else "Remove image background")
+                        }
+                        Text("Removes a person background from the selected image. Video background removal is not available yet.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                         Text("Select a layer to edit its independent transform.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
                         stickerUris.forEachIndexed { index, uri ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1500,6 +1771,7 @@ fun FrameEditorScreen() {
                         }
                     }
                     "Adjust" -> {
+                        LumaScope(activeClip?.uri, positionMs)
                         Text("Speed ramp · curve editor", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Shape the speed over the clip. The curve is interpolated during preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
                         val ramp = activeClip?.speedPoints?.takeIf { it.isNotEmpty() } ?: listOf(SpeedPoint(0f, 1f), SpeedPoint(1f, 1f))
@@ -1704,7 +1976,38 @@ fun FrameEditorScreen() {
                     Text("Exporting video… ${(exportProgress * 100).toInt()}%", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                 }
             }
+            }
         }
+    }
+}
+
+private fun applyTextEffect(source: String, mode: String, timeMs: Long, durationMs: Long): String {
+    if (source.isEmpty()) return ""
+    val progress = (timeMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    return when (mode) {
+        "Count Up" -> (timeMs.coerceAtLeast(0L) / 1000L).toString()
+        "Count Down" -> ((durationMs - timeMs).coerceAtLeast(0L) / 1000L).toString()
+        "Drawing Progress" -> source.take((source.length * progress).roundToInt()).let { if (progress < 1f) "$it▏" else it }
+        "Text Progress" -> source.take((source.length * progress).roundToInt().coerceAtLeast(1)) + if (progress < 1f) "…" else ""
+        "Text Transform" -> if ((timeMs / 500L) % 2L == 0L) source.uppercase() else source.lowercase()
+        "Text Randomizer" -> {
+            val visible = (source.length * progress).roundToInt()
+            val glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            source.mapIndexed { index, char ->
+                if (index < visible || char.isWhitespace()) char
+                else glyphs[((index * 31 + timeMs / 80L).toInt().absoluteValue) % glyphs.length]
+            }.joinToString("")
+        }
+        "Text Spacing" -> source.toList().joinToString(" ")
+        "Timecode" -> {
+            val totalFrames = (timeMs.coerceAtLeast(0L) * 30L / 1000L)
+            val frames = (totalFrames % 30L).toString().padStart(2, '0')
+            val seconds = (timeMs.coerceAtLeast(0L) / 1000L) % 60L
+            val minutes = (timeMs.coerceAtLeast(0L) / 60_000L) % 60L
+            val hours = timeMs.coerceAtLeast(0L) / 3_600_000L
+            "%02d:%02d:%02d:%s".format(hours, minutes, seconds, frames)
+        }
+        else -> source
     }
 }
 

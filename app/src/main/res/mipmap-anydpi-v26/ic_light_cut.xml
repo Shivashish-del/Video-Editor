@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/light_cut_icon_background" />
+    <foreground android:drawable="@mipmap/ic_light_cut_foreground" />
+</adaptive-icon>

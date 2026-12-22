@@ -1,0 +1,15 @@
+{
+  "id": "hollow-box",
+  "name": "Hollow Box",
+  "category": "3D and shape",
+  "version": 1,
+  "parameters": [
+    {
+      "id": "amount",
+      "label": "Opacity",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.65
+    }
+  ]
+}
