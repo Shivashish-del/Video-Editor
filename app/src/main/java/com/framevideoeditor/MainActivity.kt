@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 31099)
+Total output lines: 1683
+
 package com.framevideoeditor
 
 import android.content.ContentValues
@@ -51,6 +54,8 @@ import com.framevideoeditor.domain.activeCaptionAt
 import com.framevideoeditor.domain.canvasOutputSize
 import com.framevideoeditor.domain.EffectPackageEntry
 import com.framevideoeditor.domain.EffectPackageStore
+import com.framevideoeditor.domain.EffectPackageSettings
+import com.framevideoeditor.domain.PackageShaderEffect
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
@@ -279,10 +284,15 @@ fun FrameEditorScreen() {
     var effectCatalogError by remember { mutableStateOf<String?>(null) }
     var effectCategory by remember { mutableStateOf<String?>(null) }
     var effectBusyId by remember { mutableStateOf<String?>(null) }
+    var effectStack by remember { mutableStateOf(listOf<String>()) }
+    var effectSettings by remember { mutableStateOf<Map<String, EffectPackageSettings>>(emptyMap()) }
+    var effectParameterValues by remember { mutableStateOf<Map<String, Map<String, Float>>>(emptyMap()) }
     LaunchedEffect(effectStore) {
         try { effectCatalog = effectStore.fetchCatalog(); effectCatalogError = null }
         catch (error: Exception) { effectCatalogError = error.message ?: "Could not load effects catalog" }
         installedEffectIds = effectStore.installedIds()
+        effectSettings = installedEffectIds.mapNotNull { id -> runCatching { effectStore.readSettings(id) }.getOrNull()?.let { id to it } }.toMap()
+        effectParameterValues = effectSettings.mapValues { (_, settings) -> settings.parameters.associate { it.id to it.default } }
     }
     var overlayText by remember { mutableStateOf("") }
     var textTiming by remember { mutableStateOf<com.framevideoeditor.domain.TimelineRange?>(null) }
@@ -335,12 +345,19 @@ fun FrameEditorScreen() {
         if (file.exists()) proxyPaths[clip.uri.toString()] = path
         return if (file.exists()) Uri.fromFile(file) else clip.uri
     }
+    fun createAppliedEffect(id: String): PackageShaderEffect? {
+        if (id !in installedEffectIds) return null
+        val values = effectParameterValues[id] ?: effectSettings[id]?.parameters?.associate { it.id to it.default }.orEmpty()
+        return PackageShaderEffect(effectStore.packageDirectory(id), values)
+    }
+    fun appliedEffects() = effectStack.mapNotNull(::createAppliedEffect)
     val activeClip = clips.getOrNull(selected)
     val effectProgress = ((positionMs - startMs).toFloat() / ((endMs.takeIf { it > startMs } ?: durationMs) - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
     val animatedEffect = interpolateEffect(effectKeyframes, effectProgress)
     val activeCaption = activeCaptionAt(captions, positionMs)
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
+            setVideoEffects(emptyList())
             setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
@@ -352,6 +369,9 @@ fun FrameEditorScreen() {
                 }
             })
         }
+    }
+    LaunchedEffect(player, effectStack, effectParameterValues, installedEffectIds) {
+        player.setVideoEffects(appliedEffects())
     }
     fun stepFrame(forward: Boolean) {
         val fps = player.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0 } ?: return
@@ -649,6 +669,7 @@ fun FrameEditorScreen() {
                     effects.add(androidx.media3.effect.RgbMatrix { _, _ -> sepiaMatrix })
                 }
             }
+            effects.addAll(appliedEffects())
             val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
             val matte = canvasMatte(outputWidth, outputHeight, sourceWidth, sourceHeight, videoMask, canvasBackground)
             val matteSettings = androidx.media3.effect.StaticOverlaySettings.Builder().setBackgroundFrameAnchor(0f, 0f).setScale(1f, 1f).build()
@@ -975,71 +996,7 @@ fun FrameEditorScreen() {
                                             shadowElevation = if (nullCreated) kotlin.math.abs(nullZ) * 24f else 0f
                                         }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                                        .pointerInput(Unit) {
-                                            detectDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                overlayX = (overlayX + dragAmount.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
-                                                overlayY = (overlayY + dragAmount.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
-                                            }
-                                        }
-                                )
-                            }
-                            activeCaption?.let { caption ->
-                                Surface(
-                                    color = Color(0xCC08090D), shape = RoundedCornerShape(5.dp),
-                                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 16.dp)
-                                ) {
-                                    Text(caption.text, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                                }
-                            }
-                        }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Movie, null, tint = Color(0xFF656A78), modifier = Modifier.size(38.dp))
-                            Text("Preview", color = Color(0xFF9295A1))
-                            TextButton(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("＋ Add video", color = Color(0xFF35D8C4)) }
-                        }
-                    }
-                }
-            }
-
-            // Transport controls and current time.
-            Row(
-                Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(formatTime(positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                Text(" / " + formatTime(durationMs), color = Color(0xFF858894), style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.weight(1f))
-                val canStep = durationMs > 0 && (player.videoFormat?.frameRate ?: 0f) > 0
-                IconButton(onClick = { stepFrame(false) }, enabled = canStep) {
-                    Icon(Icons.Default.SkipPrevious, "Previous frame", tint = if (canStep) Color.White else Color.Gray)
-                }
-                IconButton(onClick = { if (playing) player.pause() else player.play() }, enabled = activeClip != null) {
-                    Icon(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, null, tint = Color.White, modifier = Modifier.size(34.dp))
-                }
-                IconButton(onClick = { stepFrame(true) }, enabled = canStep) {
-                    Icon(Icons.Default.SkipNext, "Next frame", tint = if (canStep) Color.White else Color.Gray)
-                }
-                IconButton(onClick = { fullScreenPreview = true }, enabled = activeClip != null) {
-                    Icon(Icons.Default.Fullscreen, "Full-screen preview", tint = Color.White)
-                }
-            }
-
-            // Multi-clip timeline.
-            Column(
-                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.weight(1f))
-                    Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                    IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Add, "Add clips", tint = Color(0xFF35D8C4))
-                    }
-                }
+                                        .padding(horizon…1099 tokens truncated…      }
                 if (clips.isEmpty()) {
                     Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                 } else {
@@ -1575,8 +1532,15 @@ fun FrameEditorScreen() {
                                         }
                                         if (entry.id in installedEffectIds) {
                                             OutlinedButton(onClick = {
+                                                effectStack = if (entry.id in effectStack) effectStack - entry.id else effectStack + entry.id
+                                            }) { Text(if (entry.id in effectStack) "Applied" else "Apply") }
+                                            Spacer(Modifier.width(6.dp))
+                                            OutlinedButton(onClick = {
                                                 effectStore.delete(entry.id)
                                                 installedEffectIds = effectStore.installedIds()
+                                                effectStack = effectStack - entry.id
+                                                effectSettings = effectSettings - entry.id
+                                                effectParameterValues = effectParameterValues - entry.id
                                             }, enabled = effectBusyId != entry.id) { Text("Delete") }
                                         } else {
                                             Button(onClick = {
@@ -1588,6 +1552,9 @@ fun FrameEditorScreen() {
                                                             Handler(Looper.getMainLooper()).post { effectDownloadProgress = effectDownloadProgress + (entry.id to value) }
                                                         }
                                                         installedEffectIds = effectStore.installedIds()
+                                                        val settings = effectStore.readSettings(entry.id)
+                                                        effectSettings = effectSettings + (entry.id to settings)
+                                                        effectParameterValues = effectParameterValues + (entry.id to settings.parameters.associate { it.id to it.default })
                                                         effectCatalogError = null
                                                     } catch (error: Exception) {
                                                         effectCatalogError = "${entry.name}: ${error.message ?: "download failed"}"
@@ -1598,6 +1565,27 @@ fun FrameEditorScreen() {
                                     }
                                     if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectDownloadProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
                                     if (entry.id in installedEffectIds) Text("Installed for offline use · shader package ready; editor rendering integration is pending.", color = Color(0xFF8AD9C8), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        if (effectStack.isNotEmpty()) {
+                            Text("Applied effect stack", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            effectStack.forEachIndexed { index, id ->
+                                val settings = effectSettings[id]
+                                Surface(color = Color(0xFF20232B), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(settings?.name ?: id, color = Color.White, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = { if (index > 0) effectStack = effectStack.toMutableList().also { val v = it.removeAt(index); it.add(index - 1, v) } }, enabled = index > 0) { Text("↑") }
+                                            TextButton(onClick = { if (index < effectStack.lastIndex) effectStack = effectStack.toMutableList().also { val v = it.removeAt(index); it.add(index + 1, v) } }, enabled = index < effectStack.lastIndex) { Text("↓") }
+                                            TextButton(onClick = { effectStack = effectStack - id }) { Text("Remove") }
+                                        }
+                                        settings?.parameters?.filterNot { it.hidden }?.forEach { parameter ->
+                                            val value = effectParameterValues[id]?.get(parameter.id) ?: parameter.default
+                                            Text("${parameter.label} · ${"%.2f".format(value)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
+                                            Slider(value = value, onValueChange = { v -> effectParameterValues = effectParameterValues + (id to ((effectParameterValues[id] ?: emptyMap()) + (parameter.id to v))) }, valueRange = parameter.min..parameter.max)
+                                        }
+                                    }
                                 }
                             }
                         }

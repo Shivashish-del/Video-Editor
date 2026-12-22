@@ -2,8 +2,117 @@
   "schemaVersion": 1,
   "catalogVersion": 1,
   "effects": [
-    {"id":"soft-vignette","name":"Soft Vignette","category":"Color and light","version":1,"package":"packages/soft-vignette/"},
-    {"id":"monochrome","name":"Monochrome","category":"Color and light","version":1,"package":"packages/monochrome/"},
-    {"id":"channel-shift","name":"Channel Shift","category":"Color and light","version":1,"package":"packages/channel-shift/"}
+    {
+      "id": "soft-vignette",
+      "name": "Soft Vignette",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/soft-vignette/"
+    },
+    {
+      "id": "monochrome",
+      "name": "Monochrome",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/monochrome/"
+    },
+    {
+      "id": "channel-shift",
+      "name": "Channel Shift",
+      "category": "Color and light",
+      "version": 1,
+      "package": "packages/channel-shift/"
+    },
+    {
+      "id": "box-blur",
+      "name": "Box Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/box-blur/"
+    },
+    {
+      "id": "directional-blur",
+      "name": "Directional Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/directional-blur/"
+    },
+    {
+      "id": "gaussian-blur",
+      "name": "Gaussian Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/gaussian-blur/"
+    },
+    {
+      "id": "inner-blur",
+      "name": "Inner Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/inner-blur/"
+    },
+    {
+      "id": "lens-blur",
+      "name": "Lens Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/lens-blur/"
+    },
+    {
+      "id": "mask-blur",
+      "name": "Mask Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/mask-blur/"
+    },
+    {
+      "id": "motion-blur",
+      "name": "Motion Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/motion-blur/"
+    },
+    {
+      "id": "omino-diffusion",
+      "name": "Omino Diffusion+",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/omino-diffusion/"
+    },
+    {
+      "id": "precise-box-blur",
+      "name": "Precise Box Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/precise-box-blur/"
+    },
+    {
+      "id": "sharpen",
+      "name": "Sharpen",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/sharpen/"
+    },
+    {
+      "id": "spin-blur",
+      "name": "Spin Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/spin-blur/"
+    },
+    {
+      "id": "unsharp-mask",
+      "name": "Unsharp Mask",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/unsharp-mask/"
+    },
+    {
+      "id": "zoom-blur",
+      "name": "Zoom Blur",
+      "category": "Blur and focus",
+      "version": 1,
+      "package": "packages/zoom-blur/"
+    }
   ]
 }

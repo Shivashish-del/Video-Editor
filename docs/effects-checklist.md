@@ -198,3 +198,6 @@ Note: the guide lists these transition-like entries by name; other transition gr
 - [ ] Soft Vignette — packaged and installable; effect shader rendering is pending
 - [ ] Monochrome — packaged and installable; effect shader rendering is pending
 - [ ] Channel Shift — packaged and installable; effect shader rendering is pending
+
+## Batch 2 status
+Blur and focus has 13 original GLSL package variants in the catalog. Build and rendering verification pending.

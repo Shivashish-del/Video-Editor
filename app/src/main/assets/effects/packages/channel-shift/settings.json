@@ -1,1 +1,1 @@
-{"id":"channel-shift","name":"Channel Shift","category":"Color and light","version":1,"parameters":[{"id":"offset","label":"Separation","min":0.0,"max":0.04,"default":0.008}]}
+{"id":"channel-shift","name":"Channel Shift","category":"Color and light","version":1,"parameters":[{"id":"separation","label":"Separation","min":0.0,"max":0.04,"default":0.008}]}

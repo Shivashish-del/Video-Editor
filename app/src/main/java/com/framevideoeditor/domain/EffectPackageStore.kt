@@ -18,6 +18,9 @@ data class EffectPackageEntry(
     fun fileUrl(name: String): String = catalogBaseUrl.trimEnd('/') + "/" + packagePath.trim('/') + "/" + name
 }
 
+data class EffectParameterDefinition(val id: String, val label: String, val min: Float, val max: Float, val default: Float, val hidden: Boolean)
+data class EffectPackageSettings(val id: String, val name: String, val category: String, val parameters: List<EffectParameterDefinition>)
+
 /** Owns catalog retrieval and atomic private-storage installation of offline effect packages. */
 class EffectPackageStore(context: Context, private val catalogUrl: String) {
     private val appContext = context.applicationContext
@@ -49,6 +52,17 @@ class EffectPackageStore(context: Context, private val catalogUrl: String) {
     fun installedIds(): Set<String> = root.listFiles()?.filter { it.isDirectory && File(it, "settings.json").isFile && File(it, "shader.glsl").isFile && File(it, "thumbnail.svg").isFile }?.map { it.name }?.toSet() ?: emptySet()
     fun packageDirectory(id: String): File = File(root, safeId(id))
     fun delete(id: String): Boolean = packageDirectory(id).deleteRecursively()
+    fun readSettings(id: String): EffectPackageSettings {
+        val json = JSONObject(File(packageDirectory(id), "settings.json").readText())
+        require(json.getString("id") == id) { "Package id does not match" }
+        val parameters = json.getJSONArray("parameters")
+        return EffectPackageSettings(id, json.getString("name"), json.getString("category"), buildList {
+            for (i in 0 until parameters.length()) {
+                val item = parameters.getJSONObject(i)
+                add(EffectParameterDefinition(item.getString("id"), item.optString("label", item.getString("id")), item.getDouble("min").toFloat(), item.getDouble("max").toFloat(), item.getDouble("default").toFloat(), item.optBoolean("hidden", false)))
+            }
+        })
+    }
 
     suspend fun download(entry: EffectPackageEntry, onProgress: (Float) -> Unit = {}): File = withContextIo {
         val destination = packageDirectory(entry.id)
