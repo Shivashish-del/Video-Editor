@@ -217,16 +217,27 @@ private data class EditorSnapshot(
 )
 
 @Composable
-private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, onClick: () -> Unit) {
+private fun TimelineClipCard(
+    clip: Clip,
+    index: Int,
+    selected: Boolean,
+    splitFromPrevious: Boolean = false,
+    splitToNext: Boolean = false,
+    onClick: () -> Unit
+) {
     val context = LocalContext.current
-    val thumbnail = remember(clip.uri) {
+    val mediaInfo = remember(clip.uri) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, clip.uri)
-            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.asImageBitmap()
-        } catch (_: Exception) { null }
+            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.asImageBitmap()
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            frame to duration
+        } catch (_: Exception) { null to 0L }
         finally { try { retriever.release() } catch (_: Exception) { } }
     }
+    val thumbnail = mediaInfo.first
+    val sourceDurationMs = mediaInfo.second
     Surface(onClick = onClick, modifier = Modifier.width(136.dp).height(66.dp),
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
         shape = RoundedCornerShape(6.dp),
@@ -234,12 +245,18 @@ private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, onClick:
         Box(Modifier.fillMaxSize()) {
             if (thumbnail != null) Image(bitmap = thumbnail, contentDescription = "Clip thumbnail", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Box(Modifier.fillMaxSize().background(Color(0xFF252832)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Videocam, null, tint = Color(0xFF777B88), modifier = Modifier.size(24.dp)) }
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xCC08090D)).padding(horizontal = 6.dp, vertical = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                    Text(formatTime(clip.length()), color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xE608090D)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (splitFromPrevious || splitToNext) "PART ${index + 1}" else "CLIP ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (splitFromPrevious || splitToNext) Text("SPLIT", color = Color(0xFFFFD166), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    val end = clip.endMs.takeIf { it > clip.startMs } ?: sourceDurationMs
+                    Text("${formatTime(clip.startMs)}–${formatTime(end)} · ${formatTime((end - clip.startMs).coerceAtLeast(0L))}", color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
+            if (splitFromPrevious) Box(Modifier.align(Alignment.CenterStart).width(3.dp).fillMaxHeight().background(Color(0xFFFFD166)))
+            if (splitToNext) Box(Modifier.align(Alignment.CenterEnd).width(3.dp).fillMaxHeight().background(Color(0xFFFFD166)))
             if (selected) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
         }
     }
@@ -273,6 +290,7 @@ fun FrameEditorScreen() {
     var proxyGenerating by remember { mutableStateOf(false) }
     var proxyProgress by remember { mutableFloatStateOf(0f) }
     var proxyMessage by remember { mutableStateOf("No proxy generated") }
+    var lastSplitNotice by remember { mutableStateOf<String?>(null) }
     val effectStore = remember(context) { EffectPackageStore(context, EFFECT_CATALOG_URL) }
     val effectScope = rememberCoroutineScope()
     var effectCatalog by remember { mutableStateOf<List<EffectPackageEntry>>(emptyList()) }
@@ -391,6 +409,7 @@ fun FrameEditorScreen() {
     DisposableEffect(player) { onDispose { player.release() } }
 
     fun restoreSnapshot(snapshot: EditorSnapshot) {
+        lastSplitNotice = null
         positionMs = snapshot.positionMs
         durationMs = 0L
         clips = snapshot.clips
@@ -580,13 +599,17 @@ fun FrameEditorScreen() {
         val clip = clips.getOrNull(selected) ?: return
         val end = if (clip.endMs > 0) clip.endMs else durationMs
         if (positionMs <= clip.startMs || positionMs >= end) {
+            lastSplitNotice = "Move the playhead inside this clip, then tap Split."
             Toast.makeText(context, "Move playhead inside the selected clip", Toast.LENGTH_SHORT).show()
             return
         }
+        val cutAt = positionMs
         val parts = listOf(clip.copy(endMs = positionMs), clip.copy(startMs = positionMs, endMs = end))
         rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
         loadClip(selected)
+        lastSplitNotice = "Split at ${formatTime(cutAt)} · timeline now has ${clips.size} clips"
+        Toast.makeText(context, "Clip split at ${formatTime(cutAt)}", Toast.LENGTH_LONG).show()
     }
 
     fun moveClip(from: Int, to: Int) {
@@ -1139,15 +1162,19 @@ fun FrameEditorScreen() {
                 // Stacked editing tracks for video, text, overlays and audio.
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("TIMELINE", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text("TIMELINE", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            if (lastSplitNotice != null) Text(lastSplitNotice!!, color = Color(0xFFFFD166), style = MaterialTheme.typography.labelSmall)
+                        }
                         Text("${clips.size} clips", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
                     }
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             clips.forEachIndexed { index, clip ->
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = { loadClip(index) })
+                                val splitFromPrevious = index > 0 && clips[index - 1].uri == clip.uri && clips[index - 1].endMs == clip.startMs
+                                val splitToNext = index < clips.lastIndex && clips[index + 1].uri == clip.uri && clip.endMs == clips[index + 1].startMs
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected, splitFromPrevious = splitFromPrevious, splitToNext = splitToNext, onClick = { loadClip(index) })
                             }
                         }
                     }
@@ -1565,7 +1592,7 @@ fun FrameEditorScreen() {
                     }
                     "Effects" -> {
                         Text("Effects catalog", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Download packages once, then keep them available offline.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Text("Choose an effect and tap Apply to see it on the video preview. Applied effects are also included in Export.", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.bodySmall)
                         if (effectCatalog.isEmpty() && effectCatalogError != null) Text("Catalog: $effectCatalogError", color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
                         val categories = effectCatalog.map { it.category }.distinct().sorted()
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1594,7 +1621,7 @@ fun FrameEditorScreen() {
                                         if (entry.id in installedEffectIds) {
                                             OutlinedButton(onClick = {
                                                 effectStack = if (entry.id in effectStack) effectStack - entry.id else effectStack + entry.id
-                                            }) { Text(if (entry.id in effectStack) "Applied" else "Apply") }
+                                            }) { Text(if (entry.id in effectStack) "Applied ✓" else "Apply to video") }
                                             Spacer(Modifier.width(6.dp))
                                             OutlinedButton(onClick = {
                                                 effectStore.delete(entry.id)
@@ -1625,7 +1652,7 @@ fun FrameEditorScreen() {
                                         }
                                     }
                                     if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectDownloadProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
-                                    if (entry.id in installedEffectIds) Text("Installed for offline use · shader package ready; editor rendering integration is pending.", color = Color(0xFF8AD9C8), style = MaterialTheme.typography.labelSmall)
+                                    if (entry.id in installedEffectIds) Text(if (entry.id in effectStack) "Applied to preview and export" else "Downloaded and ready offline · tap Apply to video", color = if (entry.id in effectStack) Color(0xFF8AD9C8) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -1653,6 +1680,10 @@ fun FrameEditorScreen() {
                     }
                     "Split" -> {
                         Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        activeClip?.let { clip ->
+                            val segmentEnd = clip.endMs.takeIf { it > clip.startMs } ?: durationMs
+                            Text("Selected segment: ${formatTime(clip.startMs)}–${formatTime(segmentEnd)}  ·  ${formatTime((segmentEnd - clip.startMs).coerceAtLeast(0L))}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.bodySmall)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { saveClipRange(positionMs, endMs.takeIf { it > positionMs } ?: durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
                             OutlinedButton(onClick = { saveClipRange(startMs, positionMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
