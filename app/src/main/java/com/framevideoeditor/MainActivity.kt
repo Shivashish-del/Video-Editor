@@ -45,6 +45,10 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import com.framevideoeditor.domain.NullGroupTargets
 import com.framevideoeditor.domain.perspectiveDepthScale
+import com.framevideoeditor.domain.CaptionCue
+import com.framevideoeditor.domain.CanvasPreset
+import com.framevideoeditor.domain.activeCaptionAt
+import com.framevideoeditor.domain.canvasOutputSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
@@ -127,8 +131,6 @@ private fun canvasMatte(width: Int, height: Int, sourceWidth: Int, sourceHeight:
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
 private data class EffectKeyframe(val progress: Float, val x: Float, val y: Float, val scale: Float, val rotation: Float)
-
-private data class CaptionCue(val startMs: Long, val endMs: Long, val text: String)
 
 private fun interpolateEffect(points: List<EffectKeyframe>, progress: Float): EffectKeyframe {
     if (points.isEmpty()) return EffectKeyframe(progress, 0f, 0f, 1f, 0f)
@@ -304,7 +306,7 @@ fun FrameEditorScreen() {
     val activeClip = clips.getOrNull(selected)
     val effectProgress = ((positionMs - startMs).toFloat() / ((endMs.takeIf { it > startMs } ?: durationMs) - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
     val animatedEffect = interpolateEffect(effectKeyframes, effectProgress)
-    val activeCaption = captions.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
+    val activeCaption = activeCaptionAt(captions, positionMs)
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
@@ -525,8 +527,9 @@ fun FrameEditorScreen() {
                 val sourceRotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                 if (sourceRotation % 180 != 0) { val oldWidth = sourceWidth; sourceWidth = sourceHeight; sourceHeight = oldWidth }
             } catch (_: Exception) { } finally { try { retriever.release() } catch (_: Exception) { } }
-            val outputHeight = exportResolution
-            val outputWidth = (outputHeight * canvasAspect).toInt().coerceAtLeast(2).let { it - it % 2 }
+            val outputSize = canvasOutputSize(exportResolution, canvasAspect)
+            val outputHeight = outputSize.height
+            val outputWidth = outputSize.width
             effects.add(Presentation.createForWidthAndHeight(outputWidth, outputHeight, Presentation.LAYOUT_SCALE_TO_FIT))
             val followsNull = nullCreated && nullGroups.video
             val depth = if (followsNull) perspectiveDepthScale(nullZ) else 1f
@@ -1098,8 +1101,8 @@ fun FrameEditorScreen() {
                         Text("Canvas format", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Choose the composition ratio and background. These settings affect preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("9:16" to 9f / 16f, "16:9" to 16f / 9f, "1:1" to 1f, "4:5" to 4f / 5f, "4:3" to 4f / 3f).forEach { (label, ratio) ->
-                                FilterChip(selected = kotlin.math.abs(canvasAspect - ratio) < 0.001f, onClick = { rememberEdit(); canvasAspect = ratio }, label = { Text(label) })
+                            CanvasPreset.entries.forEach { preset ->
+                                FilterChip(selected = kotlin.math.abs(canvasAspect - preset.aspectRatio) < 0.001f, onClick = { rememberEdit(); canvasAspect = preset.aspectRatio }, label = { Text(preset.label) })
                             }
                         }
                         Text("Background", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelMedium)
