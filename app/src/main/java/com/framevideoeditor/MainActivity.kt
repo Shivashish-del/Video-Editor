@@ -412,6 +412,8 @@ fun FrameEditorScreen() {
     var xmlImportNotice by remember { mutableStateOf<String?>(null) }
     var pendingXmlMedia by remember { mutableStateOf<List<ImportedXmlMedia>>(emptyList()) }
     var activeTool by remember { mutableStateOf("Media") }
+    val editorPanelScrollState = rememberScrollState()
+    LaunchedEffect(activeTool) { editorPanelScrollState.scrollTo(0) }
     var canvasAspect by remember { mutableFloatStateOf(9f / 16f) }
     var canvasBackground by remember { mutableIntStateOf(android.graphics.Color.BLACK) }
     var stickerTimings by remember { mutableStateOf(listOf<com.framevideoeditor.domain.TimelineRange>()) }
@@ -1100,12 +1102,12 @@ fun FrameEditorScreen() {
                         }
                     }
                     Tool(Icons.Default.VideoLibrary, "Media", { videoPicker.launch(arrayOf("video/*")) })
-                    Tool(Icons.Default.ContentCut, "Edit", { activeTool = "Split" }, activeClip != null)
+                    Tool(Icons.Default.ContentCut, "Edit", { activeTool = "Split" })
                     Tool(Icons.Default.MusicNote, "Audio", { musicPicker.launch(arrayOf("audio/*")) })
-                    Tool(Icons.Default.TextFields, "Text", { }, activeClip != null)
-                    Tool(Icons.Default.AddPhotoAlternate, "Overlay", { stickerPicker.launch(arrayOf("image/*")) }, activeClip != null)
-                    Tool(Icons.Default.AutoAwesome, "Effects", { activeTool = "Effects" }, activeClip != null)
-                    Tool(Icons.Default.MoreHoriz, "More", { }, activeClip != null || clips.isNotEmpty())
+                    Tool(Icons.Default.TextFields, "Text", { })
+                    Tool(Icons.Default.AddPhotoAlternate, "Overlay", { stickerPicker.launch(arrayOf("image/*")) })
+                    Tool(Icons.Default.AutoAwesome, "Effects", { activeTool = "Effects" })
+                    Tool(Icons.Default.MoreHoriz, "More", { })
                 }
             }
         }
@@ -1259,7 +1261,7 @@ fun FrameEditorScreen() {
             // Keep the player and transport controls pinned while the timeline and tool
             // controls scroll independently below them.
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(editorPanelScrollState)
             ) {
             // Show the selected tool directly under the pinned preview; keep the timeline below it.
             Column(
@@ -1269,6 +1271,18 @@ fun FrameEditorScreen() {
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (activeClip == null) {
+                    Surface(color = Color(0xFF21302F), shape = RoundedCornerShape(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Add a video to enable clip editing and effect preview.", color = Color(0xFFC5F2E8), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("Add video") }
+                        }
+                    }
+                }
                 when (activeTool) {
                     "More" -> {
                         Text("More editing tools", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -1700,7 +1714,7 @@ fun FrameEditorScreen() {
                     }
                     "Effects" -> {
                         Text("Effects catalog", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Choose an effect and tap Apply to see it on the video preview. Applied effects are also included in Export.", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.bodySmall)
+                        Text(if (activeClip == null) "Download effects now; add a video before applying them." else "Choose an effect and tap Apply to see it on the video preview. Applied effects are also included in Export.", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.bodySmall)
                         if (effectCatalog.isEmpty() && effectCatalogError != null) Text("Catalog: $effectCatalogError", color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
                         val categories = effectCatalog.map { it.category }.distinct().sorted()
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1729,7 +1743,7 @@ fun FrameEditorScreen() {
                                         if (entry.id in installedEffectIds) {
                                             OutlinedButton(onClick = {
                                                 effectStack = if (entry.id in effectStack) effectStack - entry.id else effectStack + entry.id
-                                            }) { Text(if (entry.id in effectStack) "Applied ✓" else "Apply to video") }
+                                            }, enabled = activeClip != null) { Text(if (activeClip == null) "Add video first" else if (entry.id in effectStack) "Applied ✓" else "Apply to video") }
                                             Spacer(Modifier.width(6.dp))
                                             OutlinedButton(onClick = {
                                                 effectStore.delete(entry.id)
@@ -1760,7 +1774,7 @@ fun FrameEditorScreen() {
                                         }
                                     }
                                     if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectDownloadProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
-                                    if (entry.id in installedEffectIds) Text(if (entry.id in effectStack) "Applied to preview and export" else "Downloaded and ready offline · tap Apply to video", color = if (entry.id in effectStack) Color(0xFF8AD9C8) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                                    if (entry.id in installedEffectIds) Text(when { activeClip == null -> "Downloaded and ready offline · add a video to apply"; entry.id in effectStack -> "Applied to preview and export"; else -> "Downloaded and ready offline · tap Apply to video" }, color = if (entry.id in effectStack && activeClip != null) Color(0xFF8AD9C8) else Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
