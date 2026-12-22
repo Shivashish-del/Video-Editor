@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 31099)
-Total output lines: 1683
-
 package com.framevideoeditor
 
 import android.content.ContentValues
@@ -996,7 +993,71 @@ fun FrameEditorScreen() {
                                             shadowElevation = if (nullCreated) kotlin.math.abs(nullZ) * 24f else 0f
                                         }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
-                                        .padding(horizon…1099 tokens truncated…      }
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                overlayX = (overlayX + dragAmount.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
+                                                overlayY = (overlayY + dragAmount.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-0.8f, 0.8f)
+                                            }
+                                        }
+                                )
+                            }
+                            activeCaption?.let { caption ->
+                                Surface(
+                                    color = Color(0xCC08090D), shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 16.dp)
+                                ) {
+                                    Text(caption.text, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Movie, null, tint = Color(0xFF656A78), modifier = Modifier.size(38.dp))
+                            Text("Preview", color = Color(0xFF9295A1))
+                            TextButton(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("＋ Add video", color = Color(0xFF35D8C4)) }
+                        }
+                    }
+                }
+            }
+
+            // Transport controls and current time.
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(formatTime(positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Text(" / " + formatTime(durationMs), color = Color(0xFF858894), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.weight(1f))
+                val canStep = durationMs > 0 && (player.videoFormat?.frameRate ?: 0f) > 0
+                IconButton(onClick = { stepFrame(false) }, enabled = canStep) {
+                    Icon(Icons.Default.SkipPrevious, "Previous frame", tint = if (canStep) Color.White else Color.Gray)
+                }
+                IconButton(onClick = { if (playing) player.pause() else player.play() }, enabled = activeClip != null) {
+                    Icon(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { stepFrame(true) }, enabled = canStep) {
+                    Icon(Icons.Default.SkipNext, "Next frame", tint = if (canStep) Color.White else Color.Gray)
+                }
+                IconButton(onClick = { fullScreenPreview = true }, enabled = activeClip != null) {
+                    Icon(Icons.Default.Fullscreen, "Full-screen preview", tint = Color.White)
+                }
+            }
+
+            // Multi-clip timeline.
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.weight(1f))
+                    Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Add, "Add clips", tint = Color(0xFF35D8C4))
+                    }
+                }
                 if (clips.isEmpty()) {
                     Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                 } else {
