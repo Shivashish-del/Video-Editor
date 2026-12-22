@@ -763,6 +763,7 @@ fun FrameEditorScreen() {
             stickerMasks = stickerMasks + uris.map { com.framevideoeditor.domain.MaskShape.NONE }
             stickerKeyframes = stickerKeyframes + uris.map { emptyList() }
             selectedStickerIndex = stickerUris.size + uris.size - 1
+            activeTool = "Stickers"
             Toast.makeText(context, "${uris.size} image layer(s) added", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1080,12 +1081,12 @@ fun FrameEditorScreen() {
         bottomBar = {
             Surface(color = Color(0xFF101116), tonalElevation = 8.dp, shadowElevation = 14.dp) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     @Composable fun Tool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit, enabled: Boolean = true) {
-                        val chosen = activeTool == label
+                        val chosen = activeTool == label || (label == "Edit" && activeTool == "Split") || (label == "Overlay" && activeTool == "Stickers")
                         Surface(
                             color = if (chosen) Color(0xFF203B39) else Color.Transparent,
                             shape = RoundedCornerShape(10.dp)
@@ -1260,172 +1261,7 @@ fun FrameEditorScreen() {
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             ) {
-            // Multi-clip timeline.
-            Column(
-                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.weight(1f))
-                    Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                    IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Add, "Add clips", tint = Color(0xFF35D8C4))
-                    }
-                }
-                if (clips.isEmpty()) {
-                    Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        clips.forEachIndexed { index, clip ->
-                            Surface(
-                                onClick = { loadClip(index) },
-                                modifier = Modifier
-                                    .graphicsLayer { translationX = if (draggingClipIndex == index) timelineDragOffset else 0f }
-                                    .pointerInput(index, clips, selected) {
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = {
-                                                draggingClipIndex = index
-                                                timelineDragOffset = 0f
-                                            },
-                                            onDragEnd = {
-                                                val step = (timelineDragOffset / (121.dp.toPx())).roundToInt()
-                                                timelineDragOffset = 0f
-                                                draggingClipIndex = -1
-                                                if (step != 0) moveClip(index, (index + step).coerceIn(clips.indices))
-                                            },
-                                            onDragCancel = {
-                                                timelineDragOffset = 0f
-                                                draggingClipIndex = -1
-                                            },
-                                            onDrag = { change, amount ->
-                                                change.consume()
-                                                timelineDragOffset += amount.x
-                                            }
-                                        )
-                                    },
-                                color = if (index == selected) Color(0xFF173B38) else Color(0xFF24262E),
-                                shape = RoundedCornerShape(5.dp),
-                                border = if (index == selected) androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF42E5CF)) else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343742))
-                            ) {
-                                Column(Modifier.width(116.dp).height(82.dp).padding(7.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Movie, null, tint = Color(0xFFB9BBC4), modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Text(formatTime(clip.length().takeIf { it > 0 } ?: 0L), color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                                        IconButton(onClick = { moveClip(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.ChevronLeft, "Move earlier", tint = Color.White, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(onClick = { moveClip(index, index + 1) }, enabled = index < clips.lastIndex, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(onClick = {
-                                            rememberEdit()
-                                            clips = clips.toMutableList().also { it.removeAt(index) }
-                                            if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
-                                            else loadClip((if (index < selected) selected - 1 else selected).coerceAtMost(clips.lastIndex))
-                                        }, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.Delete, "Delete clip", tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Timeline ruler keeps clip positions readable while the tracks scroll horizontally.
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 3.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("TIME", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceBetween) {
-                        (0..10).forEach { tick ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (durationMs > 0L) formatTime(durationMs * tick / 10L) else "—", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
-                                Box(Modifier.width(1.dp).height(5.dp).background(Color(0xFF555965)))
-                            }
-                        }
-                    }
-                }
-                // Stacked editing tracks for video, text, overlays and audio.
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("TIMELINE", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            if (lastSplitNotice != null) Text(lastSplitNotice!!, color = Color(0xFFFFD166), style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text("${clips.size} clips", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
-                    }
-                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            clips.forEachIndexed { index, clip ->
-                                val splitFromPrevious = index > 0 && clips[index - 1].uri == clip.uri && clips[index - 1].endMs == clip.startMs
-                                val splitToNext = index < clips.lastIndex && clips[index + 1].uri == clip.uri && clip.endMs == clips[index + 1].startMs
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected, splitFromPrevious = splitFromPrevious, splitToNext = splitToNext, onClick = { loadClip(index) })
-                            }
-                        }
-                    }
-                    if (overlayText.isNotBlank() && durationMs > 0L) {
-                        TimedOverlayTrack("TEXT", textTiming ?: com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs), durationMs, activeTool == "Text", { activeTool = "Text" }, { rememberEdit(); textTiming = it })
-                    }
-                    captions.forEachIndexed { index, cue ->
-                        if (durationMs > 0L) TimedOverlayTrack("CAPTION ${index + 1}", com.framevideoeditor.domain.TimelineRange(cue.startMs, cue.endMs), durationMs, activeTool == "Captions", { activeTool = "Captions" }, { range ->
-                            rememberEdit()
-                            captions = captions.toMutableList().also { it[index] = cue.copy(startMs = range.startMs, endMs = range.endMs) }
-                        })
-                    }
-                    stickerUris.forEachIndexed { index, _ ->
-                        if (durationMs > 0L) TimedOverlayTrack("IMAGE ${index + 1}", stickerTimings.getOrNull(index) ?: com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs), durationMs, activeTool == "Stickers" && selectedStickerIndex == index, { selectedStickerIndex = index; activeTool = "Stickers" }, { range ->
-                            rememberEdit()
-                            stickerTimings = stickerTimings.toMutableList().also { while (it.size <= index) it.add(com.framevideoeditor.domain.TimelineRange(startMs, durationMs)); it[index] = range }
-                        })
-                    }
-                    if (nullCreated) {
-                        Surface(onClick = { activeTool = "3D/Null" }, color = Color(0xFF273042), shape = RoundedCornerShape(5.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("NULL 1", color = Color(0xFFB9D5FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
-                                Text("Controls ${listOfNotNull(if (nullGroups.video) "Video" else null, if (nullGroups.text) "Text" else null).plus(nullGroups.stickerIndices.map { "Image ${it + 1}" }).joinToString().ifBlank { "no grouped layers" }}", color = Color(0xFFB9D5FF), style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AUDIO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Surface(onClick = { activeTool = "Audio" }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
-                            Text(if (musicUri != null) "♫  Background music" else "+ Add audio", color = Color(0xFF9BE7B8), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 104.dp).padding(horizontal = 8.dp, vertical = 7.dp))
-                        }
-                    }
-                }
-                if (activeClip != null && durationMs > 0) {
-                    TimelineScrubber(
-                        durationMs = durationMs,
-                        positionMs = positionMs,
-                        range = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs),
-                        onDragStart = { player.pause() },
-                        onPositionChange = { positionMs = it; player.seekTo(it) },
-                        onRangeChange = { saveClipRange(it.startMs, it.endMs, seekToStart = false) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                    )
-                }
-                Slider(
-                    value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
-                    onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                    enabled = activeClip != null && durationMs > 0,
-                    modifier = Modifier.padding(horizontal = 10.dp).height(28.dp),
-                    colors = SliderDefaults.colors(thumbColor = Color(0xFF35D8C4), activeTrackColor = Color(0xFF35D8C4))
-                )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(positionMs), color = Color(0xFF35D8C4), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    Text("TOTAL  ${formatTime(durationMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
-                }
-            }
-
-            // Contextual editing panel, kept compact beneath the timeline.
+            // Show the selected tool directly under the pinned preview; keep the timeline below it.
             Column(
                 Modifier.fillMaxWidth()
                     .background(Color(0xFF12141A), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
@@ -1968,7 +1804,7 @@ fun FrameEditorScreen() {
                     }
                     else -> {
                         Text("Edit your video", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Select a clip in the timeline, then choose a tool below.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Text("Select a clip in the timeline and choose an editing tool from the bar.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (exporting) {
@@ -1976,6 +1812,173 @@ fun FrameEditorScreen() {
                     Text("Exporting video… ${(exportProgress * 100).toInt()}%", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                 }
             }
+
+            // Multi-clip timeline.
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.weight(1f))
+                    Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Add, "Add clips", tint = Color(0xFF35D8C4))
+                    }
+                }
+                if (clips.isEmpty()) {
+                    Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        clips.forEachIndexed { index, clip ->
+                            Surface(
+                                onClick = { loadClip(index) },
+                                modifier = Modifier
+                                    .graphicsLayer { translationX = if (draggingClipIndex == index) timelineDragOffset else 0f }
+                                    .pointerInput(index, clips, selected) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggingClipIndex = index
+                                                timelineDragOffset = 0f
+                                            },
+                                            onDragEnd = {
+                                                val step = (timelineDragOffset / (121.dp.toPx())).roundToInt()
+                                                timelineDragOffset = 0f
+                                                draggingClipIndex = -1
+                                                if (step != 0) moveClip(index, (index + step).coerceIn(clips.indices))
+                                            },
+                                            onDragCancel = {
+                                                timelineDragOffset = 0f
+                                                draggingClipIndex = -1
+                                            },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                timelineDragOffset += amount.x
+                                            }
+                                        )
+                                    },
+                                color = if (index == selected) Color(0xFF173B38) else Color(0xFF24262E),
+                                shape = RoundedCornerShape(5.dp),
+                                border = if (index == selected) androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF42E5CF)) else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343742))
+                            ) {
+                                Column(Modifier.width(116.dp).height(82.dp).padding(7.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Movie, null, tint = Color(0xFFB9BBC4), modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Text(formatTime(clip.length().takeIf { it > 0 } ?: 0L), color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        IconButton(onClick = { moveClip(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.ChevronLeft, "Move earlier", tint = Color.White, modifier = Modifier.size(17.dp))
+                                        }
+                                        IconButton(onClick = { moveClip(index, index + 1) }, enabled = index < clips.lastIndex, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White, modifier = Modifier.size(17.dp))
+                                        }
+                                        IconButton(onClick = {
+                                            rememberEdit()
+                                            clips = clips.toMutableList().also { it.removeAt(index) }
+                                            if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
+                                            else loadClip((if (index < selected) selected - 1 else selected).coerceAtMost(clips.lastIndex))
+                                        }, modifier = Modifier.size(22.dp)) {
+                                            Icon(Icons.Default.Delete, "Delete clip", tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Timeline ruler keeps clip positions readable while the tracks scroll horizontally.
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 3.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TIME", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceBetween) {
+                        (0..10).forEach { tick ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (durationMs > 0L) formatTime(durationMs * tick / 10L) else "—", color = Color(0xFF777B88), style = MaterialTheme.typography.labelSmall)
+                                Box(Modifier.width(1.dp).height(5.dp).background(Color(0xFF555965)))
+                            }
+                        }
+                    }
+                }
+                // Stacked editing tracks for video, text, overlays and audio.
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("TIMELINE", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            if (lastSplitNotice != null) Text(lastSplitNotice!!, color = Color(0xFFFFD166), style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("${clips.size} clips", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            clips.forEachIndexed { index, clip ->
+                                val splitFromPrevious = index > 0 && clips[index - 1].uri == clip.uri && clips[index - 1].endMs == clip.startMs
+                                val splitToNext = index < clips.lastIndex && clips[index + 1].uri == clip.uri && clip.endMs == clips[index + 1].startMs
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected, splitFromPrevious = splitFromPrevious, splitToNext = splitToNext, onClick = { loadClip(index) })
+                            }
+                        }
+                    }
+                    if (overlayText.isNotBlank() && durationMs > 0L) {
+                        TimedOverlayTrack("TEXT", textTiming ?: com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs), durationMs, activeTool == "Text", { activeTool = "Text" }, { rememberEdit(); textTiming = it })
+                    }
+                    captions.forEachIndexed { index, cue ->
+                        if (durationMs > 0L) TimedOverlayTrack("CAPTION ${index + 1}", com.framevideoeditor.domain.TimelineRange(cue.startMs, cue.endMs), durationMs, activeTool == "Captions", { activeTool = "Captions" }, { range ->
+                            rememberEdit()
+                            captions = captions.toMutableList().also { it[index] = cue.copy(startMs = range.startMs, endMs = range.endMs) }
+                        })
+                    }
+                    stickerUris.forEachIndexed { index, _ ->
+                        if (durationMs > 0L) TimedOverlayTrack("IMAGE ${index + 1}", stickerTimings.getOrNull(index) ?: com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs), durationMs, activeTool == "Stickers" && selectedStickerIndex == index, { selectedStickerIndex = index; activeTool = "Stickers" }, { range ->
+                            rememberEdit()
+                            stickerTimings = stickerTimings.toMutableList().also { while (it.size <= index) it.add(com.framevideoeditor.domain.TimelineRange(startMs, durationMs)); it[index] = range }
+                        })
+                    }
+                    if (nullCreated) {
+                        Surface(onClick = { activeTool = "3D/Null" }, color = Color(0xFF273042), shape = RoundedCornerShape(5.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("NULL 1", color = Color(0xFFB9D5FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
+                                Text("Controls ${listOfNotNull(if (nullGroups.video) "Video" else null, if (nullGroups.text) "Text" else null).plus(nullGroups.stickerIndices.map { "Image ${it + 1}" }).joinToString().ifBlank { "no grouped layers" }}", color = Color(0xFFB9D5FF), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AUDIO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+                        Surface(onClick = { activeTool = "Audio" }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
+                            Text(if (musicUri != null) "♫  Background music" else "+ Add audio", color = Color(0xFF9BE7B8), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 104.dp).padding(horizontal = 8.dp, vertical = 7.dp))
+                        }
+                    }
+                }
+                if (activeClip != null && durationMs > 0) {
+                    TimelineScrubber(
+                        durationMs = durationMs,
+                        positionMs = positionMs,
+                        range = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs),
+                        onDragStart = { player.pause() },
+                        onPositionChange = { positionMs = it; player.seekTo(it) },
+                        onRangeChange = { saveClipRange(it.startMs, it.endMs, seekToStart = false) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                    )
+                }
+                Slider(
+                    value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
+                    onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                    enabled = activeClip != null && durationMs > 0,
+                    modifier = Modifier.padding(horizontal = 10.dp).height(28.dp),
+                    colors = SliderDefaults.colors(thumbColor = Color(0xFF35D8C4), activeTrackColor = Color(0xFF35D8C4))
+                )
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(positionMs), color = Color(0xFF35D8C4), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    Text("TOTAL  ${formatTime(durationMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+
             }
         }
     }
