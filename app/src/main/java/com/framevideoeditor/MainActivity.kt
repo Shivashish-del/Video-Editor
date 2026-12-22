@@ -186,6 +186,7 @@ private data class EditorSnapshot(
     val musicUri: Uri?,
     val musicVolume: Float,
     val exportResolution: Int,
+    val exportBitrate: Int,
     val rotationDegrees: Int,
     val videoScale: Float,
     val videoMask: com.framevideoeditor.domain.MaskShape,
@@ -259,6 +260,7 @@ fun FrameEditorScreen() {
     var exporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var exportResolution by remember { mutableIntStateOf(1080) }
+    var exportBitrate by remember { mutableIntStateOf(8_000_000) }
     var overlayText by remember { mutableStateOf("") }
     var textTiming by remember { mutableStateOf<com.framevideoeditor.domain.TimelineRange?>(null) }
     var captions by remember { mutableStateOf(listOf<CaptionCue>()) }
@@ -297,7 +299,7 @@ fun FrameEditorScreen() {
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(positionMs, clips.toList(), selected, startMs, endMs, overlayText, textTiming, captions.toList(), canvasAspect, canvasBackground, stickerTimings.toList(), stickerUris.toList(), stickerTransforms.toList(), stickerMasks.toList(), stickerKeyframes.map { it.toList() }, selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, videoScale, videoMask, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullGroups, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
+    fun currentSnapshot() = EditorSnapshot(positionMs, clips.toList(), selected, startMs, endMs, overlayText, textTiming, captions.toList(), canvasAspect, canvasBackground, stickerTimings.toList(), stickerUris.toList(), stickerTransforms.toList(), stickerMasks.toList(), stickerKeyframes.map { it.toList() }, selectedStickerIndex, musicUri, musicVolume, exportResolution, exportBitrate, rotationDegrees, videoScale, videoMask, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullGroups, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList())
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -362,6 +364,7 @@ fun FrameEditorScreen() {
         musicUri = snapshot.musicUri
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
+        exportBitrate = snapshot.exportBitrate
         rotationDegrees = snapshot.rotationDegrees
         videoScale = snapshot.videoScale
         videoMask = snapshot.videoMask
@@ -644,7 +647,10 @@ fun FrameEditorScreen() {
         exporting = true
         exportProgress = 0f
         val output = File(context.cacheDir, "frame_export_${System.currentTimeMillis()}.mp4")
-        val transformer = Transformer.Builder(context).addListener(object : Transformer.Listener {
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(exportBitrate).build())
+            .build()
+        val transformer = Transformer.Builder(context).setEncoderFactory(encoderFactory).addListener(object : Transformer.Listener {
             override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
                 try {
                     val values = ContentValues().apply {
@@ -1418,6 +1424,13 @@ fun FrameEditorScreen() {
                             SegmentedButton(selected = exportResolution == 720, onClick = { rememberEdit(); exportResolution = 720 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("720p") }
                             SegmentedButton(selected = exportResolution == 1080, onClick = { rememberEdit(); exportResolution = 1080 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("1080p") }
                         }
+                        Text("Video quality · ${exportBitrate / 1_000_000} Mbps", color = Color(0xFFB9BBC4))
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("Compact" to 4_000_000, "Standard" to 8_000_000, "High" to 12_000_000).forEach { (label, bitrate) ->
+                                FilterChip(selected = exportBitrate == bitrate, onClick = { rememberEdit(); exportBitrate = bitrate }, enabled = !exporting, label = { Text(label) })
+                            }
+                        }
+                        Text("MP4 · ${exportResolution}p · ${exportBitrate / 1_000_000} Mbps", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
                     }
                     "Split" -> {
                         Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)

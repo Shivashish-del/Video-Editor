@@ -44,3 +44,7 @@ Stage 3 has working audio controls, speed ramps, text and image transform keyfra
 ## Stage 4 in progress
 
 Timed caption cues can be added at the playhead, edited directly, trimmed on the timeline, and rendered in preview and export. Sticker layers support positioning, scale, rotation, opacity, masks, animation and export. Adjustment presets include grayscale, sepia and negative. Canvas controls provide 9:16, 16:9, 1:1, 4:5 and 4:3 formats with solid backgrounds, applied in preview and export. Android interaction and rendered export still need device verification.
+
+## Stage 5 in progress
+
+Export offers 720p or 1080p output and Compact (4 Mbps), Standard (8 Mbps), or High (12 Mbps) video bitrate presets through the Media3 encoder settings. Proxy generation and device-based performance checks remain pending.
