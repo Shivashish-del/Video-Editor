@@ -275,7 +275,7 @@ fun FrameEditorScreen() {
     val effectScope = rememberCoroutineScope()
     var effectCatalog by remember { mutableStateOf<List<EffectPackageEntry>>(emptyList()) }
     var installedEffectIds by remember { mutableStateOf(effectStore.installedIds()) }
-    var effectProgress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var effectDownloadProgress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     var effectCatalogError by remember { mutableStateOf<String?>(null) }
     var effectCategory by remember { mutableStateOf<String?>(null) }
     var effectBusyId by remember { mutableStateOf<String?>(null) }
@@ -468,9 +468,10 @@ fun FrameEditorScreen() {
                 handler.postDelayed(poll, 250)
             }
         }
-        transformer = Transformer.Builder(context).setRequestedVideoEncoderSettings(
-            VideoEncoderSettings.Builder().setBitrate(2_000_000).build()
-        ).addListener(object : Transformer.Listener {
+        val proxyEncoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(2_000_000).build())
+            .build()
+        transformer = Transformer.Builder(context).setEncoderFactory(proxyEncoderFactory).addListener(object : Transformer.Listener {
             override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
                 handler.removeCallbacks(poll)
                 proxyGenerating = false
@@ -1580,11 +1581,11 @@ fun FrameEditorScreen() {
                                         } else {
                                             Button(onClick = {
                                                 effectBusyId = entry.id
-                                                effectProgress = effectProgress + (entry.id to 0f)
+                                                effectDownloadProgress = effectDownloadProgress + (entry.id to 0f)
                                                 effectScope.launch {
                                                     try {
                                                         effectStore.download(entry) { value ->
-                                                            Handler(Looper.getMainLooper()).post { effectProgress = effectProgress + (entry.id to value) }
+                                                            Handler(Looper.getMainLooper()).post { effectDownloadProgress = effectDownloadProgress + (entry.id to value) }
                                                         }
                                                         installedEffectIds = effectStore.installedIds()
                                                         effectCatalogError = null
@@ -1595,7 +1596,7 @@ fun FrameEditorScreen() {
                                             }, enabled = effectBusyId == null) { Text(if (effectBusyId == entry.id) "Downloading…" else "Download") }
                                         }
                                     }
-                                    if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
+                                    if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectDownloadProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
                                     if (entry.id in installedEffectIds) Text("Installed for offline use · shader package ready; editor rendering integration is pending.", color = Color(0xFF8AD9C8), style = MaterialTheme.typography.labelSmall)
                                 }
                             }

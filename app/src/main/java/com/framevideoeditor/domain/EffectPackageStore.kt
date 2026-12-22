@@ -34,7 +34,7 @@ class EffectPackageStore(context: Context, private val catalogUrl: String) {
         val json = JSONObject(source)
         val base = catalogUrl.substringBeforeLast('/')
         val array = json.getJSONArray("effects")
-        buildList {
+        return buildList {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
                 val id = item.getString("id")
