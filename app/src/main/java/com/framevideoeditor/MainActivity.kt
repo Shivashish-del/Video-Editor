@@ -49,6 +49,8 @@ import com.framevideoeditor.domain.CaptionCue
 import com.framevideoeditor.domain.CanvasPreset
 import com.framevideoeditor.domain.activeCaptionAt
 import com.framevideoeditor.domain.canvasOutputSize
+import com.framevideoeditor.domain.EffectPackageEntry
+import com.framevideoeditor.domain.EffectPackageStore
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +85,9 @@ import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val EFFECT_CATALOG_URL = "https://raw.githubusercontent.com/Shivashish-del/Video-Editor/stage2-recovery/effects/catalog.json"
 
 private data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f)
 
@@ -261,6 +266,24 @@ fun FrameEditorScreen() {
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var exportResolution by remember { mutableIntStateOf(1080) }
     var exportBitrate by remember { mutableIntStateOf(8_000_000) }
+    val proxyPaths = remember { mutableStateMapOf<String, String>() }
+    var useProxies by remember { mutableStateOf(false) }
+    var proxyGenerating by remember { mutableStateOf(false) }
+    var proxyProgress by remember { mutableFloatStateOf(0f) }
+    var proxyMessage by remember { mutableStateOf("No proxy generated") }
+    val effectStore = remember(context) { EffectPackageStore(context, EFFECT_CATALOG_URL) }
+    val effectScope = rememberCoroutineScope()
+    var effectCatalog by remember { mutableStateOf<List<EffectPackageEntry>>(emptyList()) }
+    var installedEffectIds by remember { mutableStateOf(effectStore.installedIds()) }
+    var effectProgress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var effectCatalogError by remember { mutableStateOf<String?>(null) }
+    var effectCategory by remember { mutableStateOf<String?>(null) }
+    var effectBusyId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(effectStore) {
+        try { effectCatalog = effectStore.fetchCatalog(); effectCatalogError = null }
+        catch (error: Exception) { effectCatalogError = error.message ?: "Could not load effects catalog" }
+        installedEffectIds = effectStore.installedIds()
+    }
     var overlayText by remember { mutableStateOf("") }
     var textTiming by remember { mutableStateOf<com.framevideoeditor.domain.TimelineRange?>(null) }
     var captions by remember { mutableStateOf(listOf<CaptionCue>()) }
@@ -304,6 +327,13 @@ fun FrameEditorScreen() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
         redoHistory.clear()
+    }
+    fun proxyFor(clip: Clip): Uri {
+        val path = proxyPaths[clip.uri.toString()]
+            ?: File(File(context.filesDir, "proxies"), "proxy_${clip.uri.toString().hashCode().toUInt().toString(16)}.mp4").absolutePath
+        val file = File(path)
+        if (file.exists()) proxyPaths[clip.uri.toString()] = path
+        return if (file.exists()) Uri.fromFile(file) else clip.uri
     }
     val activeClip = clips.getOrNull(selected)
     val effectProgress = ((positionMs - startMs).toFloat() / ((endMs.takeIf { it > startMs } ?: durationMs) - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
@@ -390,7 +420,8 @@ fun FrameEditorScreen() {
         if (clip == null) {
             player.clearMediaItems()
         } else {
-            player.setMediaItem(MediaItem.fromUri(clip.uri))
+            val playbackUri = if (useProxies) proxyFor(clip) else clip.uri
+            player.setMediaItem(MediaItem.fromUri(playbackUri))
             player.prepare()
             player.seekTo(positionMs)
             player.pause()
@@ -402,7 +433,8 @@ fun FrameEditorScreen() {
         selected = index
         durationMs = 0L
         positionMs = clip.startMs
-        player.setMediaItem(MediaItem.fromUri(clip.uri))
+        val playbackUri = if (useProxies) proxyFor(clip) else clip.uri
+        player.setMediaItem(MediaItem.fromUri(playbackUri))
         player.prepare()
         player.setPlaybackSpeed(clip.speed)
         player.seekTo(clip.startMs)
@@ -410,6 +442,66 @@ fun FrameEditorScreen() {
         startMs = clip.startMs
         endMs = clip.endMs
         positionMs = clip.startMs
+    }
+
+    fun generateProxy() {
+        val clip = activeClip ?: return
+        if (proxyGenerating) return
+        proxyGenerating = true
+        proxyProgress = 0f
+        proxyMessage = "Preparing 540p proxy…"
+        val directory = File(context.filesDir, "proxies").apply { mkdirs() }
+        val output = File(directory, "proxy_${clip.uri.toString().hashCode().toUInt().toString(16)}.mp4")
+        if (output.exists()) output.delete()
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(clip.uri))
+            .setEffects(Effects(emptyList(), listOf(Presentation.createForHeight(540))))
+            .build()
+        lateinit var transformer: Transformer
+        val progressHolder = ProgressHolder()
+        val handler = Handler(Looper.getMainLooper())
+        lateinit var poll: Runnable
+        poll = Runnable {
+            if (proxyGenerating) {
+                if (transformer.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    proxyProgress = progressHolder.progress / 100f
+                }
+                handler.postDelayed(poll, 250)
+            }
+        }
+        transformer = Transformer.Builder(context).setRequestedVideoEncoderSettings(
+            VideoEncoderSettings.Builder().setBitrate(2_000_000).build()
+        ).addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
+                handler.removeCallbacks(poll)
+                proxyGenerating = false
+                proxyProgress = 1f
+                proxyPaths[clip.uri.toString()] = output.absolutePath
+                proxyMessage = "Proxy ready · 540p · 2 Mbps"
+                if (useProxies && clips.getOrNull(selected)?.uri == clip.uri) {
+                    player.setMediaItem(MediaItem.fromUri(Uri.fromFile(output)))
+                    player.prepare()
+                    player.seekTo(positionMs)
+                    player.pause()
+                }
+                Toast.makeText(context, "540p proxy generated", Toast.LENGTH_SHORT).show()
+            }
+            override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
+                handler.removeCallbacks(poll)
+                proxyGenerating = false
+                proxyProgress = 0f
+                output.delete()
+                proxyMessage = "Proxy failed: ${exportException.message ?: "export error"}"
+                Toast.makeText(context, proxyMessage, Toast.LENGTH_LONG).show()
+            }
+        }).build()
+        handler.post(poll)
+        try { transformer.start(item, output.absolutePath) }
+        catch (error: Exception) {
+            handler.removeCallbacks(poll)
+            proxyGenerating = false
+            proxyMessage = "Proxy failed: ${error.message ?: "could not start"}"
+            Toast.makeText(context, proxyMessage, Toast.LENGTH_LONG).show()
+        }
     }
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -780,6 +872,7 @@ fun FrameEditorScreen() {
                     Tool(Icons.Default.AspectRatio, "Transform", { }, activeClip != null)
                     Tool(Icons.Default.Crop, "Mask", { }, activeClip != null || stickerUris.isNotEmpty())
                     Tool(Icons.Default.Tune, "Adjust", { activeTool = "Adjust" }, activeClip != null)
+                    Tool(Icons.Default.AutoAwesome, "Effects", { activeTool = "Effects" }, activeClip != null)
                     Tool(Icons.Default.AspectRatio, "Canvas", { }, activeClip != null)
                     Tool(Icons.Default.VolumeUp, "Volume", { activeTool = "Audio" }, activeClip != null)
                     Tool(Icons.Default.AutoAwesome, "Animate", { activeTool = "Text" }, activeClip != null)
@@ -1431,6 +1524,82 @@ fun FrameEditorScreen() {
                             }
                         }
                         Text("MP4 · ${exportResolution}p · ${exportBitrate / 1_000_000} Mbps", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
+                        Text("Preview performance", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Create a local 540p proxy for smoother editing. Final export always uses the original media.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { generateProxy() }, enabled = activeClip != null && !proxyGenerating) {
+                                Text(if (proxyGenerating) "Creating ${proxyProgress.times(100).toInt()}%" else "Generate proxy")
+                            }
+                            FilterChip(selected = useProxies, onClick = {
+                                useProxies = !useProxies
+                                activeClip?.let { clip ->
+                                    val target = if (useProxies) proxyFor(clip) else clip.uri
+                                    player.setMediaItem(MediaItem.fromUri(target))
+                                    player.prepare()
+                                    player.seekTo(positionMs)
+                                    player.pause()
+                                }
+                            }, enabled = activeClip != null, label = { Text("Use proxies") })
+                        }
+                        if (proxyGenerating) LinearProgressIndicator(progress = { proxyProgress }, modifier = Modifier.fillMaxWidth())
+                        Text(proxyMessage, color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
+                    }
+                    "Effects" -> {
+                        Text("Effects catalog", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Download packages once, then keep them available offline.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
+                        if (effectCatalog.isEmpty() && effectCatalogError != null) Text("Catalog: $effectCatalogError", color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
+                        val categories = effectCatalog.map { it.category }.distinct().sorted()
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = effectCategory == null, onClick = { effectCategory = null }, label = { Text("All") })
+                            categories.forEach { category -> FilterChip(selected = effectCategory == category, onClick = { effectCategory = category }, label = { Text(category) }) }
+                        }
+                        val visibleEffects = effectCatalog.filter { effectCategory == null || it.category == effectCategory }
+                        if (visibleEffects.isEmpty() && effectCatalogError == null) Text("Loading catalog…", color = Color(0xFFB9BBC4))
+                        visibleEffects.forEach { entry ->
+                            Surface(color = Color(0xFF171920), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(74.dp).background(Color(0xFF20232B), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
+                                        Canvas(Modifier.fillMaxSize()) {
+                                            val center = Offset(size.width / 2f, size.height / 2f)
+                                            drawCircle(Color(0xFF42E5CF).copy(alpha = 0.75f), size.minDimension * 0.28f, center)
+                                            drawCircle(Color(0xFF816BFF).copy(alpha = 0.65f), size.minDimension * 0.18f, Offset(center.x + size.width * 0.12f, center.y - size.height * 0.04f))
+                                            drawRect(Color.White.copy(alpha = 0.08f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                                        }
+                                        Text("${entry.name} preview", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(entry.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            Text("${entry.category} · v${entry.version}", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (entry.id in installedEffectIds) {
+                                            OutlinedButton(onClick = {
+                                                effectStore.delete(entry.id)
+                                                installedEffectIds = effectStore.installedIds()
+                                            }, enabled = effectBusyId != entry.id) { Text("Delete") }
+                                        } else {
+                                            Button(onClick = {
+                                                effectBusyId = entry.id
+                                                effectProgress = effectProgress + (entry.id to 0f)
+                                                effectScope.launch {
+                                                    try {
+                                                        effectStore.download(entry) { value ->
+                                                            Handler(Looper.getMainLooper()).post { effectProgress = effectProgress + (entry.id to value) }
+                                                        }
+                                                        installedEffectIds = effectStore.installedIds()
+                                                        effectCatalogError = null
+                                                    } catch (error: Exception) {
+                                                        effectCatalogError = "${entry.name}: ${error.message ?: "download failed"}"
+                                                    } finally { effectBusyId = null }
+                                                }
+                                            }, enabled = effectBusyId == null) { Text(if (effectBusyId == entry.id) "Downloading…" else "Download") }
+                                        }
+                                    }
+                                    if (effectBusyId == entry.id) LinearProgressIndicator(progress = { effectProgress[entry.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
+                                    if (entry.id in installedEffectIds) Text("Installed for offline use · shader package ready; editor rendering integration is pending.", color = Color(0xFF8AD9C8), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                     }
                     "Split" -> {
                         Text("Edit clip", color = Color.White, fontWeight = FontWeight.SemiBold)

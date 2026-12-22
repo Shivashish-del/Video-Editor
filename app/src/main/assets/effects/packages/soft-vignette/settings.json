@@ -1,0 +1,1 @@
+{"id":"soft-vignette","name":"Soft Vignette","category":"Color and light","version":1,"parameters":[{"id":"intensity","label":"Intensity","min":0.0,"max":1.0,"default":0.55},{"id":"radius","label":"Radius","min":0.15,"max":0.8,"default":0.38}]}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": 1,
+  "effects": [
+    {"id":"soft-vignette","name":"Soft Vignette","category":"Color and light","version":1,"package":"packages/soft-vignette/"},
+    {"id":"monochrome","name":"Monochrome","category":"Color and light","version":1,"package":"packages/monochrome/"},
+    {"id":"channel-shift","name":"Channel Shift","category":"Color and light","version":1,"package":"packages/channel-shift/"}
+  ]
+}

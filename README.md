@@ -47,4 +47,8 @@ Timed caption cues can be added at the playhead, edited directly, trimmed on the
 
 ## Stage 5 in progress
 
-Export offers 720p or 1080p output and Compact (4 Mbps), Standard (8 Mbps), or High (12 Mbps) video bitrate presets through the Media3 encoder settings. Proxy generation and device-based performance checks remain pending.
+Export offers 720p or 1080p output and Compact (4 Mbps), Standard (8 Mbps), or High (12 Mbps) video bitrate presets through the Media3 encoder settings. The Adjust panel can generate a local 540p, 2 Mbps proxy and switch preview playback between the proxy and original; final export keeps using original media. Proxy generation and switching need Android runtime verification. Device-based performance checks remain pending.
+
+## Effects work started
+
+`docs/effects-checklist.md` tracks the public Effects Guide inventory with inferred family groupings. The Effects panel reads an HTTPS catalog, falls back to a bundled catalog, filters by category, downloads the shader/settings/thumbnail package to app-private storage with progress, and can delete installed packages. The initial catalog contains three original shader examples. Installed packages are available offline. Shader execution, effect parameter controls/keyframes, effect stacking/reordering, and applying effects to preview/export are still pending; catalog preview cards are currently visual samples rather than rendered effect previews.
