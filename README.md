@@ -10,26 +10,28 @@ The domain model represents projects, canvas settings, multi-track timelines, cl
 
 ## Build
 
-Run:
-```
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+Use Gradle 8.9 and Android SDK 35 as in CI. Run the last command with a connected Android device or emulator.
+
+```sh
+gradle :app:testDebugUnitTest :app:assembleDebug
+gradle :app:connectedDebugAndroidTest
 ```
 
 The GitHub Actions workflow produces Frame-Video-Editor-debug under the Actions run artifacts.
 
-## Stage 2 foundation complete
+## Stage 2 interaction checks
 
-The timeline now has trim validation, snapping, zoom, playhead scrubbing, interactive trim boundaries, ripple/reorder primitives and full-screen preview. Gesture instrumentation and final multi-track polish remain part of the next UI pass.
+Import a video in the editor and scroll to the scrubber. Drag a gold edge to change the selected clip’s in or out point. Release to save a single edit. Check that the white playhead stays centered and the source time stays unchanged. Undo and redo should restore both endpoints and the paused time.
 
-## Stage 3 started
+Drag away from the edges to scrub under the playhead. Scrubbing snaps within 10 pixels of either boundary. Pinch to zoom around the playhead. Previous and next frame use the reported frame rate, so variable-rate footage needs separate timestamp verification.
 
-Stage 3 models now cover transforms, speed curves, masks and audio settings. Effects remain excluded and are available only through the empty registry extension point.
+Use the full-screen button beside playback, then Close or Android Back to return. Check that video still renders in the editor. Long-press a video card and drag to reorder. Delete a middle card and check the remaining sequence closes the gap. Repeat both edits with undo and redo.
 
-Timeline math now includes validated trim ranges, nearest-edge snapping and a zoomable time-to-pixel viewport. The editor timeline will use these primitives for draggable handles and magnetic playhead behavior.
+The text, overlay and audio rows select tools or layers. Independent timed overlay tracks and cross-track ripple editing remain incomplete. The Android tests use a generated 10-second clip and simulate the picker result. Device checks are still needed for the system picker and rendered frames.
 
-## Stage 2 in progress
+## Stage 3 in progress
 
-Stage 2 now has validated trim ranges, timeline snapping and zoom math, plus undoable trim, split, delete and reorder commands.
+Stage 3 has working audio controls, speed ramps, text and image transform keyframes, null grouping/depth, video composition scale/rotation, and circle/rounded-rectangle masks for video and each image layer. These features are wired into preview and export, and mask/null edits are included in undo snapshots. Android device interaction and rendered export behavior still need verification. Effects remain excluded and available only through the empty registry extension point.
 
 ## Next stages
 
@@ -38,3 +40,7 @@ Stage 2 now has validated trim ranges, timeline snapping and zoom math, plus und
 3. Audio, transform, masks and keyframe editing
 4. Captions, stickers, adjustments and canvas tools
 5. Export settings, proxies, performance and polish
+
+## Stage 4 in progress
+
+Timed caption cues can be added at the playhead, edited directly, trimmed on the timeline, and rendered in preview and export. Sticker layers support positioning, scale, rotation, opacity, masks, animation and export. Adjustment presets include grayscale, sepia and negative. Canvas controls provide 9:16, 16:9, 1:1, 4:5 and 4:3 formats with solid backgrounds, applied in preview and export. Android interaction and rendered export still need device verification.

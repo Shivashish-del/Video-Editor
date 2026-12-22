@@ -32,3 +32,10 @@ fun trimHandleFromPixel(viewport: TimelineViewport, pixel: Float, range: Timelin
     val time = viewport.timeAt(pixel).coerceIn(0, durationMs)
     return if (startHandle) range.withStart(time, durationMs) else range.withEnd(time, durationMs)
 }
+// Derive every step from the frame index to avoid accumulating millisecond rounding.
+fun adjacentFrameMs(positionMs: Long, durationMs: Long, fps: Float, forward: Boolean): Long {
+    require(fps.isFinite() && fps > 0)
+    val frame = kotlin.math.round(positionMs * fps.toDouble() / 1000)
+    val next = frame + if (forward) 1 else -1
+    return kotlin.math.round(next * 1000 / fps).toLong().coerceIn(0, durationMs)
+}

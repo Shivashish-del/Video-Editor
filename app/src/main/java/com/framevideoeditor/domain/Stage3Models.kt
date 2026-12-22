@@ -26,4 +26,15 @@ data class SpeedPoint(val progress: Float, val speed: Float)
 enum class MaskShape { NONE, LINEAR, MIRROR, CIRCLE, RECTANGLE, HEART, STAR }
 data class MaskSettings(val shape: MaskShape = MaskShape.NONE, val feather: Float = 0f, val inverted: Boolean = false, val rotation: Float = 0f)
 
+data class NullGroupTargets(
+    val video: Boolean = false,
+    val text: Boolean = false,
+    val stickerIndices: Set<Int> = emptySet()
+) {
+    fun toggleSticker(index: Int) = copy(stickerIndices = if (index in stickerIndices) stickerIndices - index else stickerIndices + index)
+    fun removeSticker(index: Int) = copy(stickerIndices = stickerIndices.filter { it != index }.map { if (it > index) it - 1 else it }.toSet())
+}
+
+fun perspectiveDepthScale(z: Float): Float = Math.pow(2.0, z.coerceIn(-2f, 2f).toDouble()).toFloat().coerceIn(0.25f, 4f)
+
 data class AudioSettings(val volume: Float = 1f, val fadeInMs: Long = 0, val fadeOutMs: Long = 0, val muted: Boolean = false)
