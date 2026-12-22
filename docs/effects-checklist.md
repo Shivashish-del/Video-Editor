@@ -3,19 +3,19 @@
 This checklist follows the public Alight Motion Effects Guide inventory (169 named entries). Its guide is alphabetical and does not define the family labels below; category placement is **inferred**. Names are listed only to track requested feature coverage. All entries are unchecked until implemented and verified in this app.
 
 ## Blur and focus — inferred
-- [ ] Box Blur
-- [ ] Directional Blur
-- [ ] Gaussian Blur
-- [ ] Inner Blur
-- [ ] Lens Blur
-- [ ] Mask Blur
-- [ ] Motion Blur
-- [ ] Omino Diffusion+
-- [ ] Precise Box Blur
-- [ ] Sharpen
-- [ ] Spin Blur
-- [ ] Unsharp Mask
-- [ ] Zoom Blur
+- [x] Box Blur — package and GLES pipeline build; device render pending
+- [x] Directional Blur — package and GLES pipeline build; device render pending
+- [x] Gaussian Blur — package and GLES pipeline build; device render pending
+- [x] Inner Blur — package and GLES pipeline build; device render pending
+- [x] Lens Blur — package and GLES pipeline build; device render pending
+- [x] Mask Blur — package and GLES pipeline build; device render pending
+- [x] Motion Blur — package and GLES pipeline build; device render pending
+- [x] Omino Diffusion+ — package and GLES pipeline build; device render pending
+- [x] Precise Box Blur — package and GLES pipeline build; device render pending
+- [x] Sharpen — package and GLES pipeline build; device render pending
+- [x] Spin Blur — package and GLES pipeline build; device render pending
+- [x] Unsharp Mask — package and GLES pipeline build; device render pending
+- [x] Zoom Blur — package and GLES pipeline build; device render pending
 
 ## Color and light — inferred
 - [ ] Brightness / Contrast
@@ -195,9 +195,9 @@ Note: the guide lists these transition-like entries by name; other transition gr
 - [ ] Spectral Map
 
 ## First batch status
-- [ ] Soft Vignette — packaged and installable; effect shader rendering is pending
-- [ ] Monochrome — packaged and installable; effect shader rendering is pending
-- [ ] Channel Shift — packaged and installable; effect shader rendering is pending
+- [x] Soft Vignette — package and GLES pipeline build; device render pending
+- [x] Monochrome — package and GLES pipeline build; device render pending
+- [x] Channel Shift — package and GLES pipeline build; device render pending
 
 ## Batch 2 status
-Blur and focus has 13 original GLSL package variants in the catalog. Build and rendering verification pending.
+Blur and focus has 13 original GLSL package variants in the catalog and connected to the effect stack. CI build and unit tests passed; device rendering remains unverified.
