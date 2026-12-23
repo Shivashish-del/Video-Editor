@@ -11,7 +11,7 @@ private val options = mapOf(
     "Audio" to listOf("Sounds library", "Extracted audio", "Voiceover", "Sound effects", "Fade in", "Fade out", "Beat detection", "Volume", "Speed"),
     "Text" to listOf("Add text", "Auto captions", "Text to speech", "Lyrics", "Stickers", "Fonts", "Styles", "Colors", "Stroke", "Shadow", "Background", "Spacing", "Alignment", "Text animations", "Templates"),
     "Overlay" to listOf("Add image", "Image layers"),
-    "Filters" to listOf("Color filters"),
+    "Filters" to listOf("Color filters", "Blur", "Vignette"),
     "Canvas" to listOf("Color", "Blur", "Image canvas"),
     "Background" to listOf("Color", "Blur", "Image canvas"),
     "Transitions" to listOf("Cut", "Fade", "Slide"),
