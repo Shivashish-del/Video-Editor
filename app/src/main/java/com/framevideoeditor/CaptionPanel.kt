@@ -32,7 +32,11 @@ internal fun CaptionPanel(
     onDelete: (CaptionCue) -> Unit
 ) {
     var editing by remember { mutableStateOf<CaptionCue?>(null) }
-    val visible = cues.visibleIn(startMs, endMs)
+    val visible = remember(cues, startMs, endMs) { cues.visibleIn(startMs, endMs) }
+    val pageSize = 12
+    val lastPage = (visible.size - 1).coerceAtLeast(0) / pageSize
+    var page by remember(startMs, endMs) { mutableIntStateOf(0) }
+    val visiblePage = page.coerceIn(0, lastPage)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Clip captions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         Text("${visible.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -45,7 +49,14 @@ internal fun CaptionPanel(
         Spacer(Modifier.width(6.dp))
         Text("Add caption")
     }
-    visible.forEach { cue ->
+    if (lastPage > 0) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = visiblePage > 0, onClick = { page = visiblePage - 1 }) { Text("Previous") }
+            Text("Page ${visiblePage + 1} of ${lastPage + 1}", style = MaterialTheme.typography.labelSmall)
+            TextButton(enabled = visiblePage < lastPage, onClick = { page = visiblePage + 1 }) { Text("Next") }
+        }
+    }
+    visible.drop(visiblePage * pageSize).take(pageSize).forEach { cue ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { onSeek(cue.startMs.coerceAtLeast(startMs)) }, modifier = Modifier.weight(1f)) {
                 Column(Modifier.fillMaxWidth()) {

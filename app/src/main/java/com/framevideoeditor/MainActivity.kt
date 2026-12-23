@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -77,6 +79,7 @@ import java.io.FileInputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -708,16 +711,30 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var joinIndex by remember { mutableIntStateOf(0) }
     var subtitleStatus by remember { mutableStateOf<String?>(null) }
     var subtitleBusy by remember { mutableStateOf(false) }
+    var subtitleProgress by remember { mutableFloatStateOf(0f) }
+    var subtitleJob by remember { mutableStateOf<Job?>(null) }
+    val editorView = LocalView.current
+    DisposableEffect(editorView, subtitleBusy) {
+        val keepOn = subtitleBusy
+        val wasOn = editorView.keepScreenOn
+        if (keepOn) editorView.keepScreenOn = true
+        onDispose { if (keepOn) editorView.keepScreenOn = wasOn }
+    }
     val editorScope = rememberCoroutineScope()
     fun transcribeSelectedClip() {
         if (android.os.Build.VERSION.SDK_INT < 34 || subtitleBusy) return
         val index = selected
         val clip = clips.getOrNull(index) ?: return
         subtitleBusy = true
+        subtitleProgress = 0f
         subtitleStatus = "Transcribing clip audio…"
-        editorScope.launch {
+        subtitleJob = editorScope.launch {
             try {
-                val generated = generateSubtitles(context, clip)
+                val generated = generateSubtitles(context, clip) { done, total ->
+                    subtitleProgress = done.toFloat() / total
+                    subtitleStatus = if (done == total) "Preparing captions…"
+                    else "Transcribing section ${done + 1} of $total"
+                }
                 if (clips.getOrNull(index) !== clip) {
                     subtitleStatus = "The clip changed. Generate subtitles again for the new edit."
                 } else {
@@ -737,6 +754,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                 }
             } catch (cancelled: CancellationException) {
+                subtitleStatus = "Subtitle generation canceled."
                 throw cancelled
             } catch (error: Exception) {
                 subtitleStatus = error.message ?: "Could not generate subtitles for this clip."
@@ -1165,10 +1183,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("CC", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        val cues = activeClip?.captions.orEmpty().visibleIn(startMs, endMs)
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (cues.isEmpty()) TextButton(enabled = activeClip != null, onClick = { activeTool = "Captions" }) { Text("Add caption") }
-                            cues.forEach { cue ->
+                        val cues = remember(activeClip?.captions, startMs, endMs) {
+                            activeClip?.captions.orEmpty().visibleIn(startMs, endMs)
+                        }
+                        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (cues.isEmpty()) item {
+                                TextButton(enabled = activeClip != null, onClick = { activeTool = "Captions" }) { Text("Add caption") }
+                            }
+                            itemsIndexed(cues, key = { _, cue -> cue.id }) { _, cue ->
                                 FilterChip(selected = activeCaption?.id == cue.id, onClick = {
                                     positionMs = cue.startMs.coerceAtLeast(startMs)
                                     player.seekTo(positionMs)
@@ -1340,12 +1362,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 Text("Auto subtitles", style = MaterialTheme.typography.titleMedium)
                                 Text(when {
                                     android.os.Build.VERSION.SDK_INT < 34 -> "Requires Android 14 or later."
-                                    (activeClip?.length() ?: 0) > AUTO_SUBTITLE_LIMIT_MS -> "Trim the clip to 60 seconds or less."
-                                    else -> subtitleStatus ?: "Turn clip audio into editable captions on your device."
+                                    subtitleBusy -> subtitleStatus.orEmpty()
+                                    (activeClip?.length() ?: 0) > AUTO_SUBTITLE_LIMIT_MS -> "Trim the clip to 30 minutes or less."
+                                    else -> subtitleStatus ?: "Generate editable captions for up to 30 minutes of clip audio."
                                 }, style = MaterialTheme.typography.bodySmall)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (subtitleBusy) {
+                                    LinearProgressIndicator(progress = { subtitleProgress }, modifier = Modifier.fillMaxWidth())
+                                    OutlinedButton(onClick = { subtitleJob?.cancel() }) { Text("Cancel") }
+                                } else {
                                     Button(
-                                        enabled = android.os.Build.VERSION.SDK_INT >= 34 && !subtitleBusy &&
+                                        enabled = android.os.Build.VERSION.SDK_INT >= 34 &&
                                             (activeClip?.length() ?: 0L) in 1..AUTO_SUBTITLE_LIMIT_MS,
                                         onClick = {
                                             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
@@ -1357,7 +1383,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         Spacer(Modifier.width(6.dp))
                                         Text("Generate subtitles")
                                     }
-                                    if (subtitleBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             }
                         }

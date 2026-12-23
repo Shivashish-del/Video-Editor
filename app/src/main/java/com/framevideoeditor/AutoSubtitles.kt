@@ -18,33 +18,58 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val AUTO_SUBTITLE_LIMIT_MS = 60_000L
-
 @RequiresApi(34)
-internal suspend fun generateSubtitles(context: Context, clip: Clip): List<CaptionCue> {
-    require(clip.length() in 1..AUTO_SUBTITLE_LIMIT_MS) { "Trim the clip to 60 seconds or less." }
+internal suspend fun generateSubtitles(
+    context: Context,
+    clip: Clip,
+    onProgress: (completed: Int, total: Int) -> Unit
+): List<CaptionCue> {
+    val sections = subtitleSections(clip.startMs, clip.endMs)
     check(SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
         "On-device speech recognition is unavailable on this phone."
     }
     val pcm = File.createTempFile("subtitles-", ".pcm", context.cacheDir)
     try {
-        val format = withTimeoutOrNull(45_000) { decodeSpeechAudio(context, clip, pcm) }
-            ?: error("Audio decoding timed out.")
-        check(pcm.length() > 0) { "This clip has no audio in the selected range." }
-        val parts = withTimeoutOrNull(90_000) { recognizeSpeech(context, pcm, format) }
-            ?: error("Speech recognition timed out.")
-        return parts.toCaptionCues(clip)
+        val words = mutableListOf<TimedWord>()
+        var hasAudio = false
+        onProgress(0, sections.size)
+        for ((index, section) in sections.withIndex()) {
+            val audioClip = clip.copy(startMs = section.audioStartMs, endMs = section.audioEndMs)
+            val format = withTimeoutOrNull(45_000) { decodeSpeechAudio(context, audioClip, pcm) }
+                ?: error("Audio decoding timed out in section ${index + 1} of ${sections.size}.")
+            if (pcm.length() > 0) {
+                hasAudio = true
+                val parts = withTimeoutOrNull(90_000) {
+                    try {
+                        recognizeSpeech(context, pcm, format)
+                    } catch (_: RecognizerBusy) {
+                        delay(800)
+                        recognizeSpeech(context, pcm, format)
+                    }
+                } ?: error("Speech recognition timed out in section ${index + 1} of ${sections.size}.")
+                parts.mapNotNullTo(words) { part ->
+                    val time = section.sourceTime(part.timestampMillis) ?: return@mapNotNullTo null
+                    val text = (part.formattedText ?: part.rawText).trim()
+                    if (text.isBlank()) null else TimedWord(time, text)
+                }
+            }
+            onProgress(index + 1, sections.size)
+        }
+        check(hasAudio) { "This clip has no audio in the selected range." }
+        return words.toCaptionCues(clip.endMs)
     } finally {
         pcm.delete()
     }
 }
 
 private data class SpeechAudioFormat(val sampleRate: Int, val channels: Int)
+private class RecognizerBusy : IllegalStateException("The device's speech recognizer is busy. Try again.")
 
 private suspend fun decodeSpeechAudio(context: Context, clip: Clip, target: File): SpeechAudioFormat =
     withContext(Dispatchers.IO) {
@@ -160,9 +185,11 @@ private suspend fun recognizeSpeech(context: Context, pcm: File, format: SpeechA
                         }
                         override fun onError(error: Int) {
                             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) complete()
-                            else if (continuation.isActive) continuation.resumeWithException(
-                                IllegalStateException("On-device recognition could not read this clip (code $error). Check your speech language settings.")
-                            )
+                            else if (continuation.isActive) {
+                                val failure = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) RecognizerBusy()
+                                else IllegalStateException("On-device recognition could not read this clip (code $error). Check your speech language settings.")
+                                continuation.resumeWithException(failure)
+                            }
                         }
                         override fun onReadyForSpeech(params: Bundle) = Unit
                         override fun onBeginningOfSpeech() = Unit
@@ -188,27 +215,28 @@ private suspend fun recognizeSpeech(context: Context, pcm: File, format: SpeechA
         }
     }
 
-@RequiresApi(34)
-private fun List<RecognitionPart>.toCaptionCues(clip: Clip): List<CaptionCue> {
-    val words = filter { it.timestampMillis in 0 until clip.length() && it.rawText.isNotBlank() }.sortedBy { it.timestampMillis }
+private data class TimedWord(val timeMs: Long, val text: String)
+
+private fun List<TimedWord>.toCaptionCues(clipEndMs: Long): List<CaptionCue> {
+    val words = sortedBy { it.timeMs }
     val cues = mutableListOf<CaptionCue>()
     var index = 0
     while (index < words.size) {
-        val start = words[index].timestampMillis
+        val start = words[index].timeMs
         val line = StringBuilder()
         var last = start
         while (index < words.size) {
             val word = words[index]
-            val text = word.formattedText ?: word.rawText
-            if (line.isNotEmpty() && (word.timestampMillis - last > 650 ||
-                    word.timestampMillis - start > 2_800 || line.length + text.length > 48)) break
+            val text = word.text
+            if (line.isNotEmpty() && (word.timeMs - last > 650 ||
+                    word.timeMs - start > 2_800 || line.length + text.length > 48)) break
             if (line.isNotEmpty()) line.append(' ')
             line.append(text)
-            last = word.timestampMillis
+            last = word.timeMs
             index++
         }
-        val end = minOf(clip.length(), maxOf(last + 400, start + 650), words.getOrNull(index)?.timestampMillis ?: Long.MAX_VALUE)
-        if (end > start) cues += CaptionCue(UUID.randomUUID().toString(), line.toString(), clip.startMs + start, clip.startMs + end)
+        val end = minOf(clipEndMs, maxOf(last + 400, start + 650), words.getOrNull(index)?.timeMs ?: Long.MAX_VALUE)
+        if (end > start) cues += CaptionCue(UUID.randomUUID().toString(), line.toString(), start, end)
     }
     return cues
 }
