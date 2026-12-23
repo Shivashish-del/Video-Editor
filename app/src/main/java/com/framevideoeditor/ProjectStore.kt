@@ -23,8 +23,35 @@ class ProjectStore(context: Context) {
         val all = list().filterNot { it.id == p.id } + p
         prefs.edit().putString("items", encode(all)).apply()
     }
-    fun duplicate(id: String) = list().firstOrNull { it.id == id }?.let { create(it.name + " copy") }
-    fun delete(id: String) { prefs.edit().putString("items", encode(list().filterNot { it.id == id })).apply() }
+    fun duplicate(id: String) {
+        val projects = list()
+        val original = projects.firstOrNull { it.id == id } ?: return
+        val now = System.currentTimeMillis()
+        val copy = original.copy(id = UUID.randomUUID().toString(), name = original.name + " copy", createdAt = now, updatedAt = now)
+        prefs.edit().putString("items", encode(projects + copy))
+            .putString("edit:${copy.id}", prefs.getString("edit:$id", null)).apply()
+    }
+    fun delete(id: String) {
+        prefs.edit().putString("items", encode(list().filterNot { it.id == id })).remove("edit:$id").apply()
+    }
+    internal fun readEdit(id: String): EditorSnapshot? =
+        prefs.getString("edit:$id", null)?.let { encoded ->
+            runCatching { JSONObject(encoded).editorSnapshot() }.getOrNull()
+        }
+
+    internal fun saveEdit(id: String, snapshot: EditorSnapshot) {
+        val projects = list()
+        val project = projects.firstOrNull { it.id == id } ?: return
+        val encoded = snapshot.toJson().toString()
+        if (prefs.getString("edit:$id", null) == encoded) return
+        val updated = project.copy(updatedAt = System.currentTimeMillis(), durationMs = snapshot.clips.sumOf { it.length() })
+        prefs.edit().putString("items", encode(projects.map { if (it.id == id) updated else it }))
+            .putString("edit:$id", encoded).apply()
+    }
+    fun rename(id: String, name: String) {
+        val project = list().firstOrNull { it.id == id } ?: return
+        if (name.isNotBlank()) save(project.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))
+    }
     private fun encode(items: List<SavedProject>) = JSONArray().apply {
         items.forEach { p -> put(JSONObject().apply { put("id", p.id); put("name", p.name); put("createdAt", p.createdAt); put("updatedAt", p.updatedAt); put("durationMs", p.durationMs) }) }
     }.toString()
