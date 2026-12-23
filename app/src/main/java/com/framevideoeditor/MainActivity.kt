@@ -647,7 +647,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (rotationDegrees != 0) {
                 effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             }
-            if (clip.transform != VideoTransform() || exportCurves.keys.any { it in EditChannel.X..EditChannel.Mirror }) {
+            if (clip.transform != VideoTransform() || exportCurves.keys.any { it.videoTransform }) {
                 effects.add(VideoTransformEffect(clip.transform).apply {
                     transformAt = { timeUs -> clip.transform.at(exportCurves, timeUs / 1_000L) }
                 })
@@ -797,6 +797,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var nullControl by remember { mutableStateOf("Move") }
     var linkClips by remember { mutableStateOf(false) }
     var transformAxis by remember { mutableStateOf(EditChannel.Z) }
+    var positionAxis by remember { mutableStateOf(EditChannel.PositionX) }
+    var showPosition by remember { mutableStateOf(false) }
     var textChannel by remember { mutableStateOf(EditChannel.TextScale) }
     var layerChannel by remember { mutableStateOf(EditChannel.LayerX) }
     fun updateVideoTransform(change: (VideoTransform) -> VideoTransform) {
@@ -819,7 +821,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             clips = clips.toMutableList().also { it[selected] = it[selected].copy(look = change(clipLook)) }
         }
     }
-    fun isVideoAxis(channel: EditChannel) = channel in EditChannel.X..EditChannel.Mirror
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
         if (channel.layer) clip?.layerCurves?.get(selectedStickerIndex).orEmpty() else clip?.curves.orEmpty()
     fun presetTextPoints(clip: Clip?, channel: EditChannel): List<EditKeyframe> {
@@ -866,7 +867,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.NullTiltX -> nullRotationX
             EditChannel.NullTiltY -> nullRotationY
             EditChannel.NullRotation -> nullRotationZ
-            else -> if (isVideoAxis(channel)) (clip?.transform ?: VideoTransform()).value(channel) else (clip?.look ?: projectLook).value(channel)
+            else -> if (channel.videoTransform) (clip?.transform ?: VideoTransform()).value(channel) else (clip?.look ?: projectLook).value(channel)
         }
     }
     fun channelValue(channel: EditChannel): Float = when (channel) {
@@ -915,7 +916,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.NullTiltX -> nullRotationX = value
             EditChannel.NullTiltY -> nullRotationY = value
             EditChannel.NullRotation -> nullRotationZ = value
-            else -> if (isVideoAxis(channel)) updateVideoTransform { it.withValue(channel, value) }
+            else -> if (channel.videoTransform) updateVideoTransform { it.withValue(channel, value) }
                 else changeLook { it.withValue(channel, value) }
         }
     }
@@ -1780,15 +1781,33 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     "Transform", "Advanced transform" -> {
                         Text("Video transform", style = MaterialTheme.typography.titleMedium)
                         if (activeTool == "Advanced transform") {
-                            ControlTiles(listOf(EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.Mirror).map { axis ->
-                                val value = if (axis == EditChannel.Mirror) null else "${channelValue(axis).roundToInt()}°"
-                                ControlTile(axis.label, Icons.Default.RotateRight, value, axis == transformAxis) {
-                                    transformAxis = axis
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                SegmentedButton(
+                                    selected = !showPosition, onClick = { showPosition = false },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                ) { Text("Rotation") }
+                                SegmentedButton(
+                                    selected = showPosition, onClick = { showPosition = true },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                ) { Text("Position") }
+                            }
+                            val axes = if (showPosition) listOf(EditChannel.PositionX, EditChannel.PositionY, EditChannel.PositionZ)
+                                else listOf(EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.Mirror)
+                            val selectedAxis = if (showPosition) positionAxis else transformAxis
+                            ControlTiles(axes.map { axis ->
+                                val value = when {
+                                    showPosition -> "${(channelValue(axis) * 100).roundToInt()}%"
+                                    axis == EditChannel.Mirror -> null
+                                    else -> "${channelValue(axis).roundToInt()}°"
+                                }
+                                val icon = if (showPosition) Icons.Default.OpenWith else Icons.Default.RotateRight
+                                ControlTile(axis.label, icon, value, axis == selectedAxis) {
+                                    if (showPosition) positionAxis = axis else transformAxis = axis
                                 }
                             })
-                            AnimatedValue(transformAxis)
-                            if (channelValue(transformAxis) != 0f) {
-                                TextButton(onClick = { rememberEdit(); changeChannel(transformAxis, 0f) }) { Text("Reset ${transformAxis.name}") }
+                            key(selectedAxis) { AnimatedValue(selectedAxis) }
+                            if (channelValue(selectedAxis) != 0f) {
+                                TextButton(onClick = { rememberEdit(); changeChannel(selectedAxis, 0f) }) { Text("Reset ${selectedAxis.label}") }
                             }
                         } else {
                             Text("${channelValue(EditChannel.Z).roundToInt()}° · ${if (channelValue(EditChannel.Mirror) >= .5f) "Mirrored" else "Original orientation"}",

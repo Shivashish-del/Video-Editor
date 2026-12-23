@@ -14,7 +14,10 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 put("speed", clip.speed.toDouble())
                 put("transform", JSONObject()
                     .put("x", clip.transform.x.toDouble()).put("y", clip.transform.y.toDouble())
-                    .put("z", clip.transform.z.toDouble()).put("mirror", clip.transform.mirrored))
+                    .put("z", clip.transform.z.toDouble()).put("mirror", clip.transform.mirrored)
+                    .put("positionX", clip.transform.positionX.toDouble())
+                    .put("positionY", clip.transform.positionY.toDouble())
+                    .put("positionZ", clip.transform.positionZ.toDouble()))
                 clip.look?.let { look ->
                     put("look", JSONObject().apply {
                         put("filter", look.filter.label)
@@ -101,9 +104,14 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             endMs = optLong("endMs"),
             speed = optDouble("speed", 1.0).toFloat(),
             transform = optJSONObject("transform")?.let { transform ->
-                fun angle(key: String, limit: Float): Float =
+                fun axisValue(key: String, limit: Float): Float =
                     transform.optDouble(key, 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-limit, limit) ?: 0f
-                VideoTransform(angle("x", 80f), angle("y", 80f), angle("z", 180f), transform.optBoolean("mirror"))
+                VideoTransform(
+                    x = axisValue("x", 80f), y = axisValue("y", 80f), z = axisValue("z", 180f),
+                    mirrored = transform.optBoolean("mirror"),
+                    positionX = axisValue("positionX", 1f), positionY = axisValue("positionY", 1f),
+                    positionZ = axisValue("positionZ", 1f)
+                )
             } ?: VideoTransform(),
             look = optJSONObject("look")?.let { look ->
                 EditChannel.entries.filter { it.picture }.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")))) { value, channel ->

@@ -14,6 +14,9 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
     Mirror("Mirror", 0f..1f, 0f),
+    PositionX("X position", -1f..1f, 0f),
+    PositionY("Y position", -1f..1f, 0f),
+    PositionZ("Z depth", -1f..1f, 0f),
     Filter("Filter", 0f..(VideoFilter.entries.lastIndex.toFloat()), 0f),
     ClipVolume("Clip volume", 0f..1f, 1f),
     MusicVolume("Music volume", 0f..1f, .8f),
@@ -36,6 +39,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
     val stepped: Boolean get() = this == Filter || this == Mirror
+    val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
     val picture: Boolean get() = this in Brightness..Mosaic
@@ -91,6 +95,9 @@ internal fun VideoTransform.withValue(channel: EditChannel, value: Float): Video
     EditChannel.Y -> copy(y = value)
     EditChannel.Z -> copy(z = value)
     EditChannel.Mirror -> copy(mirrored = value >= .5f)
+    EditChannel.PositionX -> copy(positionX = value)
+    EditChannel.PositionY -> copy(positionY = value)
+    EditChannel.PositionZ -> copy(positionZ = value)
     else -> this
 }
 
@@ -99,6 +106,9 @@ internal fun VideoTransform.value(channel: EditChannel): Float = when (channel) 
     EditChannel.Y -> y
     EditChannel.Z -> z
     EditChannel.Mirror -> if (mirrored) 1f else 0f
+    EditChannel.PositionX -> positionX
+    EditChannel.PositionY -> positionY
+    EditChannel.PositionZ -> positionZ
     else -> 0f
 }
 

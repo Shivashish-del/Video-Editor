@@ -61,4 +61,30 @@ class EditorAnimationTest {
         assertEquals(0.5f, layer.opacity, .001f)
         assertEquals(1.5f, layer.scale, .001f)
     }
+
+    @Test fun positionMovesTheRotatedClipOnFrameAxes() {
+        val rotated = VideoTransform(x = 25f, y = -10f, z = 90f, mirrored = true)
+        val placed = rotated.copy(positionX = .25f, positionY = -.2f)
+        val before = rotated.corners(16f / 9f)
+        val after = placed.corners(16f / 9f)
+        for (vertex in 0..3) {
+            assertEquals(.5f, after[vertex * 2] - before[vertex * 2], .0001f)
+            assertEquals(-.4f, after[vertex * 2 + 1] - before[vertex * 2 + 1], .0001f)
+        }
+    }
+
+    @Test fun depthMovesCloserOrFartherWithoutChangingRotationOrOtherPositionAxes() {
+        val base = VideoTransform(z = 25f, positionX = .1f)
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.PositionZ, 1_000, 1f, 0, 0f)
+            .withKey(EditChannel.PositionY, 1_000, .2f, 0, 0f)
+        val animated = base.at(curves, 500)
+        assertEquals(.5f, animated.positionZ, .0001f)
+        assertEquals(.1f, animated.positionY, .0001f)
+        assertEquals(.1f, animated.positionX, .0001f)
+        assertEquals(25f, animated.z, .0001f)
+        val far = VideoTransform(positionZ = -1f).corners(1f)[0]
+        val near = VideoTransform(positionZ = 1f).corners(1f)[0]
+        org.junit.Assert.assertTrue(far > -1f && near < -1f)
+    }
 }
