@@ -76,6 +76,8 @@ import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f)
@@ -90,7 +92,8 @@ internal data class Clip(
     val endMs: Long = 0L,
     val speed: Float = 1f,
     val speedPoints: List<SpeedPoint> = emptyList(),
-    val captions: List<CaptionCue> = emptyList()
+    val captions: List<CaptionCue> = emptyList(),
+    val join: TransitionJoin = TransitionJoin()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -265,9 +268,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         effectKeyframes = preset.keyframes(overlayX, overlayY, portion, strength, easing)
     }
     val previewFinish = remember { FinishEffects() }
+    val previewTransitions = remember { TransitionRenderer() }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
-            setVideoEffects(listOf(previewFinish))
+            setVideoEffects(listOf(previewFinish) + previewTransitions.effects)
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
                 override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
@@ -291,6 +295,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewPlayer = player
+    SideEffect {
+        previewTransitions.windows = if (activeClip == null) ClipTransitionWindows(null, null)
+        else clips.transitionWindows(selected) { (activeClip.startMs + it) * 1_000 }
+    }
     LaunchedEffect(finishStrengths) {
         if (previewFinish.strengths == finishStrengths) return@LaunchedEffect
         previewFinish.strengths = finishStrengths
@@ -386,20 +394,36 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
 
-    fun loadClip(index: Int) {
+    fun loadClip(index: Int, fromMs: Long? = null, autoplay: Boolean = false) {
         val clip = clips.getOrNull(index) ?: return
         selected = index
         durationMs = 0L
-        positionMs = clip.startMs
-        player.setMediaItem(MediaItem.fromUri(clip.uri))
+        positionMs = fromMs ?: clip.startMs
+        player.setMediaItem(MediaItem.fromUri(clip.uri), positionMs)
         player.prepare()
         player.setPlaybackSpeed(clip.speed)
-        player.pause()
+        player.playWhenReady = autoplay
         startMs = clip.startMs
         endMs = clip.endMs
-        positionMs = clip.startMs
     }
 
+    LaunchedEffect(player, selected, activeClip) {
+        val clip = activeClip ?: return@LaunchedEffect
+        // Follow the project sequence during playback, including an explicitly trimmed clip end.
+        while (true) {
+            if (player.playWhenReady && (player.playbackState == Player.STATE_ENDED ||
+                    (player.isPlaying && clip.endMs > clip.startMs && player.currentPosition >= clip.endMs))) {
+                if (selected < clips.lastIndex) {
+                    loadClip(selected + 1, autoplay = true)
+                    break
+                } else {
+                    player.pause()
+                    positionMs = player.currentPosition.coerceAtMost(clip.endMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                }
+            }
+            delay(20)
+        }
+    }
     val unknownLengths = clips.filter { it.endMs == 0L }.map { it.uri }.distinct()
     LaunchedEffect(unknownLengths) {
         if (unknownLengths.isEmpty()) return@LaunchedEffect
@@ -475,7 +499,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             Toast.makeText(context, "Move playhead inside the selected clip", Toast.LENGTH_SHORT).show()
             return
         }
-        val parts = listOf(clip.copy(endMs = positionMs), clip.copy(startMs = positionMs, endMs = end))
+        val parts = listOf(
+            clip.copy(endMs = positionMs, join = TransitionJoin()),
+            clip.copy(startMs = positionMs, endMs = end)
+        )
         rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
         loadClip(selected)
@@ -554,6 +581,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     effects.add(androidx.media3.effect.RgbMatrix { _, _ -> sepiaMatrix })
                 }
             }
+            val windows = projectClips.transitionWindows(index) { offset ->
+                androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(speedProvider, offset * 1_000)
+            }
+            if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows).effects)
             val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
             stickerUris.forEachIndexed { layerIndex, stickerUri ->
                 val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
@@ -674,6 +705,50 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     var activeTool by remember { mutableStateOf("Media") }
+    var joinIndex by remember { mutableIntStateOf(0) }
+    var subtitleStatus by remember { mutableStateOf<String?>(null) }
+    var subtitleBusy by remember { mutableStateOf(false) }
+    val editorScope = rememberCoroutineScope()
+    fun transcribeSelectedClip() {
+        if (android.os.Build.VERSION.SDK_INT < 34 || subtitleBusy) return
+        val index = selected
+        val clip = clips.getOrNull(index) ?: return
+        subtitleBusy = true
+        subtitleStatus = "Transcribing clip audio…"
+        editorScope.launch {
+            try {
+                val generated = generateSubtitles(context, clip)
+                if (clips.getOrNull(index) !== clip) {
+                    subtitleStatus = "The clip changed. Generate subtitles again for the new edit."
+                } else {
+                    val newCues = generated.filter { cue ->
+                        clip.captions.none { it.startMs < cue.endMs && it.endMs > cue.startMs }
+                    }
+                    if (newCues.isNotEmpty()) {
+                        rememberEdit()
+                        clips = clips.toMutableList().also {
+                            it[index] = clip.copy(captions = (clip.captions + newCues).sortedBy { cue -> cue.startMs })
+                        }
+                    }
+                    subtitleStatus = when {
+                        generated.isEmpty() -> "No timed speech was recognized."
+                        newCues.isEmpty() -> "Existing captions already cover the recognized speech."
+                        else -> "Added ${newCues.size} subtitles. Review them below."
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                subtitleStatus = error.message ?: "Could not generate subtitles for this clip."
+            } finally {
+                subtitleBusy = false
+            }
+        }
+    }
+    val speechPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) transcribeSelectedClip()
+        else subtitleStatus = "Android requires audio permission for speech recognition."
+    }
     var showAddTrack by remember { mutableStateOf(false) }
     val toolPanel = remember { BringIntoViewRequester() }
     LaunchedEffect(activeTool) {
@@ -777,7 +852,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     Tool(Icons.Default.CropFree, "Canvas", { }, activeClip != null)
                     Tool(Icons.Default.AspectRatio, "Aspect Ratio", { }, activeClip != null)
                     Tool(Icons.Default.Wallpaper, "Background", { }, activeClip != null)
-                    Tool(Icons.Default.SwapHoriz, "Transitions", { }, activeClip != null)
+                    Tool(Icons.Default.SwapHoriz, "Transitions", {
+                        joinIndex = selected.coerceAtMost((clips.lastIndex - 1).coerceAtLeast(0))
+                    }, clips.size >= 2)
                     Tool(Icons.Default.Mic, "Voiceover", { }, activeClip != null)
                     Tool(Icons.Default.AutoAwesome, "Motion", { }, activeClip != null)
                     Tool(Icons.Default.Layers, "3D/Null", { }, activeClip != null)
@@ -914,7 +991,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 Text(formatTime(positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Text(" / " + formatTime(durationMs), color = Color(0xFF858894), style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { if (playing) player.pause() else player.play() }, enabled = activeClip != null) {
+                IconButton(onClick = {
+                    if (playing) player.pause()
+                    else {
+                        if (positionMs >= endMs && endMs > startMs) player.seekTo(startMs)
+                        player.play()
+                    }
+                }, enabled = activeClip != null) {
                     Icon(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }
                 Spacer(Modifier.width(8.dp))
@@ -1041,15 +1124,25 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 // Stacked editing tracks for video, text, overlays and audio.
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("TIMELINE", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Tracks", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        Text("${clips.size} clips", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
+                        if (clips.size >= 2) Text("Tap an arrow to edit a join", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
                     }
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             clips.forEachIndexed { index, clip ->
                                 TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = { loadClip(index) })
+                                if (index < clips.lastIndex) {
+                                    FilledTonalIconButton(onClick = {
+                                        joinIndex = index
+                                        activeTool = "Transitions"
+                                        editorScope.launch { toolPanel.bringIntoView() }
+                                    }) {
+                                        val tint = if (clip.join.type == ClipTransition.Cut) Color.White else MaterialTheme.colorScheme.primary
+                                        Icon(Icons.Default.SwapHoriz, "Join ${index + 1} to ${index + 2}, ${clip.join.type.label}", tint = tint)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1148,7 +1241,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     )
                     "Audio" -> mapOf("Speed" to { activeTool = "Adjust" }, "Volume" to { })
-                    "Text" -> mapOf("Add text" to { }, "Stickers" to { activeTool = "Stickers" })
+                    "Text" -> mapOf("Add text" to { }, "Stickers" to { activeTool = "Stickers" }, "Auto captions" to { activeTool = "Captions" })
                     "Overlay" -> mapOf("Add image" to { mediaPicker = "image" }, "Image layers" to { activeTool = "Stickers" })
                     "Filters" -> mapOf("Color filters" to { activeTool = "Adjust" })
                     "Canvas" -> mapOf("Aspect ratio" to { activeTool = "Aspect Ratio" })
@@ -1238,6 +1331,36 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         Text("Fits the clip inside the canvas with black padding when needed.", style = MaterialTheme.typography.bodySmall)
                     }
                     "Captions" -> key(selected, activeClip?.uri) {
+                        Surface(
+                            color = Color(0xFF19252B),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Auto subtitles", style = MaterialTheme.typography.titleMedium)
+                                Text(when {
+                                    android.os.Build.VERSION.SDK_INT < 34 -> "Requires Android 14 or later."
+                                    (activeClip?.length() ?: 0) > AUTO_SUBTITLE_LIMIT_MS -> "Trim the clip to 60 seconds or less."
+                                    else -> subtitleStatus ?: "Turn clip audio into editable captions on your device."
+                                }, style = MaterialTheme.typography.bodySmall)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        enabled = android.os.Build.VERSION.SDK_INT >= 34 && !subtitleBusy &&
+                                            (activeClip?.length() ?: 0L) in 1..AUTO_SUBTITLE_LIMIT_MS,
+                                        onClick = {
+                                            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                                                android.content.pm.PackageManager.PERMISSION_GRANTED) transcribeSelectedClip()
+                                            else speechPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Generate subtitles")
+                                    }
+                                    if (subtitleBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                }
+                            }
+                        }
                         CaptionPanel(
                             cues = activeClip?.captions.orEmpty(),
                             startMs = startMs, endMs = endMs, playheadMs = positionMs,
@@ -1246,6 +1369,42 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             onDelete = { cue -> changeCaptions { current -> current.filterNot { it.id == cue.id } } }
                         )
                     }
+                    "Transitions" -> if (clips.size >= 2) {
+                        val index = joinIndex.coerceIn(0, clips.lastIndex - 1)
+                        val left = clips[index]
+                        val right = clips[index + 1]
+                        fun updateJoin(join: TransitionJoin) {
+                            clips = clips.toMutableList().also { it[index] = it[index].copy(join = join) }
+                        }
+                        Text("Clip ${index + 1} → Clip ${index + 2}", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ClipTransition.entries.forEach { transition ->
+                                FilterChip(transition == left.join.type, onClick = {
+                                    if (transition != left.join.type) {
+                                        rememberEdit()
+                                        updateJoin(left.join.copy(type = transition))
+                                    }
+                                }, label = { Text(transition.label) })
+                            }
+                        }
+                        val half = left.join.halfDuration(left, right)
+                        if (left.join.type != ClipTransition.Cut) {
+                            var adjustingDuration by remember(index) { mutableStateOf(false) }
+                            Text("Duration · ${half * 2} ms", style = MaterialTheme.typography.labelLarge)
+                            Slider(
+                                value = left.join.durationMs.toFloat(),
+                                onValueChange = { value ->
+                                    if (!adjustingDuration) { rememberEdit(); adjustingDuration = true }
+                                    updateJoin(left.join.copy(durationMs = value.roundToInt().toLong()))
+                                },
+                                onValueChangeFinished = { adjustingDuration = false },
+                                valueRange = 200f..2000f
+                            )
+                        }
+                        OutlinedButton(enabled = left.length() > 0 && right.length() > 0, onClick = {
+                            loadClip(index, (left.endMs - half - 300).coerceAtLeast(left.startMs), autoplay = true)
+                        }) { Text("Preview join") }
+                    } else Text("Add a second clip to edit a transition.")
                     "Motion" -> {
                         var portion by remember { mutableFloatStateOf(0.3f) }
                         var strength by remember { mutableFloatStateOf(0.8f) }

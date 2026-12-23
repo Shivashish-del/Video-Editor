@@ -14,7 +14,6 @@ private val options = mapOf(
     "Filters" to listOf("Color filters", "Blur", "Vignette"),
     "Canvas" to listOf("Color", "Blur", "Image canvas"),
     "Background" to listOf("Color", "Blur", "Image canvas"),
-    "Transitions" to listOf("Cut", "Fade", "Slide"),
     "Voiceover" to listOf("Record", "Import audio"),
     "Motion" to listOf("Keyframes", "Blend modes", "Blur", "Glow", "Shadow", "Vignette", "Glitch", "RGB split", "Mosaic", "Speed ramps", "Effect packs")
 )

@@ -33,8 +33,10 @@ internal fun CaptionPanel(
 ) {
     var editing by remember { mutableStateOf<CaptionCue?>(null) }
     val visible = cues.visibleIn(startMs, endMs)
-    Text("Captions", style = MaterialTheme.typography.titleMedium)
-    Text("Set when each caption appears in this clip.", style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Clip captions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Text("${visible.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
     OutlinedButton(enabled = endMs > startMs, onClick = {
         val start = playheadMs.coerceIn(startMs, endMs - 1)
         editing = CaptionCue(UUID.randomUUID().toString(), "", start, (start + 2_000).coerceAtMost(endMs))
