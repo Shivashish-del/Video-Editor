@@ -141,7 +141,8 @@ internal data class EditorSnapshot(
     val vignetteAmount: Float = 0f,
     val brightness: Float = 0f,
     val contrast: Float = 1f,
-    val saturation: Float = 1f
+    val saturation: Float = 1f,
+    val finishStrengths: Map<FinishEffect, Float> = emptyMap()
 )
 
 @Composable
@@ -200,6 +201,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var sourceAspect by remember { mutableFloatStateOf(9f / 16f) }
     var blurAmount by remember { mutableFloatStateOf(0f) }
     var vignetteAmount by remember { mutableFloatStateOf(0f) }
+    var finishStrengths by remember { mutableStateOf(emptyMap<FinishEffect, Float>()) }
     var brightness by remember { mutableFloatStateOf(0f) }
     var contrast by remember { mutableFloatStateOf(1f) }
     var saturation by remember { mutableFloatStateOf(1f) }
@@ -232,7 +234,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -262,8 +264,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         rememberEdit()
         effectKeyframes = preset.keyframes(overlayX, overlayY, portion, strength, easing)
     }
+    val previewFinish = remember { FinishEffects() }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
+            setVideoEffects(listOf(previewFinish))
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
                 override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
@@ -287,6 +291,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewPlayer = player
+    LaunchedEffect(finishStrengths) {
+        if (previewFinish.strengths == finishStrengths) return@LaunchedEffect
+        previewFinish.strengths = finishStrengths
+        // Request a fresh decoded frame once the slider settles on a paused preview.
+        if (!player.playWhenReady && player.playbackState == Player.STATE_READY) {
+            delay(120)
+            if (!player.playWhenReady && player.playbackState == Player.STATE_READY) {
+                val current = player.currentPosition
+                player.seekTo(current xor 1L)
+            }
+        }
+    }
     LaunchedEffect(player, playing, activeClip, durationMs) {
         while (playing && activeClip != null) {
             val clip = activeClip
@@ -316,6 +332,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         canvasRatio = snapshot.canvasRatio
         blurAmount = snapshot.blurAmount
         vignetteAmount = snapshot.vignetteAmount
+        finishStrengths = snapshot.finishStrengths
         brightness = snapshot.brightness
         contrast = snapshot.contrast
         saturation = snapshot.saturation
@@ -518,6 +535,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 effects.add(Presentation.createForAspectRatio(aspect, Presentation.LAYOUT_SCALE_TO_FIT))
             }
             effects.add(Presentation.createForHeight(exportResolution))
+            if (finishStrengths.isNotEmpty()) effects.add(FinishEffects(finishStrengths))
             if (blurAmount > 0f) effects.add(androidx.media3.effect.GaussianBlur(blurAmount * 18f + 0.5f))
             if (brightness != 0f || contrast != 1f || saturation != 1f) {
                 effects.add(androidx.media3.effect.RgbMatrix { _, _ -> colorAdjustMatrix(brightness * 255f, contrast, saturation) })
@@ -1149,13 +1167,61 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     }
                     "Effects" -> {
-                        Text("Effects", style = MaterialTheme.typography.titleMedium)
-                        Text("Apply a soft finish to the complete video.", style = MaterialTheme.typography.bodySmall)
-                        Text("Blur · ${(blurAmount * 100).toInt()}%")
-                        Slider(value = blurAmount, onValueChange = { blurAmount = it }, onValueChangeFinished = { rememberEdit() })
-                        Text("Vignette · ${(vignetteAmount * 100).toInt()}%")
-                        Slider(value = vignetteAmount, onValueChange = { vignetteAmount = it }, onValueChangeFinished = { rememberEdit() })
-                        OutlinedButton(onClick = { rememberEdit(); blurAmount = 0f; vignetteAmount = 0f }) { Text("Reset effects") }
+                        fun strength(effect: FinishEffect): Float = when (effect) {
+                            FinishEffect.Blur -> blurAmount
+                            FinishEffect.Vignette -> vignetteAmount
+                            else -> finishStrengths[effect] ?: 0f
+                        }
+                        var selectedEffect by remember { mutableStateOf(FinishEffect.Glow) }
+                        var adjusting by remember(selectedEffect) { mutableStateOf(false) }
+                        Text("Video effects", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FinishEffect.entries.forEach { effect ->
+                                FilterChip(
+                                    selected = selectedEffect == effect,
+                                    onClick = { selectedEffect = effect },
+                                    label = {
+                                        val percent = (strength(effect) * 100).toInt()
+                                        Text(if (percent > 0) "${effect.label} · $percent%" else effect.label)
+                                    }
+                                )
+                            }
+                        }
+                        Text(selectedEffect.description, style = MaterialTheme.typography.bodySmall)
+                        Text("Strength · ${(strength(selectedEffect) * 100).toInt()}%")
+                        Slider(
+                            value = strength(selectedEffect),
+                            onValueChange = { value ->
+                                if (value != strength(selectedEffect)) {
+                                    if (!adjusting) {
+                                        rememberEdit()
+                                        adjusting = true
+                                    }
+                                    when (selectedEffect) {
+                                        FinishEffect.Blur -> blurAmount = value
+                                        FinishEffect.Vignette -> vignetteAmount = value
+                                        else -> finishStrengths = if (value == 0f) {
+                                            finishStrengths - selectedEffect
+                                        } else {
+                                            finishStrengths + (selectedEffect to value)
+                                        }
+                                    }
+                                }
+                            },
+                            onValueChangeFinished = { adjusting = false }
+                        )
+                        OutlinedButton(
+                            enabled = FinishEffect.entries.any { strength(it) > 0f },
+                            onClick = {
+                                rememberEdit()
+                                blurAmount = 0f
+                                vignetteAmount = 0f
+                                finishStrengths = emptyMap()
+                            }
+                        ) { Text("Reset effects") }
                     }
                     "Canvas", "Aspect Ratio" -> {
                         Text("Canvas ratio", style = MaterialTheme.typography.titleMedium)

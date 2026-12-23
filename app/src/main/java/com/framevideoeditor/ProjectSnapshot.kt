@@ -49,6 +49,9 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("canvasRatio", canvasRatio.name)
     put("blurAmount", blurAmount.toDouble())
     put("vignetteAmount", vignetteAmount.toDouble())
+    put("finishStrengths", JSONObject().apply {
+        finishStrengths.forEach { (effect, value) -> put(effect.name, value.toDouble()) }
+    })
     put("brightness", brightness.toDouble())
     put("contrast", contrast.toDouble())
     put("saturation", saturation.toDouble())
@@ -103,6 +106,15 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     canvasRatio = CanvasRatio.entries.firstOrNull { it.name == optString("canvasRatio") } ?: CanvasRatio.Source,
     blurAmount = optDouble("blurAmount", 0.0).toFloat(),
     vignetteAmount = optDouble("vignetteAmount", 0.0).toFloat(),
+    finishStrengths = buildMap {
+        val saved = optJSONObject("finishStrengths")
+        FinishEffect.entries.forEach { effect ->
+            val value = saved?.optDouble(effect.name, 0.0)?.toFloat() ?: 0f
+            if (value.isFinite() && value > 0f && effect != FinishEffect.Blur && effect != FinishEffect.Vignette) {
+                put(effect, value.coerceAtMost(1f))
+            }
+        }
+    },
     brightness = optDouble("brightness", 0.0).toFloat(),
     contrast = optDouble("contrast", 1.0).toFloat(),
     saturation = optDouble("saturation", 1.0).toFloat(),
