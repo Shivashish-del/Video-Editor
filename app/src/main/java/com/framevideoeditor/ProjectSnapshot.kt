@@ -1,0 +1,120 @@
+package com.framevideoeditor
+
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun EditorSnapshot.toJson() = JSONObject().apply {
+    put("clips", JSONArray().apply {
+        clips.forEach { clip ->
+            put(JSONObject().apply {
+                put("uri", clip.uri.toString())
+                put("startMs", clip.startMs)
+                put("endMs", clip.endMs)
+                put("speed", clip.speed.toDouble())
+                put("captions", JSONArray().apply {
+                    clip.captions.forEach { cue ->
+                        put(JSONObject().put("id", cue.id).put("text", cue.text)
+                            .put("startMs", cue.startMs).put("endMs", cue.endMs))
+                    }
+                })
+                put("speedPoints", JSONArray().apply {
+                    clip.speedPoints.forEach { put(JSONObject().put("progress", it.progress.toDouble()).put("speed", it.speed.toDouble())) }
+                })
+            })
+        }
+    })
+    put("stickerUris", JSONArray(stickerUris.map(Uri::toString)))
+    put("stickerTransforms", JSONArray().apply {
+        stickerTransforms.forEach {
+            put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble())
+                .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble()).put("opacity", it.opacity.toDouble()))
+        }
+    })
+    put("effectKeyframes", JSONArray().apply {
+        effectKeyframes.forEach {
+            put(JSONObject().put("progress", it.progress.toDouble()).put("x", it.x.toDouble()).put("y", it.y.toDouble())
+                .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble())
+                .put("opacity", it.opacity.toDouble()).put("easing", it.easing.name))
+        }
+    })
+    musicUri?.let { put("musicUri", it.toString()) }
+    put("selected", selected)
+    put("startMs", startMs)
+    put("endMs", endMs)
+    put("overlayText", overlayText)
+    put("selectedStickerIndex", selectedStickerIndex)
+    put("musicVolume", musicVolume.toDouble())
+    put("exportResolution", exportResolution)
+    put("canvasRatio", canvasRatio.name)
+    put("rotationDegrees", rotationDegrees)
+    put("removeOriginalAudio", removeOriginalAudio)
+    put("filterPreset", filterPreset)
+    put("overlayX", overlayX.toDouble())
+    put("overlayY", overlayY.toDouble())
+    put("nullCreated", nullCreated)
+    put("nullX", nullX.toDouble())
+    put("nullY", nullY.toDouble())
+    put("nullZ", nullZ.toDouble())
+    put("nullRotationZ", nullRotationZ.toDouble())
+    put("nullRotationX", nullRotationX.toDouble())
+    put("nullRotationY", nullRotationY.toDouble())
+    put("stickerX", stickerX.toDouble())
+    put("stickerY", stickerY.toDouble())
+    put("stickerScale", stickerScale.toDouble())
+    put("stickerRotation", stickerRotation.toDouble())
+}
+
+internal fun JSONObject.editorSnapshot() = EditorSnapshot(
+    clips = objects("clips") {
+        Clip(
+            uri = Uri.parse(getString("uri")),
+            startMs = optLong("startMs"),
+            endMs = optLong("endMs"),
+            speed = optDouble("speed", 1.0).toFloat(),
+            speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
+            captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) }
+        )
+    },
+    stickerUris = optJSONArray("stickerUris")?.let { array -> List(array.length()) { Uri.parse(array.getString(it)) } }.orEmpty(),
+    stickerTransforms = objects("stickerTransforms") {
+        StickerTransform(getDouble("x").toFloat(), getDouble("y").toFloat(), getDouble("scale").toFloat(),
+            getDouble("rotation").toFloat(), optDouble("opacity", 1.0).toFloat())
+    },
+    effectKeyframes = objects("effectKeyframes") {
+        EffectKeyframe(getDouble("progress").toFloat(), getDouble("x").toFloat(), getDouble("y").toFloat(),
+            getDouble("scale").toFloat(), getDouble("rotation").toFloat(),
+            optDouble("opacity", 1.0).toFloat(),
+            MotionEasing.entries.firstOrNull { it.name == optString("easing") } ?: MotionEasing.Linear)
+    },
+    musicUri = optString("musicUri").takeIf(String::isNotBlank)?.let(Uri::parse),
+    selected = optInt("selected", 0),
+    startMs = optLong("startMs", 0L),
+    endMs = optLong("endMs", 0L),
+    overlayText = optString("overlayText", ""),
+    selectedStickerIndex = optInt("selectedStickerIndex", 0),
+    musicVolume = optDouble("musicVolume", 0.8).toFloat(),
+    exportResolution = optInt("exportResolution", 1080),
+    canvasRatio = CanvasRatio.entries.firstOrNull { it.name == optString("canvasRatio") } ?: CanvasRatio.Source,
+    rotationDegrees = optInt("rotationDegrees", 0),
+    removeOriginalAudio = optBoolean("removeOriginalAudio", false),
+    filterPreset = optString("filterPreset", "None"),
+    overlayX = optDouble("overlayX", 0.0).toFloat(),
+    overlayY = optDouble("overlayY", 0.0).toFloat(),
+    nullCreated = optBoolean("nullCreated", false),
+    nullX = optDouble("nullX", 0.0).toFloat(),
+    nullY = optDouble("nullY", 0.0).toFloat(),
+    nullZ = optDouble("nullZ", 0.0).toFloat(),
+    nullRotationZ = optDouble("nullRotationZ", 0.0).toFloat(),
+    nullRotationX = optDouble("nullRotationX", 0.0).toFloat(),
+    nullRotationY = optDouble("nullRotationY", 0.0).toFloat(),
+    stickerX = optDouble("stickerX", 0.0).toFloat(),
+    stickerY = optDouble("stickerY", 0.0).toFloat(),
+    stickerScale = optDouble("stickerScale", 1.0).toFloat(),
+    stickerRotation = optDouble("stickerRotation", 0.0).toFloat(),
+)
+
+private fun <T> JSONObject.objects(key: String, decode: JSONObject.() -> T): List<T> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return List(array.length()) { array.getJSONObject(it).decode() }
+}
