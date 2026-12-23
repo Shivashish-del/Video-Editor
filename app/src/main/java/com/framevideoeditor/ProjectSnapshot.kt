@@ -12,6 +12,23 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 put("startMs", clip.startMs)
                 put("endMs", clip.endMs)
                 put("speed", clip.speed.toDouble())
+                put("transform", JSONObject()
+                    .put("x", clip.transform.x.toDouble()).put("y", clip.transform.y.toDouble())
+                    .put("z", clip.transform.z.toDouble()).put("mirror", clip.transform.mirrored))
+                clip.look?.let { look ->
+                    put("look", JSONObject().apply {
+                        put("filter", look.filter.label)
+                        EditChannel.entries.filter { it != EditChannel.X && it != EditChannel.Y && it != EditChannel.Z }
+                            .forEach { put(it.name, look.value(it).toDouble()) }
+                    })
+                }
+                put("curves", JSONObject().apply {
+                    clip.curves.forEach { (channel, points) ->
+                        put(channel.name, JSONArray().apply {
+                            points.forEach { put(JSONObject().put("time", it.timeMs).put("value", it.value.toDouble())) }
+                        })
+                    }
+                })
                 put("transition", clip.join.type.name)
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
@@ -82,6 +99,28 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             startMs = optLong("startMs"),
             endMs = optLong("endMs"),
             speed = optDouble("speed", 1.0).toFloat(),
+            transform = optJSONObject("transform")?.let { transform ->
+                fun angle(key: String, limit: Float): Float =
+                    transform.optDouble(key, 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-limit, limit) ?: 0f
+                VideoTransform(angle("x", 80f), angle("y", 80f), angle("z", 180f), transform.optBoolean("mirror"))
+            } ?: VideoTransform(),
+            look = optJSONObject("look")?.let { look ->
+                EditChannel.entries.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")))) { value, channel ->
+                    val saved = look.optDouble(channel.name, channel.neutral.toDouble()).toFloat()
+                    value.withValue(channel, saved.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
+                }
+            },
+            curves = optJSONObject("curves")?.let { curves ->
+                buildMap {
+                    EditChannel.entries.forEach { channel ->
+                        val points = curves.objects(channel.name) {
+                            val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
+                            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range))
+                        }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
+                        if (points.isNotEmpty()) put(channel, points)
+                    }
+                }
+            }.orEmpty(),
             speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(

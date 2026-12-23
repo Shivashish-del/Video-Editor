@@ -135,7 +135,7 @@ void main() {
 // The player updates one immutable look across threads. Export gets its own snapshot.
 @UnstableApi
 internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
-    @Volatile var look = initialLook
+    @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram = try {
         FinishShader(useHdr)
@@ -159,7 +159,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val current = look
+            val current = lookAt(presentationTimeUs)
             val values = current.strengths
             try {
                 program.use()
