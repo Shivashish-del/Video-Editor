@@ -138,7 +138,10 @@ internal data class EditorSnapshot(
     val effectKeyframes: List<EffectKeyframe>,
     val canvasRatio: CanvasRatio = CanvasRatio.Source,
     val blurAmount: Float = 0f,
-    val vignetteAmount: Float = 0f
+    val vignetteAmount: Float = 0f,
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f
 )
 
 @Composable
@@ -197,6 +200,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var sourceAspect by remember { mutableFloatStateOf(9f / 16f) }
     var blurAmount by remember { mutableFloatStateOf(0f) }
     var vignetteAmount by remember { mutableFloatStateOf(0f) }
+    var brightness by remember { mutableFloatStateOf(0f) }
+    var contrast by remember { mutableFloatStateOf(1f) }
+    var saturation by remember { mutableFloatStateOf(1f) }
     var showExport by remember { mutableStateOf(false) }
     var savedExport by remember { mutableStateOf<Uri?>(null) }
     var exportError by remember { mutableStateOf<String?>(null) }
@@ -226,7 +232,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -310,6 +316,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         canvasRatio = snapshot.canvasRatio
         blurAmount = snapshot.blurAmount
         vignetteAmount = snapshot.vignetteAmount
+        brightness = snapshot.brightness
+        contrast = snapshot.contrast
+        saturation = snapshot.saturation
         rotationDegrees = snapshot.rotationDegrees
         removeOriginalAudio = snapshot.removeOriginalAudio
         filterPreset = snapshot.filterPreset
@@ -510,6 +519,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
             effects.add(Presentation.createForHeight(exportResolution))
             if (blurAmount > 0f) effects.add(androidx.media3.effect.GaussianBlur(blurAmount * 18f + 0.5f))
+            if (brightness != 0f || contrast != 1f || saturation != 1f) {
+                effects.add(androidx.media3.effect.RgbMatrix { _, _ -> colorAdjustMatrix(brightness * 255f, contrast, saturation) })
+            }
             fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
             when (filterPreset) {
                 "B&W" -> effects.add(RgbFilter.createGrayscaleFilter())
@@ -742,6 +754,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     Tool(Icons.Default.Layers, "Overlay", { }, activeClip != null)
                     Tool(Icons.Default.Subtitles, "Captions", { }, activeClip != null)
                     Tool(Icons.Default.Filter, "Filters", { }, activeClip != null)
+                    Tool(Icons.Default.AutoAwesome, "Effects", { }, activeClip != null)
                     Tool(Icons.Default.Tune, "Adjust", { }, activeClip != null)
                     Tool(Icons.Default.CropFree, "Canvas", { }, activeClip != null)
                     Tool(Icons.Default.AspectRatio, "Aspect Ratio", { }, activeClip != null)
@@ -772,10 +785,19 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             AndroidView(
                                     factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    if (android.os.Build.VERSION.SDK_INT >= 31 && blurAmount > 0f) {
-                                        renderEffect = android.graphics.RenderEffect.createBlurEffect(
-                                            blurAmount * 14f, blurAmount * 14f, android.graphics.Shader.TileMode.CLAMP
-                                        ).asComposeRenderEffect()
+                                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                        val blur = if (blurAmount > 0f) android.graphics.RenderEffect.createBlurEffect(
+                                            blurAmount * 14f, blurAmount * 14f, android.graphics.Shader.TileMode.CLAMP) else null
+                                        val colors = if (brightness != 0f || contrast != 1f || saturation != 1f) {
+                                            android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(
+                                                android.graphics.ColorMatrix(colorAdjustMatrix(brightness, contrast, saturation))))
+                                        } else null
+                                        renderEffect = when {
+                                            blur != null && colors != null -> android.graphics.RenderEffect.createChainEffect(colors, blur).asComposeRenderEffect()
+                                            blur != null -> blur.asComposeRenderEffect()
+                                            colors != null -> colors.asComposeRenderEffect()
+                                            else -> null
+                                        }
                                     }
                                 }
                                 )
@@ -1118,8 +1140,17 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 })
                 when (activeTool) {
                     "Filters" -> {
-                        Text("Visual effects", style = MaterialTheme.typography.titleMedium)
-                        Text("Blur and vignette are applied to preview and export.", style = MaterialTheme.typography.bodySmall)
+                        Text("Color filters", style = MaterialTheme.typography.titleMedium)
+                        Text("Choose a film treatment for the full video.", style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("None", "B&W", "Sepia", "Negative").forEach { preset ->
+                                FilterChip(selected = filterPreset == preset, onClick = { rememberEdit(); filterPreset = preset }, label = { Text(preset) })
+                            }
+                        }
+                    }
+                    "Effects" -> {
+                        Text("Effects", style = MaterialTheme.typography.titleMedium)
+                        Text("Apply a soft finish to the complete video.", style = MaterialTheme.typography.bodySmall)
                         Text("Blur · ${(blurAmount * 100).toInt()}%")
                         Slider(value = blurAmount, onValueChange = { blurAmount = it }, onValueChangeFinished = { rememberEdit() })
                         Text("Vignette · ${(vignetteAmount * 100).toInt()}%")
@@ -1333,6 +1364,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     }
                     "Adjust" -> {
+                        Text("Color adjustment", style = MaterialTheme.typography.titleMedium)
+                        Text("Brightness · ${(brightness * 100).toInt()}%")
+                        Slider(value = brightness, onValueChange = { brightness = it }, onValueChangeFinished = { rememberEdit() }, valueRange = -1f..1f)
+                        Text("Contrast · ${(contrast * 100).toInt()}%")
+                        Slider(value = contrast, onValueChange = { contrast = it }, onValueChangeFinished = { rememberEdit() }, valueRange = 0.5f..1.5f)
+                        Text("Saturation · ${(saturation * 100).toInt()}%")
+                        Slider(value = saturation, onValueChange = { saturation = it }, onValueChangeFinished = { rememberEdit() }, valueRange = 0f..2f)
+                        OutlinedButton(onClick = { rememberEdit(); brightness = 0f; contrast = 1f; saturation = 1f }) { Text("Reset color") }
                         Text("Speed ramp · curve editor", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Shape the speed over the clip. The curve is interpolated during preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
                         val ramp = activeClip?.speedPoints?.takeIf { it.isNotEmpty() } ?: listOf(SpeedPoint(0f, 1f), SpeedPoint(1f, 1f))
