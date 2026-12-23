@@ -18,17 +18,18 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 clip.look?.let { look ->
                     put("look", JSONObject().apply {
                         put("filter", look.filter.label)
-                        EditChannel.entries.filter { it != EditChannel.X && it != EditChannel.Y && it != EditChannel.Z }
+                        EditChannel.entries.filter { it.picture }
                             .forEach { put(it.name, look.value(it).toDouble()) }
                     })
                 }
-                put("curves", JSONObject().apply {
-                    clip.curves.forEach { (channel, points) ->
-                        put(channel.name, JSONArray().apply {
-                            points.forEach { put(JSONObject().put("time", it.timeMs).put("value", it.value.toDouble())) }
-                        })
+                put("curves", clip.curves.toCurveJson())
+                put("layerCurves", JSONArray().apply {
+                    clip.layerCurves.forEach { (index, curves) ->
+                        put(JSONObject().put("layer", index).put("curves", curves.toCurveJson()))
                     }
                 })
+                put("volume", clip.volume.toDouble())
+                clip.musicGain?.let { put("musicGain", it.toDouble()) }
                 put("transition", clip.join.type.name)
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
@@ -105,22 +106,15 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 VideoTransform(angle("x", 80f), angle("y", 80f), angle("z", 180f), transform.optBoolean("mirror"))
             } ?: VideoTransform(),
             look = optJSONObject("look")?.let { look ->
-                EditChannel.entries.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")))) { value, channel ->
+                EditChannel.entries.filter { it.picture }.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")))) { value, channel ->
                     val saved = look.optDouble(channel.name, channel.neutral.toDouble()).toFloat()
                     value.withValue(channel, saved.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
                 }
             },
-            curves = optJSONObject("curves")?.let { curves ->
-                buildMap {
-                    EditChannel.entries.forEach { channel ->
-                        val points = curves.objects(channel.name) {
-                            val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
-                            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range))
-                        }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
-                        if (points.isNotEmpty()) put(channel, points)
-                    }
-                }
-            }.orEmpty(),
+            curves = optJSONObject("curves")?.readCurves().orEmpty(),
+            layerCurves = objects("layerCurves") { getInt("layer") to getJSONObject("curves").readCurves() }.toMap(),
+            volume = optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+            musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
             speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
@@ -180,6 +174,24 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     stickerScale = optDouble("stickerScale", 1.0).toFloat(),
     stickerRotation = optDouble("stickerRotation", 0.0).toFloat(),
 )
+
+private fun EditCurves.toCurveJson() = JSONObject().apply {
+    this@toCurveJson.forEach { (channel, points) ->
+        put(channel.name, JSONArray().apply {
+            points.forEach { put(JSONObject().put("time", it.timeMs).put("value", it.value.toDouble())) }
+        })
+    }
+}
+
+private fun JSONObject.readCurves(): EditCurves = buildMap {
+    EditChannel.entries.forEach { channel ->
+        val points = objects(channel.name) {
+            val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
+            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range))
+        }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
+        if (points.isNotEmpty()) put(channel, points)
+    }
+}
 
 private fun <T> JSONObject.objects(key: String, decode: JSONObject.() -> T): List<T> {
     val array = optJSONArray(key) ?: return emptyList()

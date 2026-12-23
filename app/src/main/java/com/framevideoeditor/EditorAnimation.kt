@@ -12,25 +12,53 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Mosaic("Mosaic", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
-    Z("Z rotation", -180f..180f, 0f);
+    Z("Z rotation", -180f..180f, 0f),
+    Mirror("Mirror", 0f..1f, 0f),
+    Filter("Filter", 0f..(VideoFilter.entries.lastIndex.toFloat()), 0f),
+    ClipVolume("Clip volume", 0f..1f, 1f),
+    MusicVolume("Music volume", 0f..1f, .8f),
+    TextX("Text X", -.8f.. .8f, 0f),
+    TextY("Text Y", -.8f.. .8f, 0f),
+    TextScale("Text scale", .2f..2.5f, 1f),
+    TextRotation("Text rotation", -180f..180f, 0f),
+    TextOpacity("Text opacity", 0f..1f, 1f),
+    LayerX("Layer X", -.8f.. .8f, 0f),
+    LayerY("Layer Y", -.8f.. .8f, 0f),
+    LayerScale("Layer scale", .25f..2.5f, 1f),
+    LayerRotation("Layer rotation", -180f..180f, 0f),
+    LayerOpacity("Layer opacity", 0f..1f, 1f),
+    NullX("X position", -.8f.. .8f, 0f),
+    NullY("Y position", -.8f.. .8f, 0f),
+    NullDepth("Z depth", -1f..1f, 0f),
+    NullTiltX("X tilt", -80f..80f, 0f),
+    NullTiltY("Y tilt", -80f..80f, 0f),
+    NullRotation("Z rotation", -180f..180f, 0f);
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
+    val stepped: Boolean get() = this == Filter || this == Mirror
+    val layer: Boolean get() = this in LayerX..LayerOpacity
+    val text: Boolean get() = this in TextX..TextOpacity
+    val picture: Boolean get() = this in Brightness..Mosaic
 }
 
 internal data class EditKeyframe(val timeMs: Long, val value: Float)
 internal typealias EditCurves = Map<EditChannel, List<EditKeyframe>>
 
-internal fun List<EditKeyframe>.valueAt(timeMs: Long): Float {
+internal fun List<EditKeyframe>.valueAt(timeMs: Long, stepped: Boolean = false): Float {
     val result = binarySearchBy(timeMs) { it.timeMs }
     if (result >= 0) return this[result].value
     val right = -result - 1
     if (right == 0) return first().value
     if (right == size) return last().value
     val from = this[right - 1]
+    if (stepped) return from.value
     val to = this[right]
     val fraction = (timeMs - from.timeMs).toFloat() / (to.timeMs - from.timeMs)
     return from.value + (to.value - from.value) * fraction
 }
+
+internal fun EditCurves.value(channel: EditChannel, timeMs: Long, fallback: Float): Float =
+    this[channel]?.takeIf { it.isNotEmpty() }?.valueAt(timeMs, channel.stepped) ?: fallback
 
 internal fun EditCurves.withKey(channel: EditChannel, timeMs: Long, value: Float, startMs: Long, base: Float): EditCurves {
     val existing = this[channel].orEmpty()
@@ -44,6 +72,7 @@ internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook 
     EditChannel.Saturation -> copy(saturation = value)
     EditChannel.Blur -> copy(blur = value)
     EditChannel.Vignette -> copy(vignette = value)
+    EditChannel.Filter -> copy(filter = VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)])
     else -> channel.effect?.let { copy(strengths = if (value == 0f) strengths - it else strengths + (it to value)) } ?: this
 }
 
@@ -53,6 +82,7 @@ internal fun VideoLook.value(channel: EditChannel): Float = when (channel) {
     EditChannel.Saturation -> saturation
     EditChannel.Blur -> blur
     EditChannel.Vignette -> vignette
+    EditChannel.Filter -> filter.ordinal.toFloat()
     else -> strengths[channel.effect] ?: 0f
 }
 
@@ -60,6 +90,7 @@ internal fun VideoTransform.withValue(channel: EditChannel, value: Float): Video
     EditChannel.X -> copy(x = value)
     EditChannel.Y -> copy(y = value)
     EditChannel.Z -> copy(z = value)
+    EditChannel.Mirror -> copy(mirrored = value >= .5f)
     else -> this
 }
 
@@ -67,11 +98,52 @@ internal fun VideoTransform.value(channel: EditChannel): Float = when (channel) 
     EditChannel.X -> x
     EditChannel.Y -> y
     EditChannel.Z -> z
+    EditChannel.Mirror -> if (mirrored) 1f else 0f
     else -> 0f
 }
 
 internal fun VideoLook.at(curves: EditCurves, timeMs: Long): VideoLook =
-    curves.entries.fold(this) { look, (channel, keys) -> look.withValue(channel, keys.valueAt(timeMs)) }
+    curves.entries.fold(this) { look, (channel, keys) -> look.withValue(channel, keys.valueAt(timeMs, channel.stepped)) }
 
 internal fun VideoTransform.at(curves: EditCurves, timeMs: Long): VideoTransform =
-    curves.entries.fold(this) { transform, (channel, keys) -> transform.withValue(channel, keys.valueAt(timeMs)) }
+    curves.entries.fold(this) { transform, (channel, keys) -> transform.withValue(channel, keys.valueAt(timeMs, channel.stepped)) }
+
+internal fun StickerTransform.at(curves: EditCurves, timeMs: Long) = copy(
+    x = curves.value(EditChannel.LayerX, timeMs, x),
+    y = curves.value(EditChannel.LayerY, timeMs, y),
+    scale = curves.value(EditChannel.LayerScale, timeMs, scale),
+    rotation = curves.value(EditChannel.LayerRotation, timeMs, rotation),
+    opacity = curves.value(EditChannel.LayerOpacity, timeMs, opacity)
+)
+
+internal fun EffectKeyframe.at(curves: EditCurves, timeMs: Long) = copy(
+    x = curves.value(EditChannel.TextX, timeMs, x),
+    y = curves.value(EditChannel.TextY, timeMs, y),
+    scale = curves.value(EditChannel.TextScale, timeMs, scale),
+    rotation = curves.value(EditChannel.TextRotation, timeMs, rotation),
+    opacity = curves.value(EditChannel.TextOpacity, timeMs, opacity)
+)
+
+internal data class LayerRig(val x: Float, val y: Float, val depth: Float, val tiltX: Float, val tiltY: Float, val rotation: Float) {
+    fun at(curves: EditCurves, timeMs: Long) = LayerRig(
+        curves.value(EditChannel.NullX, timeMs, x), curves.value(EditChannel.NullY, timeMs, y),
+        curves.value(EditChannel.NullDepth, timeMs, depth), curves.value(EditChannel.NullTiltX, timeMs, tiltX),
+        curves.value(EditChannel.NullTiltY, timeMs, tiltY), curves.value(EditChannel.NullRotation, timeMs, rotation)
+    )
+
+    fun vertexTransform(timeIndependent: FloatArray): FloatArray {
+        if (tiltX == 0f && tiltY == 0f) return timeIndependent
+        // Overlay shaders sample through an inverse 2D transform. Project the tilted plane
+        // orthographically before converting coordinates back to the bitmap.
+        val x = Math.toRadians(tiltX.toDouble())
+        val y = Math.toRadians(tiltY.toDouble())
+        val cosX = kotlin.math.cos(x)
+        val cosY = kotlin.math.cos(y)
+        val inverse = FloatArray(16)
+        android.opengl.Matrix.setIdentityM(inverse, 0)
+        inverse[0] = (1.0 / cosY).toFloat()
+        inverse[4] = (-kotlin.math.sin(x) * kotlin.math.sin(y) / (cosX * cosY)).toFloat()
+        inverse[5] = (1.0 / cosX).toFloat()
+        return FloatArray(16).also { android.opengl.Matrix.multiplyMM(it, 0, timeIndependent, 0, inverse, 0) }
+    }
+}

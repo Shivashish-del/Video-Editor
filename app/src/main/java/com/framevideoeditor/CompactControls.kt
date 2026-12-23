@@ -107,6 +107,7 @@ internal fun EditValue(
     onStart: () -> Unit,
     onChange: (Float) -> Unit,
     reference: Float = range.start,
+    showSlider: Boolean = true,
     keyButton: (@Composable () -> Unit)? = null
 ) {
     var adjusting by remember(label) { mutableStateOf(false) }
@@ -116,7 +117,7 @@ internal fun EditValue(
             Text(displayValue, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             keyButton?.invoke()
         }
-        ThinEditorSlider(label, value, range, onChange = {
+        if (showSlider) ThinEditorSlider(label, value, range, onChange = {
             if (it != value) {
                 if (!adjusting) { adjusting = true; onStart() }
                 onChange(it)
@@ -131,28 +132,70 @@ internal fun KeyframeStrip(
     startMs: Long,
     endMs: Long,
     positionMs: Long,
+    channel: EditChannel,
+    onStartEdit: () -> Unit,
+    onChange: (List<EditKeyframe>) -> Unit,
     onSeek: (Long) -> Unit
 ) {
     if (points.isEmpty() || endMs <= startMs) return
     val colors = MaterialTheme.colorScheme
     val duration = endMs - startMs
-    val lowest = points.minOf { it.value }
-    val span = (points.maxOf { it.value } - lowest).coerceAtLeast(.001f)
-    Canvas(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(7.dp)).background(colors.surfaceVariant)
-        .pointerInput(startMs, endMs, points) {
+    val lowest = channel.range.start
+    val span = channel.range.endInclusive - lowest
+    val latest by rememberUpdatedState(points)
+    val startEdit by rememberUpdatedState(onStartEdit)
+    val changePoints by rememberUpdatedState(onChange)
+    val seek by rememberUpdatedState(onSeek)
+    var dragIndex by remember(channel, startMs, endMs) { mutableIntStateOf(-1) }
+    Canvas(Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(7.dp)).background(colors.surfaceVariant)
+        .padding(horizontal = 7.dp, vertical = 6.dp)
+        .pointerInput(channel, startMs, endMs) {
             detectTapGestures { point ->
                 val target = startMs + (duration * (point.x / size.width).coerceIn(0f, 1f)).toLong()
-                val nearest = points.minByOrNull { kotlin.math.abs(it.timeMs - target) }
-                onSeek(nearest?.timeMs?.coerceIn(startMs, endMs) ?: target)
+                val nearest = latest.filter { it.timeMs in startMs..endMs }.minByOrNull { kotlin.math.abs(it.timeMs - target) }
+                seek(nearest?.timeMs ?: target)
             }
-        }.padding(horizontal = 5.dp, vertical = 4.dp)) {
+        }.pointerInput(channel, startMs, endMs) {
+            detectDragGestures(onDragStart = { touch ->
+                fun distance(point: EditKeyframe): Float {
+                    val x = (point.timeMs - startMs).toFloat() * size.width / duration
+                    val y = (1f - (point.value - lowest) / span) * size.height
+                    return (Offset(x, y) - touch).getDistance()
+                }
+                dragIndex = latest.indices.filter { latest[it].timeMs in startMs..endMs }
+                    .minByOrNull { distance(latest[it]) }?.takeIf {
+                        distance(latest[it]) <= 28.dp.toPx()
+                    } ?: -1
+                if (dragIndex >= 0) startEdit()
+            }, onDragEnd = {
+                latest.getOrNull(dragIndex)?.let { seek(it.timeMs) }
+                dragIndex = -1
+            }, onDragCancel = { dragIndex = -1 }) { event, _ ->
+                val current = latest
+                if (dragIndex in current.indices) {
+                    val low = maxOf(startMs, current.getOrNull(dragIndex - 1)?.timeMs?.plus(1) ?: startMs)
+                    val high = minOf(endMs, current.getOrNull(dragIndex + 1)?.timeMs?.minus(1) ?: endMs)
+                    val time = (startMs + ((event.position.x / size.width) * duration).toLong()).coerceIn(low, high)
+                    val raw = (lowest + (1f - event.position.y / size.height) * span).coerceIn(channel.range)
+                    val value = if (channel.stepped) kotlin.math.round(raw) else raw
+                    changePoints(current.toMutableList().also { it[dragIndex] = EditKeyframe(time, value) })
+                    event.consume()
+                }
+            }
+        }) {
         fun x(time: Long) = ((time - startMs).toFloat() / duration).coerceIn(0f, 1f) * size.width
-        fun y(value: Float) = if (span == .001f) size.height / 2f else size.height - (value - lowest) / span * size.height
-        val visible = listOf(EditKeyframe(startMs, points.valueAt(startMs))) +
+        fun y(value: Float) = size.height - (value - lowest) / span * size.height
+        val visible = listOf(EditKeyframe(startMs, points.valueAt(startMs, channel.stepped))) +
             points.filter { it.timeMs in (startMs + 1) until endMs } +
-            EditKeyframe(endMs, points.valueAt(endMs))
+            EditKeyframe(endMs, points.valueAt(endMs, channel.stepped))
         visible.zipWithNext().forEach { (a, b) ->
-            drawLine(colors.primary, Offset(x(a.timeMs), y(a.value)), Offset(x(b.timeMs), y(b.value)), 1.5.dp.toPx())
+            val from = Offset(x(a.timeMs), y(a.value))
+            val to = Offset(x(b.timeMs), y(b.value))
+            if (channel.stepped) {
+                val corner = Offset(to.x, from.y)
+                drawLine(colors.primary, from, corner, 1.5.dp.toPx())
+                drawLine(colors.primary, corner, to, 1.5.dp.toPx())
+            } else drawLine(colors.primary, from, to, 1.5.dp.toPx())
         }
         points.filter { it.timeMs in startMs..endMs }.forEach { key ->
             drawCircle(colors.primary, 3.dp.toPx(), Offset(x(key.timeMs), y(key.value)))
