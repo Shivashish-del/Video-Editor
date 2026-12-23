@@ -117,6 +117,9 @@ Templates is a placeholder. Profile reports local project count.
   1:1, 4:5, 4:3 and 21:9 update the preview shape and MP4 canvas.
 - **Timeline v3.** The plus button opens a menu for video, image, text,
   captions, and audio.
+- **Effects v2.** Effects gets its own dock category with Blur and Vignette
+  sliders. Adjust now includes brightness, contrast and saturation with
+  preview and export matrices.
 
 ## Remaining implementation
 
@@ -130,5 +133,5 @@ Project navigation uses trimmed source time. Manual captions have their
 own row and clip-relative timing. Automatic transcription, synchronized
 layer editing and adding arbitrary tracks remain open.
 Dimmed processing tools are UI placeholders. Layer blending, visual
-effects, voice recording, and downloads still require their processing
-paths or content source.
+effects beyond Blur and Vignette, voice recording, and downloads still
+require their processing paths or content source.
