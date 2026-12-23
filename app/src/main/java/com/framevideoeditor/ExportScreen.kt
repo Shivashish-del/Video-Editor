@@ -1,0 +1,103 @@
+package com.framevideoeditor
+
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.media.MediaCodecList
+import androidx.media3.common.MimeTypes
+import java.util.Locale
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun ExportScreen(
+    resolution: Int,
+    sourceDurationMs: Long,
+    exporting: Boolean,
+    progress: Float,
+    savedVideo: Uri?,
+    error: String?,
+    onDismiss: () -> Unit,
+    onExport: (Int, Int, Int?, String) -> Unit
+) {
+    val context = LocalContext.current
+    var height by remember { mutableIntStateOf(resolution) }
+    var bitrate by remember { mutableFloatStateOf(8f) }
+    var fps by remember { mutableStateOf<Int?>(null) }
+    var codec by remember { mutableStateOf(MimeTypes.VIDEO_H264) }
+    val supportsHevc = remember {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
+                it.isEncoder && MimeTypes.VIDEO_H265 in it.supportedTypes
+            }
+        }.getOrDefault(false)
+    }
+    ModalBottomSheet(
+        onDismissRequest = { if (!exporting) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = ModalBottomSheetDefaults.properties(shouldDismissOnBackPress = !exporting)
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                exporting -> {
+                    Text("Exporting video", style = MaterialTheme.typography.headlineSmall)
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Text("${(progress * 100).toInt()}%")
+                }
+                savedVideo != null -> {
+                    Text("Video ready", style = MaterialTheme.typography.headlineSmall)
+                    Text("Saved to Movies/FrameEditor.")
+                    Button(onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "video/mp4"
+                            putExtra(Intent.EXTRA_STREAM, savedVideo)
+                            clipData = ClipData.newRawUri("Exported video", savedVideo)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Share video"))
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Share video") }
+                    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+                }
+                else -> {
+                    Text("Export settings", style = MaterialTheme.typography.headlineSmall)
+                    Text("Resolution")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(480, 720, 1080, 1440, 2160).forEach { value ->
+                            FilterChip(selected = height == value, onClick = { height = value },
+                                label = { Text(if (value == 2160) "4K" else "${value}p") })
+                        }
+                    }
+                    Text("Target video bitrate · ${bitrate.toInt()} Mbps")
+                    Slider(value = bitrate, onValueChange = { bitrate = it }, valueRange = 2f..40f, steps = 37)
+                    Text("Frame rate limit")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null, 24, 25, 30, 50, 60).forEach { value ->
+                            FilterChip(selected = fps == value, onClick = { fps = value }, label = { Text(value?.let { "$it fps" } ?: "Source") })
+                        }
+                    }
+                    Text("MP4 video codec")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = codec == MimeTypes.VIDEO_H264, onClick = { codec = MimeTypes.VIDEO_H264 }, label = { Text("H.264") })
+                        FilterChip(selected = codec == MimeTypes.VIDEO_H265, onClick = { codec = MimeTypes.VIDEO_H265 }, enabled = supportsHevc, label = { Text("HEVC") })
+                    }
+                    if (sourceDurationMs > 0) {
+                        val megabytes = bitrate * sourceDurationMs / 8_000.0
+                        val estimate = String.format(Locale.getDefault(), "%.1f MB", megabytes)
+                        Text("About $estimate at source speed, video only", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (error == null) "Export" else "Try again")
+                    }
+                }
+            }
+        }
+    }
+}
