@@ -49,6 +49,9 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("canvasRatio", canvasRatio.name)
     put("blurAmount", blurAmount.toDouble())
     put("vignetteAmount", vignetteAmount.toDouble())
+    put("brightness", brightness.toDouble())
+    put("contrast", contrast.toDouble())
+    put("saturation", saturation.toDouble())
     put("rotationDegrees", rotationDegrees)
     put("removeOriginalAudio", removeOriginalAudio)
     put("filterPreset", filterPreset)
@@ -100,6 +103,9 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     canvasRatio = CanvasRatio.entries.firstOrNull { it.name == optString("canvasRatio") } ?: CanvasRatio.Source,
     blurAmount = optDouble("blurAmount", 0.0).toFloat(),
     vignetteAmount = optDouble("vignetteAmount", 0.0).toFloat(),
+    brightness = optDouble("brightness", 0.0).toFloat(),
+    contrast = optDouble("contrast", 1.0).toFloat(),
+    saturation = optDouble("saturation", 1.0).toFloat(),
     rotationDegrees = optInt("rotationDegrees", 0),
     removeOriginalAudio = optBoolean("removeOriginalAudio", false),
     filterPreset = optString("filterPreset", "None"),
