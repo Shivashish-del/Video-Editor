@@ -87,4 +87,17 @@ class EditorAnimationTest {
         val near = VideoTransform(positionZ = 1f).corners(1f)[0]
         org.junit.Assert.assertTrue(far > -1f && near < -1f)
     }
+
+    @Test fun keyframeCurvesKeepChromaSettingsAndEffectsIndependent() {
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.KeyTolerance, 1000, .75f, 0, .35f)
+            .withKey(EditChannel.Grain, 1000, .5f, 0, 0f)
+        val key = ChromaKey(enabled = true, color = KeyColor.Blue).at(curves, 500)
+        assertEquals(.55f, key.tolerance, .001f)
+        assertEquals(.2f, key.softness, .001f)
+        assertEquals(KeyColor.Blue, key.color)
+        val finish = VideoLook().at(curves, 500)
+        assertEquals(.25f, finish.strengths.getValue(FinishEffect.Grain), .001f)
+        assertEquals(1, finish.strengths.size)
+    }
 }

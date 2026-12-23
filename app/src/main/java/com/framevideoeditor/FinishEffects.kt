@@ -16,7 +16,10 @@ internal enum class FinishEffect(val label: String, val description: String) {
     Glow("Glow", "Spread light from bright areas."),
     Shadows("Deep Shadows", "Darken lowlights while keeping highlights bright."),
     RgbSplit("RGB Split", "Separate red and blue along edges."),
-    Mosaic("Mosaic", "Group pixels into square blocks.")
+    Mosaic("Mosaic", "Group pixels into square blocks."),
+    Grain("Film grain", "Add film texture."),
+    Posterize("Posterize", "Reduce colors to flat bands."),
+    Glitch("Glitch", "Shift horizontal bands.")
 }
 
 internal enum class VideoFilter(
@@ -69,6 +72,12 @@ uniform float uRgbSplit;
 uniform float uMosaic;
 uniform float uBlur;
 uniform float uVignette;
+uniform vec3 uExtraEffects;
+uniform float uTime;
+uniform vec3 uKeyColor;
+uniform vec3 uKeySettings;
+uniform sampler2D uBackdrop;
+uniform float uBackdropAspect;
 uniform vec3 uAdjust;
 uniform vec4 uFilterR;
 uniform vec4 uFilterG;
@@ -84,6 +93,11 @@ vec3 highlights(vec2 uv) {
 void main() {
     vec2 uv = vTexCoord;
     float shortSide = min(uSize.x, uSize.y);
+    if (uExtraEffects.z > 0.0) {
+        float band = floor(uv.y * 28.0);
+        float phase = fract(sin(band * 9.7 + floor(uTime * 8.0)) * 613.9);
+        uv.x += (phase - 0.5) * uExtraEffects.z * 0.18 * step(0.77, phase);
+    }
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
         uv = (floor(uv * uSize / cell) + 0.5) * cell / uSize;
@@ -128,6 +142,31 @@ void main() {
         float distanceFromCenter = length((vTexCoord - 0.5) * 1.4142);
         color.rgb *= 1.0 - 0.9 * uVignette * smoothstep(0.28, 1.0, distanceFromCenter);
     }
+    if (uExtraEffects.y > 0.0) {
+        float bands = mix(24.0, 3.0, uExtraEffects.y);
+        color.rgb = mix(color.rgb, floor(color.rgb * bands + 0.5) / bands, uExtraEffects.y);
+    }
+    if (uExtraEffects.x > 0.0) {
+        vec2 pixel = mod(floor(vTexCoord * uSize), 256.0);
+        float noise = fract(sin(dot(pixel, vec2(12.9898, 78.233)) + uTime) * 4095.3) - 0.5;
+        color.rgb = max(vec3(0.0), color.rgb + noise * uExtraEffects.x * 0.20);
+    }
+    if (uKeySettings.x > 0.0) {
+        vec3 source = max(vec3(0.0), texture2D(uFrame, vTexCoord).rgb);
+        vec3 hue = source / max(dot(source, vec3(1.0)), 0.001);
+        vec3 key = uKeyColor / dot(uKeyColor, vec3(1.0));
+        float cutoff = mix(0.025, 0.54, uKeySettings.y);
+        float keep = smoothstep(cutoff, cutoff + mix(0.003, 0.25, uKeySettings.z), distance(hue, key));
+        vec3 backdrop = vec3(0.0);
+        if (uBackdropAspect > 0.0) {
+            float relative = (uSize.x / uSize.y) / uBackdropAspect;
+            vec2 crop = vec2(min(1.0, relative), min(1.0, 1.0 / relative));
+            vec2 bgUV = (vec2(vTexCoord.x, 1.0 - vTexCoord.y) - 0.5) * crop + 0.5;
+            vec4 background = texture2D(uBackdrop, bgUV);
+            backdrop = pow(background.rgb, vec3(2.2)) * background.a;
+        }
+        color = vec4(mix(backdrop, color.rgb, keep), 1.0);
+    }
     gl_FragColor = color;
 }
 """
@@ -136,14 +175,16 @@ void main() {
 @UnstableApi
 internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
+    @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram = try {
-        FinishShader(useHdr)
+        FinishShader(context, useHdr)
     } catch (error: GlUtil.GlException) {
         throw VideoFrameProcessingException(error)
     }
 
-    private inner class FinishShader(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    private inner class FinishShader(context: Context, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+        private val backdrop = BackdropTexture(context)
         private val program = GlProgram(FRAME_VERTEX_SHADER, FINISH_FRAGMENT_SHADER).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
             setFloatsUniform(
@@ -161,9 +202,18 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             val current = lookAt(presentationTimeUs)
             val values = current.strengths
+            val key = keyAt(presentationTimeUs)
             try {
+                backdrop.load(if (key.enabled) key.backdrop else null)
                 program.use()
                 program.setSamplerTexIdUniform("uFrame", inputTexId, 0)
+                program.setSamplerTexIdUniform("uBackdrop", if (backdrop.id != 0) backdrop.id else inputTexId, 1)
+                program.setFloatUniform("uBackdropAspect", if (backdrop.id != 0) backdrop.aspect else 0f)
+                program.setFloatsUniform("uKeyColor", key.color.rgb)
+                program.setFloatsUniform("uKeySettings", floatArrayOf(if (key.enabled) 1f else 0f, key.tolerance, key.softness))
+                program.setFloatsUniform("uExtraEffects", floatArrayOf(values[FinishEffect.Grain] ?: 0f,
+                    values[FinishEffect.Posterize] ?: 0f, values[FinishEffect.Glitch] ?: 0f))
+                program.setFloatUniform("uTime", (presentationTimeUs % 20_000_000L) / 1_000_000f)
                 program.setFloatUniform("uGlow", values[FinishEffect.Glow] ?: 0f)
                 program.setFloatUniform("uShadows", values[FinishEffect.Shadows] ?: 0f)
                 program.setFloatUniform("uRgbSplit", values[FinishEffect.RgbSplit] ?: 0f)
@@ -184,6 +234,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
 
         override fun release() {
             try {
+                backdrop.release()
                 program.delete()
             } catch (error: GlUtil.GlException) {
                 throw VideoFrameProcessingException(error)

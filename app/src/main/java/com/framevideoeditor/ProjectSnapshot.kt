@@ -33,6 +33,12 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 })
                 put("volume", clip.volume.toDouble())
                 clip.musicGain?.let { put("musicGain", it.toDouble()) }
+                if (clip.chroma != ChromaKey()) {
+                    put("chroma", JSONObject().put("enabled", clip.chroma.enabled).put("color", clip.chroma.color.name)
+                        .put("tolerance", clip.chroma.tolerance.toDouble()).put("softness", clip.chroma.softness.toDouble()).apply {
+                            clip.chroma.backdrop?.let { put("backdrop", it.toString()) }
+                        })
+                }
                 put("transition", clip.join.type.name)
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
@@ -123,6 +129,15 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             layerCurves = objects("layerCurves") { getInt("layer") to getJSONObject("curves").readCurves() }.toMap(),
             volume = optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
             musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
+            chroma = optJSONObject("chroma")?.let { data ->
+                ChromaKey(
+                    enabled = data.optBoolean("enabled"),
+                    color = KeyColor.entries.firstOrNull { it.name == data.optString("color") } ?: KeyColor.Green,
+                    tolerance = data.optDouble("tolerance", .35).toFloat().coerceIn(0f, 1f),
+                    softness = data.optDouble("softness", .2).toFloat().coerceIn(0f, 1f),
+                    backdrop = data.optString("backdrop").takeIf { it.isNotBlank() }?.let(Uri::parse)
+                )
+            } ?: ChromaKey(),
             speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
