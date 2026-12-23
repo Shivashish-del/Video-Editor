@@ -42,6 +42,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -135,7 +136,9 @@ internal data class EditorSnapshot(
     val stickerScale: Float,
     val stickerRotation: Float,
     val effectKeyframes: List<EffectKeyframe>,
-    val canvasRatio: CanvasRatio = CanvasRatio.Source
+    val canvasRatio: CanvasRatio = CanvasRatio.Source,
+    val blurAmount: Float = 0f,
+    val vignetteAmount: Float = 0f
 )
 
 @Composable
@@ -192,6 +195,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var exportResolution by remember { mutableIntStateOf(1080) }
     var canvasRatio by remember { mutableStateOf(CanvasRatio.Source) }
     var sourceAspect by remember { mutableFloatStateOf(9f / 16f) }
+    var blurAmount by remember { mutableFloatStateOf(0f) }
+    var vignetteAmount by remember { mutableFloatStateOf(0f) }
     var showExport by remember { mutableStateOf(false) }
     var savedExport by remember { mutableStateOf<Uri?>(null) }
     var exportError by remember { mutableStateOf<String?>(null) }
@@ -221,7 +226,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -303,6 +308,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
         canvasRatio = snapshot.canvasRatio
+        blurAmount = snapshot.blurAmount
+        vignetteAmount = snapshot.vignetteAmount
         rotationDegrees = snapshot.rotationDegrees
         removeOriginalAudio = snapshot.removeOriginalAudio
         filterPreset = snapshot.filterPreset
@@ -502,6 +509,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 effects.add(Presentation.createForAspectRatio(aspect, Presentation.LAYOUT_SCALE_TO_FIT))
             }
             effects.add(Presentation.createForHeight(exportResolution))
+            if (blurAmount > 0f) effects.add(androidx.media3.effect.GaussianBlur(blurAmount * 18f + 0.5f))
             fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
             when (filterPreset) {
                 "B&W" -> effects.add(RgbFilter.createGrayscaleFilter())
@@ -531,6 +539,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
                     }
                 } catch (_: Exception) { }
+            }
+            if (vignetteAmount > 0f) {
+                val bitmap = vignetteBitmap(vignetteAmount)
+                val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(0f, 0f).setScale(1f, 1f).build()
+                visualOverlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings))
             }
             if (overlayText.isNotBlank()) {
                 val text = SpannableString(overlayText)
@@ -755,10 +769,25 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeClip != null) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             if (!fullScreenPreview) {
-                                AndroidView(
+                            AndroidView(
                                     factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
-                                    modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    if (android.os.Build.VERSION.SDK_INT >= 31 && blurAmount > 0f) {
+                                        renderEffect = android.graphics.RenderEffect.createBlurEffect(
+                                            blurAmount * 14f, blurAmount * 14f, android.graphics.Shader.TileMode.CLAMP
+                                        ).asComposeRenderEffect()
+                                    }
+                                }
                                 )
+                            if (vignetteAmount > 0f) {
+                                Box(Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.radialGradient(
+                                        0f to Color.Transparent,
+                                        (0.45f + (1f - vignetteAmount) * 0.35f) to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = vignetteAmount * 0.88f)
+                                    )
+                                ))
+                            }
                             }
                             stickerUris.forEachIndexed { layerIndex, stickerUri ->
                                 val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
@@ -1088,6 +1117,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     else -> emptyMap()
                 })
                 when (activeTool) {
+                    "Filters" -> {
+                        Text("Visual effects", style = MaterialTheme.typography.titleMedium)
+                        Text("Blur and vignette are applied to preview and export.", style = MaterialTheme.typography.bodySmall)
+                        Text("Blur · ${(blurAmount * 100).toInt()}%")
+                        Slider(value = blurAmount, onValueChange = { blurAmount = it }, onValueChangeFinished = { rememberEdit() })
+                        Text("Vignette · ${(vignetteAmount * 100).toInt()}%")
+                        Slider(value = vignetteAmount, onValueChange = { vignetteAmount = it }, onValueChangeFinished = { rememberEdit() })
+                        OutlinedButton(onClick = { rememberEdit(); blurAmount = 0f; vignetteAmount = 0f }) { Text("Reset effects") }
+                    }
                     "Canvas", "Aspect Ratio" -> {
                         Text("Canvas ratio", style = MaterialTheme.typography.titleMedium)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
