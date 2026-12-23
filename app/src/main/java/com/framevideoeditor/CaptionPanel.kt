@@ -1,0 +1,105 @@
+package com.framevideoeditor
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.roundToLong
+
+internal data class CaptionCue(val id: String, val text: String, val startMs: Long, val endMs: Long)
+
+internal fun List<CaptionCue>.visibleIn(startMs: Long, endMs: Long): List<CaptionCue> =
+    filter { it.startMs < endMs && it.endMs > startMs }.sortedBy { it.startMs }
+
+@Composable
+internal fun CaptionPanel(
+    cues: List<CaptionCue>,
+    startMs: Long,
+    endMs: Long,
+    playheadMs: Long,
+    onSeek: (Long) -> Unit,
+    onSave: (CaptionCue) -> Unit,
+    onDelete: (CaptionCue) -> Unit
+) {
+    var editing by remember { mutableStateOf<CaptionCue?>(null) }
+    val visible = cues.visibleIn(startMs, endMs)
+    Text("Captions", style = MaterialTheme.typography.titleMedium)
+    Text("Set when each caption appears in this clip.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = endMs > startMs, onClick = {
+        val start = playheadMs.coerceIn(startMs, endMs - 1)
+        editing = CaptionCue(UUID.randomUUID().toString(), "", start, (start + 2_000).coerceAtMost(endMs))
+    }) {
+        Icon(Icons.Default.Add, null)
+        Spacer(Modifier.width(6.dp))
+        Text("Add caption")
+    }
+    visible.forEach { cue ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onSeek(cue.startMs.coerceAtLeast(startMs)) }, modifier = Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(cue.text, maxLines = 2)
+                    Text("${seconds((cue.startMs - startMs).coerceAtLeast(0))}–${seconds((cue.endMs - startMs).coerceAtMost(endMs - startMs))} s",
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            IconButton(onClick = { editing = cue }) { Icon(Icons.Default.Edit, "Edit caption") }
+            IconButton(onClick = { onDelete(cue) }) { Icon(Icons.Default.Delete, "Delete caption") }
+        }
+    }
+    editing?.let { cue ->
+        key(cue.id) {
+            var text by remember { mutableStateOf(cue.text) }
+            var start by remember { mutableStateOf(seconds((cue.startMs - startMs).coerceAtLeast(0))) }
+            var end by remember { mutableStateOf(seconds((cue.endMs - startMs).coerceAtMost(endMs - startMs))) }
+            val from = parseMillis(start)
+            val to = parseMillis(end)
+            val valid = from != null && to != null && from in 0 until to && to <= endMs - startMs
+            val overlaps = valid && cues.any { it.id != cue.id && it.startMs < startMs + to!! && it.endMs > startMs + from!! }
+            AlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text(if (cue.text.isEmpty()) "Add caption" else "Edit caption") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(text, { if (it.length <= 120) text = it }, label = { Text("Caption text") }, maxLines = 3)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(start, { start = it }, Modifier.weight(1f), label = { Text("Start (s)") },
+                                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            OutlinedTextField(end, { end = it }, Modifier.weight(1f), label = { Text("End (s)") },
+                                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                        }
+                        val error = when {
+                            !valid -> "Choose a range inside the ${seconds(endMs - startMs)} s clip."
+                            overlaps -> "This range overlaps another caption."
+                            else -> null
+                        }
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = valid && !overlaps && text.isNotBlank(), onClick = {
+                        onSave(cue.copy(text = text.trim(), startMs = startMs + requireNotNull(from), endMs = startMs + requireNotNull(to)))
+                        editing = null
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } }
+            )
+        }
+    }
+}
+
+private fun seconds(ms: Long) = String.format(Locale.ROOT, "%.3f", ms / 1000.0).trimEnd('0').trimEnd('.')
+
+private fun parseMillis(text: String): Long? =
+    text.trim().replace(',', '.').toDoubleOrNull()
+        ?.takeIf { it.isFinite() && it >= 0 && it < Long.MAX_VALUE / 1000.0 }
+        ?.let { (it * 1000.0).roundToLong() }
