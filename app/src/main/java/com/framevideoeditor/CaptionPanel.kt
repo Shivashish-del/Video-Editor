@@ -3,7 +3,6 @@ package com.framevideoeditor
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
@@ -27,11 +26,22 @@ internal fun CaptionPanel(
     startMs: Long,
     endMs: Long,
     playheadMs: Long,
+    addRequested: Boolean,
+    onAddHandled: () -> Unit,
     onSeek: (Long) -> Unit,
     onSave: (CaptionCue) -> Unit,
     onDelete: (CaptionCue) -> Unit
 ) {
     var editing by remember { mutableStateOf<CaptionCue?>(null) }
+    LaunchedEffect(addRequested) {
+        if (addRequested) {
+            if (endMs > startMs) {
+                val start = playheadMs.coerceIn(startMs, endMs - 1)
+                editing = CaptionCue(UUID.randomUUID().toString(), "", start, (start + 2_000).coerceAtMost(endMs))
+            }
+            onAddHandled()
+        }
+    }
     val visible = remember(cues, startMs, endMs) { cues.visibleIn(startMs, endMs) }
     val pageSize = 12
     val lastPage = (visible.size - 1).coerceAtLeast(0) / pageSize
@@ -40,14 +50,6 @@ internal fun CaptionPanel(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Clip captions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         Text("${visible.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-    }
-    OutlinedButton(enabled = endMs > startMs, onClick = {
-        val start = playheadMs.coerceIn(startMs, endMs - 1)
-        editing = CaptionCue(UUID.randomUUID().toString(), "", start, (start + 2_000).coerceAtMost(endMs))
-    }) {
-        Icon(Icons.Default.Add, null)
-        Spacer(Modifier.width(6.dp))
-        Text("Add caption")
     }
     if (lastPage > 0) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

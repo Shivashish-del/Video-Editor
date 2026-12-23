@@ -1,39 +1,61 @@
 package com.framevideoeditor
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-private val options = mapOf(
-    "Edit" to listOf("Split", "Trim", "Speed", "Volume", "Animations", "Delete", "Freeze", "Reverse", "Rotate", "Mirror", "Crop", "Replace", "Duplicate", "Mask", "Chroma key", "Stabilize", "Opacity", "Blend", "Beautify", "Cutout", "Voice changer", "Noise reduction"),
-    "Audio" to listOf("Sounds library", "Extracted audio", "Voiceover", "Sound effects", "Fade in", "Fade out", "Beat detection", "Volume", "Speed"),
-    "Text" to listOf("Add text", "Auto captions", "Text to speech", "Lyrics", "Stickers", "Fonts", "Styles", "Colors", "Stroke", "Shadow", "Background", "Spacing", "Alignment", "Text animations", "Templates"),
-    "Overlay" to listOf("Add image", "Image layers"),
-    "Filters" to listOf("Color filters", "Blur", "Vignette"),
-    "Canvas" to listOf("Color", "Blur", "Image canvas"),
-    "Background" to listOf("Color", "Blur", "Image canvas"),
-    "Voiceover" to listOf("Record", "Import audio"),
-    "Motion" to listOf("Keyframes", "Blend modes", "Blur", "Glow", "Shadow", "Vignette", "Glitch", "RGB split", "Mosaic", "Speed ramps", "Effect packs")
+internal data class EditorTool(
+    val label: String,
+    val icon: ImageVector,
+    val selected: Boolean = false,
+    val onClick: () -> Unit
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ColumnScope.ToolOptions(tool: String, actions: Map<String, () -> Unit>) {
-    val labels = options[tool] ?: return
-    Text(tool, style = MaterialTheme.typography.titleMedium)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        labels.forEach { label ->
-            val action = actions[label]
-            SuggestionChip(
-                onClick = { action?.invoke() },
-                enabled = action != null,
-                label = { Text(label) }
-            )
+internal fun EditorToolbar(group: String, tools: List<EditorTool>, onBack: (() -> Unit)?) {
+    val mainScroll = rememberScrollState()
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "All editing tools")
         }
-    }
-    if (labels.any { it !in actions }) {
-        Text("Dimmed tools are unavailable.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        key(group) {
+            val scroll = if (onBack == null) mainScroll else rememberScrollState()
+            Row(
+                Modifier.weight(1f).horizontalScroll(scroll).padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                tools.forEach { tool ->
+                    val colors = MaterialTheme.colorScheme
+                    Surface(
+                        onClick = tool.onClick,
+                        color = if (tool.selected) colors.primary.copy(alpha = 0.14f) else colors.surface,
+                        contentColor = if (tool.selected) colors.primary else colors.onSurface,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Column(
+                            Modifier.widthIn(min = 60.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(tool.icon, null, modifier = Modifier.size(20.dp))
+                            Text(tool.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
