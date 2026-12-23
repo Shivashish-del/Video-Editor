@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
+internal val exportResolutions = listOf(360, 480, 720, 1080, 1440, 2160)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ExportScreen(
@@ -69,7 +71,7 @@ internal fun ExportScreen(
                     Text("Export settings", style = MaterialTheme.typography.headlineSmall)
                     Text("Resolution")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(480, 720, 1080, 1440, 2160).forEach { value ->
+                        exportResolutions.forEach { value ->
                             FilterChip(selected = height == value, onClick = { height = value },
                                 label = { Text(if (value == 2160) "4K" else "${value}p") })
                         }

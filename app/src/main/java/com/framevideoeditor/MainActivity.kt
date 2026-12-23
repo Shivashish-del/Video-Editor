@@ -23,7 +23,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import androidx.compose.foundation.horizontalScroll
@@ -163,15 +162,7 @@ internal data class EditorSnapshot(
 
 @Composable
 private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
-    val thumbnail = remember(clip.uri) {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(context, clip.uri)
-            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.asImageBitmap()
-        } catch (_: Exception) { null }
-        finally { try { retriever.release() } catch (_: Exception) { } }
-    }
+    val thumbnail = rememberClipFrame(clip.uri, clip.startMs)
     Surface(onClick = onClick, modifier = Modifier.width(136.dp).height(66.dp),
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
         shape = RoundedCornerShape(6.dp),
@@ -743,9 +734,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var joinIndex by remember { mutableIntStateOf(0) }
     var selectedEffect by remember { mutableStateOf(FinishEffect.Glow) }
     var colorControl by remember { mutableStateOf("Brightness") }
-    var motionPortion by remember { mutableFloatStateOf(0.3f) }
-    var motionStrength by remember { mutableFloatStateOf(0.8f) }
-    var motionEasing by remember { mutableStateOf<MotionEasing?>(null) }
     var addCaptionRequested by remember { mutableStateOf(false) }
     fun effectStrength(effect: FinishEffect): Float = when (effect) {
         FinishEffect.Blur -> blurAmount
@@ -838,8 +826,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     var fullScreenPreview by remember { mutableStateOf(false) }
-    var draggingClipIndex by remember { mutableIntStateOf(-1) }
-    var timelineDragOffset by remember { mutableFloatStateOf(0f) }
+    var showResolution by remember { mutableStateOf(false) }
     val toolGroup = when (activeTool) {
         "Trim" -> "Edit"
         "Text keys" -> "Text"
@@ -879,7 +866,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     } else loadClip(selected.coerceAtMost(clips.lastIndex))
                 }
             }
-        )
+        ) + buildList {
+            if (selected > 0) add(EditorTool("Move earlier", Icons.Default.ChevronLeft) { moveClip(selected, selected - 1) })
+            if (selected < clips.lastIndex) add(EditorTool("Move later", Icons.Default.ChevronRight) { moveClip(selected, selected + 1) })
+        }
         "Audio" -> buildList {
             add(EditorTool(if (musicUri == null) "Add audio" else "Change audio", Icons.Default.LibraryMusic) { musicPicker.launch(arrayOf("audio/*")) })
             add(EditorTool(if (removeOriginalAudio) "Unmute clip" else "Mute clip", Icons.Default.VolumeOff, removeOriginalAudio) {
@@ -894,9 +884,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         "Text" -> listOf(
             EditorTool("Add text", Icons.Default.TextFields, activeTool == "Text") { activeTool = "Text" },
             EditorTool("Keyframes", Icons.Default.Key, activeTool == "Text keys") { activeTool = "Text keys" },
-            EditorTool("Motion", Icons.Default.AutoAwesome) { activeTool = "Motion" },
             EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" }
-        )
+        ) + if (overlayText.isBlank()) emptyList() else TextMotion.entries.map { preset ->
+            EditorTool(preset.label, Icons.Default.AutoAwesome) {
+                applyTextMotion(preset, 0.3f, 0.8f, effectKeyframes.firstOrNull()?.easing ?: MotionEasing.Linear)
+                positionMs = startMs
+                player.seekTo(startMs)
+                player.play()
+            }
+        }
         "Stickers" -> listOf(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" }) +
             stickerUris.indices.map { index ->
                 EditorTool("Image ${index + 1}", Icons.Default.Image, index == selectedStickerIndex) {
@@ -911,11 +907,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 else add(EditorTool("Auto subtitles", Icons.Default.AutoAwesome) { requestSubtitles() })
             }
         }
-        "Filters" -> VideoFilter.entries.map { preset ->
-            EditorTool(preset.label, Icons.Default.Filter, filterPreset == preset.label) {
-                if (filterPreset != preset.label) { rememberEdit(); filterPreset = preset.label }
-            }
-        }
+        "Filters" -> listOf(
+            EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" },
+            EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
+        )
         "Effects" -> FinishEffect.entries.map { effect ->
             EditorTool(effect.label, Icons.Default.AutoAwesome, selectedEffect == effect) {
                 selectedEffect = effect
@@ -943,17 +938,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             val selectedJoin = clips.getOrNull(joinIndex.coerceAtMost(clips.lastIndex - 1))?.join
             EditorTool(transition.label, Icons.Default.SwapHoriz, selectedJoin?.type == transition) { changeJoinType(transition) }
         }
-        "Motion" -> if (overlayText.isBlank()) listOf(EditorTool("Add text", Icons.Default.TextFields) { activeTool = "Text" })
-            else TextMotion.entries.map { preset ->
-                EditorTool(preset.label, Icons.Default.AutoAwesome) {
-                    applyTextMotion(preset, motionPortion, motionStrength, motionEasing ?: effectKeyframes.firstOrNull()?.easing ?: MotionEasing.Linear)
-                    if (endMs > startMs) {
-                        positionMs = startMs
-                        player.seekTo(startMs)
-                        player.play()
-                    }
-                }
-            } + EditorTool("Keyframes", Icons.Default.Key) { activeTool = "Text keys" }
         "3D/Null" -> listOf(EditorTool(if (nullCreated) "Remove null" else "Create null", Icons.Default.Layers, nullCreated) {
             rememberEdit()
             nullCreated = !nullCreated
@@ -975,7 +959,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     joinIndex = selected.coerceAtMost(clips.lastIndex - 1)
                     activeTool = "Transitions"
                 })
-                add(EditorTool("Motion", Icons.Default.AutoAwesome) { activeTool = "Motion" })
                 add(EditorTool("3D/Null", Icons.Default.Layers) { activeTool = "3D/Null" })
             }
         }
@@ -993,18 +976,23 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     IconButton(onClick = onBack, enabled = !exporting) {
                         Icon(Icons.Default.ArrowBack, "Back to projects")
                     }
-                    IconButton(onClick = { if (undoHistory.isNotEmpty()) { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) } }, enabled = undoHistory.isNotEmpty()) {
-                        Icon(Icons.Default.Undo, "Undo", tint = if (undoHistory.isNotEmpty()) Color.White else Color(0xFF555762))
-                    }
-                    IconButton(onClick = { if (redoHistory.isNotEmpty()) { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) } }, enabled = redoHistory.isNotEmpty()) {
-                        Icon(Icons.Default.Redo, "Redo", tint = if (redoHistory.isNotEmpty()) Color.White else Color(0xFF555762))
-                    }
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(project.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(canvasRatio.label, color = Color(0xFF8FA4A3), style = MaterialTheme.typography.labelSmall)
                     }
-                    IconButton(onClick = { if (activeClip != null) fullScreenPreview = true }, enabled = activeClip != null) {
-                        Icon(Icons.Default.Fullscreen, "Preview", tint = if (activeClip != null) Color.White else Color(0xFF555762))
+                    Box {
+                        TextButton(onClick = { showResolution = true }, enabled = activeClip != null && !exporting,
+                            contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text("${exportResolution}p", maxLines = 1)
+                        }
+                        DropdownMenu(expanded = showResolution, onDismissRequest = { showResolution = false }) {
+                            exportResolutions.forEach { height ->
+                                DropdownMenuItem(text = { Text("${height}p") }, onClick = {
+                                    if (height != exportResolution) { rememberEdit(); exportResolution = height }
+                                    showResolution = false
+                                })
+                            }
+                        }
                     }
                     Button(
                         onClick = { savedExport = null; exportError = null; showExport = true },
@@ -1120,11 +1108,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
 
             // Transport controls and current time.
             Row(
-                Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 16.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(formatTime(positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                Text(" / " + formatTime(durationMs), color = Color(0xFF858894), style = MaterialTheme.typography.labelMedium)
+                IconButton(onClick = { fullScreenPreview = !fullScreenPreview }, enabled = activeClip != null) {
+                    Icon(if (fullScreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Toggle fullscreen preview")
+                }
+                Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
                     if (previewError != null) {
@@ -1141,8 +1131,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (previewError != null) "Retry preview" else if (playing) "Pause" else "Play",
                         tint = Color.White, modifier = Modifier.size(34.dp))
                 }
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { activeTool = "Aspect Ratio" }) { Text(canvasRatio.label) }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty()) {
+                    Icon(Icons.Default.Undo, "Undo")
+                }
+                IconButton(onClick = { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) }, enabled = redoHistory.isNotEmpty()) {
+                    Icon(Icons.Default.Redo, "Redo")
+                }
             }
             previewError?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp),
@@ -1202,70 +1197,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                 }
                 if (clips.isEmpty()) {
-                    Text("＋  Add a video to begin", color = Color(0xFF9295A1), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        clips.forEachIndexed { index, clip ->
-                            Surface(
-                                onClick = { loadClip(index) },
-                                modifier = Modifier
-                                    .graphicsLayer { translationX = if (draggingClipIndex == index) timelineDragOffset else 0f }
-                                    .pointerInput(index, clips.size) {
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = {
-                                                draggingClipIndex = index
-                                                timelineDragOffset = 0f
-                                            },
-                                            onDragEnd = {
-                                                val step = (timelineDragOffset / (113.dp.toPx())).roundToInt()
-                                                timelineDragOffset = 0f
-                                                draggingClipIndex = -1
-                                                if (step != 0) moveClip(index, (index + step).coerceIn(clips.indices))
-                                            },
-                                            onDragCancel = {
-                                                timelineDragOffset = 0f
-                                                draggingClipIndex = -1
-                                            },
-                                            onDrag = { change, amount ->
-                                                change.consume()
-                                                timelineDragOffset += amount.x
-                                            }
-                                        )
-                                    },
-                                color = if (index == selected) Color(0xFF173B38) else Color(0xFF24262E),
-                                shape = RoundedCornerShape(5.dp),
-                                border = if (index == selected) androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF42E5CF)) else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343742))
-                            ) {
-                                Column(Modifier.width(116.dp).height(82.dp).padding(7.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Movie, null, tint = Color(0xFFB9BBC4), modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Text(formatTime(clip.length().takeIf { it > 0 } ?: 0L), color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                                        IconButton(onClick = { moveClip(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.ChevronLeft, "Move earlier", tint = Color.White, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(onClick = { moveClip(index, index + 1) }, enabled = index < clips.lastIndex, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.ChevronRight, "Move later", tint = Color.White, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(onClick = {
-                                            rememberEdit()
-                                            clips = clips.toMutableList().also { it.removeAt(index) }
-                                            if (clips.isEmpty()) { selected = 0; player.clearMediaItems() }
-                                            else loadClip(selected.coerceAtMost(clips.lastIndex))
-                                        }, modifier = Modifier.size(22.dp)) {
-                                            Icon(Icons.Default.Delete, "Delete clip", tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Text("Add a video to begin", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                 }
                 ProjectTimeline(
                     lengths = clips.map { it.length() },
@@ -1280,16 +1213,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 )
                 // Stacked editing tracks for video, text, overlays and audio.
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Tracks", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        if (clips.size >= 2) Text("Tap an arrow to edit a join", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall)
-                    }
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             clips.forEachIndexed { index, clip ->
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = { loadClip(index) })
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = {
+                                    if (index != selected) loadClip(index)
+                                    activeTool = "Edit"
+                                })
                                 if (index < clips.lastIndex) {
                                     FilledTonalIconButton(onClick = {
                                         joinIndex = index
@@ -1339,35 +1270,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("AUDIO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Surface(onClick = { activeTool = "Audio" }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
+                        Surface(onClick = {
+                            activeTool = "Audio"
+                            if (musicUri == null) musicPicker.launch(arrayOf("audio/*"))
+                        }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
                             Text(if (musicUri != null) "♫  Background music" else "+ Add audio", color = Color(0xFF9BE7B8), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 104.dp).padding(horizontal = 8.dp, vertical = 7.dp))
                         }
                     }
                 }
-                if (activeClip != null && durationMs > 0) {
-                    TimelineScrubber(
-                        durationMs = durationMs,
-                        positionMs = positionMs,
-                        range = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs),
-                        onPositionChange = { positionMs = it; player.seekTo(it) },
-                        onRangeChange = { saveClipRange(it.startMs, it.endMs) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                    )
-                }
-                Slider(
-                    value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
-                    onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                    enabled = activeClip != null && durationMs > 0,
-                    modifier = Modifier.padding(horizontal = 10.dp).height(28.dp),
-                    colors = SliderDefaults.colors(thumbColor = Color(0xFF35D8C4), activeTrackColor = Color(0xFF35D8C4))
-                )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(positionMs), color = Color(0xFF35D8C4), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    Text("TOTAL  ${formatTime(durationMs)}", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
-                }
             }
-
         }
         val controls: @Composable () -> Unit = {
             Column(
@@ -1378,7 +1289,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (activeTool) {
-                    "Filters" -> Text("Filter · ${filterPreset}", style = MaterialTheme.typography.titleMedium)
+                    "Filters" -> {
+                        Text("Filters", style = MaterialTheme.typography.titleMedium)
+                        FilterGallery(activeClip, videoLook.filter) { filter ->
+                            if (filter != videoLook.filter) { rememberEdit(); filterPreset = filter.label }
+                        }
+                    }
                     "Effects" -> {
                         var adjusting by remember(selectedEffect) { mutableStateOf(false) }
                         Text(selectedEffect.label, style = MaterialTheme.typography.titleMedium)
@@ -1467,29 +1383,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             loadClip(index, (left.endMs - half - 300).coerceAtLeast(left.startMs), autoplay = true)
                         }) { Text("Preview join") }
                     } else Text("Add a second clip to edit a transition.")
-                    "Motion" -> {
-                        val easing = motionEasing ?: effectKeyframes.firstOrNull()?.easing ?: MotionEasing.Linear
-                        Text("Text motion", style = MaterialTheme.typography.titleMedium)
-                        if (overlayText.isBlank()) {
-                            Text("Add text to preview a motion preset.", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            Text("Duration · ${(motionPortion * 100).toInt()}% of clip")
-                            Slider(value = motionPortion, onValueChange = { motionPortion = it }, valueRange = 0.05f..1f)
-                            Text("Strength · ${(motionStrength * 100).toInt()}%")
-                            Slider(value = motionStrength, onValueChange = { motionStrength = it })
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MotionEasing.entries.forEach { value ->
-                                    FilterChip(selected = easing == value, onClick = {
-                                        motionEasing = value
-                                        if (effectKeyframes.isNotEmpty()) {
-                                            rememberEdit()
-                                            effectKeyframes = effectKeyframes.map { it.copy(easing = value) }
-                                        }
-                                    }, label = { Text(value.label) })
-                                }
-                            }
-                        }
-                    }
                     "Text keys" -> {
                         Text("Text overlay · keyframe graph", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Add transform keyframes at the playhead. Position, scale and rotation interpolate in preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
@@ -1713,6 +1606,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     "Edit" -> Text("Choose a clip edit below.", style = MaterialTheme.typography.titleMedium)
                     "Trim" -> {
                         Text("Trim at the playhead", style = MaterialTheme.typography.titleMedium)
+                        if (activeClip != null && durationMs > 0) {
+                            TimelineScrubber(
+                                durationMs = durationMs,
+                                positionMs = positionMs,
+                                range = com.framevideoeditor.domain.TimelineRange(startMs, endMs.takeIf { it > startMs } ?: durationMs),
+                                onPositionChange = { positionMs = it; player.seekTo(it) },
+                                onRangeChange = { saveClipRange(it.startMs, it.endMs) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { saveClipRange(positionMs, endMs.takeIf { it > positionMs } ?: durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set start") }
                             OutlinedButton(onClick = { saveClipRange(startMs, positionMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Set end") }
@@ -1734,7 +1637,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     if (activeTool != "Media") {
-                        if (durationMs > 0 && activeClip != null) {
+                        if (durationMs > 0 && activeClip != null && activeTool != "Trim" && activeTool != "Filters") {
                             Slider(
                                 value = positionMs.coerceIn(0, durationMs).toFloat(),
                                 onValueChange = { positionMs = it.toLong(); player.seekTo(positionMs) },
@@ -1744,7 +1647,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                         controls()
                     }
-                    timeline()
+                    if (activeTool != "Filters") timeline()
                 }
             }
         }
@@ -1759,7 +1662,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    if (!fullScreenPreview) preview((availableHeight * 0.35f).coerceIn(80.dp, 220.dp))
+                    if (!fullScreenPreview) preview((availableHeight * 0.49f).coerceIn(80.dp, 360.dp))
                     Box(Modifier.weight(1f).fillMaxWidth()) { editingArea() }
                 }
             }

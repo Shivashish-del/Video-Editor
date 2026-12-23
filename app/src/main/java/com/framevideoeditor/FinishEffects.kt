@@ -19,8 +19,17 @@ internal enum class FinishEffect(val label: String, val description: String) {
     Mosaic("Mosaic", "Group pixels into square blocks.")
 }
 
-internal enum class VideoFilter(val label: String, val shaderIndex: Int) {
-    None("None", 0), BlackAndWhite("B&W", 1), Sepia("Sepia", 2), Negative("Negative", 3);
+internal enum class VideoFilter(
+    val label: String, val red: FloatArray, val green: FloatArray, val blue: FloatArray
+) {
+    None("Original", floatArrayOf(1f, 0f, 0f, 0f), floatArrayOf(0f, 1f, 0f, 0f), floatArrayOf(0f, 0f, 1f, 0f)),
+    Amber("Amber", floatArrayOf(1.12f, 0f, 0f, .035f), floatArrayOf(0f, 1.02f, 0f, .015f), floatArrayOf(0f, 0f, .82f, 0f)),
+    Frost("Frost", floatArrayOf(.89f, 0f, 0f, .01f), floatArrayOf(0f, 1.02f, 0f, .015f), floatArrayOf(0f, 0f, 1.14f, .025f)),
+    Punch("Punch", floatArrayOf(1.25f, -.12f, -.03f, -.04f), floatArrayOf(-.04f, 1.18f, -.04f, -.04f), floatArrayOf(-.04f, -.13f, 1.27f, -.04f)),
+    SoftFilm("Soft Film", floatArrayOf(.85f, .08f, .02f, .055f), floatArrayOf(.06f, .82f, .02f, .045f), floatArrayOf(.06f, .09f, .77f, .04f)),
+    BlackAndWhite("B&W", floatArrayOf(.213f, .715f, .072f, 0f), floatArrayOf(.213f, .715f, .072f, 0f), floatArrayOf(.213f, .715f, .072f, 0f)),
+    Sepia("Sepia", floatArrayOf(.393f, .769f, .189f, 0f), floatArrayOf(.349f, .686f, .168f, 0f), floatArrayOf(.272f, .534f, .131f, 0f)),
+    Negative("Negative", floatArrayOf(-1f, 0f, 0f, 1f), floatArrayOf(0f, -1f, 0f, 1f), floatArrayOf(0f, 0f, -1f, 1f));
 
     companion object {
         fun fromLabel(label: String) = entries.firstOrNull { it.label == label } ?: None
@@ -61,7 +70,9 @@ uniform float uMosaic;
 uniform float uBlur;
 uniform float uVignette;
 uniform vec3 uAdjust;
-uniform int uFilter;
+uniform vec4 uFilterR;
+uniform vec4 uFilterG;
+uniform vec4 uFilterB;
 uniform vec3 uLuma;
 varying vec2 vTexCoord;
 
@@ -111,16 +122,8 @@ void main() {
     }
     color.rgb = mix(vec3(dot(color.rgb, uLuma)), color.rgb, uAdjust.z);
     color.rgb = max(vec3(0.0), (color.rgb - 0.5) * uAdjust.y + 0.5 + uAdjust.x);
-    if (uFilter == 1) {
-        color.rgb = vec3(dot(color.rgb, uLuma));
-    } else if (uFilter == 2) {
-        vec3 rgb = color.rgb;
-        color.rgb = vec3(dot(rgb, vec3(0.393, 0.769, 0.189)),
-                         dot(rgb, vec3(0.349, 0.686, 0.168)),
-                         dot(rgb, vec3(0.272, 0.534, 0.131)));
-    } else if (uFilter == 3) {
-        color.rgb = max(vec3(0.0), 1.0 - color.rgb);
-    }
+    vec4 rgb = vec4(color.rgb, 1.0);
+    color.rgb = max(vec3(0.0), vec3(dot(rgb, uFilterR), dot(rgb, uFilterG), dot(rgb, uFilterB)));
     if (uVignette > 0.0) {
         float distanceFromCenter = length((vTexCoord - 0.5) * 1.4142);
         color.rgb *= 1.0 - 0.9 * uVignette * smoothstep(0.28, 1.0, distanceFromCenter);
@@ -168,7 +171,9 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
                 program.setFloatUniform("uBlur", current.blur)
                 program.setFloatUniform("uVignette", current.vignette)
                 program.setFloatsUniform("uAdjust", floatArrayOf(current.brightness * 0.5f, current.contrast, current.saturation))
-                program.setIntUniform("uFilter", current.filter.shaderIndex)
+                program.setFloatsUniform("uFilterR", current.filter.red)
+                program.setFloatsUniform("uFilterG", current.filter.green)
+                program.setFloatsUniform("uFilterB", current.filter.blue)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GlUtil.checkGlError()
