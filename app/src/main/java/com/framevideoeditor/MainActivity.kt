@@ -1361,6 +1361,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     var fullScreenPreview by remember { mutableStateOf(false) }
+    var scopesEnabled by remember { mutableStateOf(false) }
+    var scopeSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
+    val showScopes = activeTool == "Adjust" && scopesEnabled && !fullScreenPreview && activeClip != null
     var showResolution by remember { mutableStateOf(false) }
     val toolGroup = when (activeTool) {
         "Trim" -> "Edit"
@@ -1561,6 +1564,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         } + EditorTool("Speed", Icons.Default.Speed) { activeTool = "Speed" }
         "Adjust" -> listOf(
             EditorTool("Color", Icons.Default.Tune, activeTool == "Adjust") { activeTool = "Adjust" },
+            EditorTool("Scopes", Icons.Default.ShowChart, showScopes) {
+                scopesEnabled = !showScopes
+                activeTool = "Adjust"
+            },
             EditorTool("Speed", Icons.Default.Speed, activeTool == "Speed") { activeTool = "Speed" },
             EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" }
         )
@@ -1664,10 +1671,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     ) { padding ->
         val preview: @Composable (Dp) -> Unit = { height ->
-            Box(
+            Row(
                 Modifier.fillMaxWidth().height(height).background(Color(0xFF08090D)),
-                contentAlignment = Alignment.Center
+                verticalAlignment = Alignment.CenterVertically
             ) {
+              Box(Modifier.weight(if (showScopes) .43f else 1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.heightIn(max = (height - 16.dp).coerceAtLeast(48.dp))
                         .aspectRatio(canvasRatio.aspect ?: sourceAspect, matchHeightConstraintsFirst = true)
@@ -1678,9 +1686,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeClip != null) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             AndroidView(
-                                factory = { PlayerView(it).apply { setPlayer(previewPlayer); useController = false } },
+                                factory = {
+                                    PlayerView(it).apply {
+                                        setPlayer(previewPlayer)
+                                        useController = false
+                                        scopeSurface = videoSurfaceView as? android.view.SurfaceView
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize(),
-                                onRelease = { it.player = null }
+                                onRelease = {
+                                    if (scopeSurface === it.videoSurfaceView) scopeSurface = null
+                                    it.player = null
+                                }
                             )
                             if (!fullScreenPreview && (activeTool == "Transform" || activeTool == "Advanced transform")) {
                                 val transform = clipTransform.at(clipCurves, positionMs)
@@ -1821,6 +1838,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     }
                 }
+              }
+              if (showScopes) {
+                ColorScopes(scopeSurface, Modifier.weight(.57f).fillMaxHeight().padding(horizontal = 5.dp, vertical = 5.dp))
+              }
             }
 
             // Transport controls and current time.
