@@ -97,7 +97,8 @@ internal data class Clip(
     val volume: Float = 1f,
     val musicGain: Float? = null,
     val chroma: ChromaKey = ChromaKey(),
-    val backgroundRemoval: BackgroundRemoval = BackgroundRemoval()
+    val backgroundRemoval: BackgroundRemoval = BackgroundRemoval(),
+    val mask: ClipMask = ClipMask()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -360,6 +361,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val clipLook = activeClip?.look ?: projectLook
     val clipChroma = activeClip?.chroma ?: ChromaKey()
     val clipRemoval = activeClip?.backgroundRemoval ?: BackgroundRemoval()
+    val clipMask = activeClip?.mask ?: ClipMask()
     val clipCurves = activeClip?.curves.orEmpty()
     val videoLook = clipLook.at(clipCurves, positionMs)
     val clipTransform = activeClip?.transform ?: VideoTransform()
@@ -380,10 +382,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         previewFinish.lookAt = { timeUs -> clipLook.at(clipCurves, timeUs / 1_000L) }
         previewFinish.keyAt = { timeUs -> clipChroma.at(clipCurves, timeUs / 1_000L) }
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
+        previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
         previewFinish.maskSource = activeClip?.uri?.toString().orEmpty()
         previewTransform.transformAt = { timeUs -> clipTransform.at(clipCurves, timeUs / 1_000L) }
     }
-    val previewEdit = rememberUpdatedState(listOf(clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval))
+    val previewEdit = rememberUpdatedState(listOf(clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
@@ -664,11 +667,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
             effects.add(Presentation.createForHeight(exportResolution))
             val baseLook = clip.look ?: projectLook
-            if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled) {
+            if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled || clip.mask.enabled) {
                 effects.add(FinishEffects(baseLook).apply {
                     lookAt = { timeUs -> baseLook.at(exportCurves, timeUs / 1_000L) }
                     keyAt = { timeUs -> clip.chroma.at(exportCurves, timeUs / 1_000L) }
                     removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, timeUs / 1_000L) }
+                    clipMaskAt = { timeUs -> clip.mask.at(exportCurves, timeUs / 1_000L) }
                 })
             }
             fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
@@ -802,6 +806,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var activeTool by remember { mutableStateOf("Media") }
     var joinIndex by remember { mutableIntStateOf(0) }
     var selectedEffect by remember { mutableStateOf<FinishEffect?>(null) }
+    var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
     var colorControl by remember { mutableStateOf(EditChannel.Brightness) }
     var nullControl by remember { mutableStateOf("Move") }
     var linkClips by remember { mutableStateOf(false) }
@@ -826,6 +831,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 clip.copy(backgroundRemoval = removal, chroma =
                     if (removal.enabled) clip.chroma.copy(enabled = false) else clip.chroma)
             } else clip
+        }
+    }
+    fun updateMask(change: (ClipMask) -> ClipMask) {
+        clips = clips.mapIndexed { index, clip ->
+            if (linkClips || index == selected) clip.copy(mask = change(clip.mask)) else clip
         }
     }
     val backdropPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -910,7 +920,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.KeySoftness -> clip?.chroma?.softness ?: channel.neutral
             EditChannel.CutoutAmount -> clip?.backgroundRemoval?.amount ?: channel.neutral
             EditChannel.CutoutFeather -> clip?.backgroundRemoval?.feather ?: channel.neutral
-            else -> if (channel.videoTransform) (clip?.transform ?: VideoTransform()).value(channel) else (clip?.look ?: projectLook).value(channel)
+            else -> when {
+                channel.mask -> (clip?.mask ?: ClipMask()).value(channel)
+                channel.videoTransform -> (clip?.transform ?: VideoTransform()).value(channel)
+                else -> (clip?.look ?: projectLook).value(channel)
+            }
         }
     }
     fun channelValue(channel: EditChannel): Float = when (channel) {
@@ -963,8 +977,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.KeySoftness -> updateChroma { it.copy(softness = value) }
             EditChannel.CutoutAmount -> updateRemoval { it.copy(amount = value) }
             EditChannel.CutoutFeather -> updateRemoval { it.copy(feather = value) }
-            else -> if (channel.videoTransform) updateVideoTransform { it.withValue(channel, value) }
-                else changeLook { it.withValue(channel, value) }
+            else -> when {
+                channel.mask -> updateMask { it.withValue(channel, value) }
+                channel.videoTransform -> updateVideoTransform { it.withValue(channel, value) }
+                else -> changeLook { it.withValue(channel, value) }
+            }
         }
     }
     fun toggleChannelKey(channel: EditChannel) {
@@ -990,7 +1007,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val keyed = points.any { it.timeMs == positionMs.coerceIn(startMs, endMs.coerceAtLeast(startMs)) }
         val display = when (channel) {
             EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.TextRotation, EditChannel.LayerRotation,
-            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation -> "${value.roundToInt()}°"
+            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation -> "${value.roundToInt()}°"
             EditChannel.Filter -> VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)].label
             EditChannel.Mirror -> if (value >= .5f) "On" else "Off"
             EditChannel.Brightness, EditChannel.Contrast, EditChannel.Saturation -> "${((value - channel.neutral) * 100).roundToInt()}%"
@@ -1128,6 +1145,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (nullCreated) put("Null", EditChannel.entries.filter { it in EditChannel.NullX..EditChannel.NullRotation })
         if (clipChroma.enabled) put("Chroma", EditChannel.entries.filter { it.chroma })
         if (clipRemoval.enabled) put("Cutout", EditChannel.entries.filter { it.cutout })
+        if (clipMask.enabled) put("Mask", EditChannel.entries.filter { it.mask })
     }
     val selectedGraphGroup = keyframeGroup.takeIf { it in graphGroups } ?: "Video"
     val graphChannels = graphGroups.getValue(selectedGraphGroup)
@@ -1226,6 +1244,19 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 })
             }
         }
+        "Mask" -> buildList {
+            if (clipMask.enabled) {
+                add(EditorTool("Invert", Icons.Default.InvertColors, clipMask.inverted) {
+                    rememberEdit()
+                    updateMask { it.copy(inverted = !clipMask.inverted) }
+                })
+                add(EditorTool("Turn off", Icons.Default.Close) {
+                    rememberEdit()
+                    updateMask { it.copy(shape = MaskShape.None) }
+                })
+            }
+            add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
+        }
         "Chroma Key" -> buildList {
             add(EditorTool(if (clipChroma.enabled) "Disable key" else "Enable key", Icons.Default.Colorize, clipChroma.enabled) {
                 rememberEdit()
@@ -1302,6 +1333,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
                 add(EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" })
                 add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
+                add(EditorTool("Mask", Icons.Default.Crop, clipMask.enabled) { activeTool = "Mask" })
                 add(EditorTool("Keyframes", Icons.Default.Diamond) { activeTool = "Keyframes" })
                 add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
                 add(EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" })
@@ -1682,7 +1714,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
             }
         }
-        val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover")
+        val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
         val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Keyframes")
         val controls: @Composable () -> Unit = {
             Column(
@@ -1714,6 +1746,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     "Effects" -> {
                         Text("Effects", style = MaterialTheme.typography.titleMedium)
+                        selectedEffect?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
                         ControlTiles(FinishEffect.entries.map { effect ->
                             val icon = when (effect) {
                                 FinishEffect.Blur -> Icons.Default.BlurOn
@@ -1728,6 +1761,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 FinishEffect.Neon -> Icons.Default.Bolt
                                 FinishEffect.Scanlines -> Icons.Default.ViewStream
                                 FinishEffect.Matte -> Icons.Default.Tonality
+                                FinishEffect.Sharpen -> Icons.Default.Details
+                                FinishEffect.Halftone -> Icons.Default.Texture
+                                FinishEffect.Thermal -> Icons.Default.Whatshot
                             }
                             val strength = effectStrength(effect)
                             ControlTile(effect.label, icon, if (strength > 0f) "${(strength * 100).roundToInt()}%" else null,
@@ -1739,7 +1775,30 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 }
                             }
                         })
-                        selectedEffect?.let { AnimatedValue(EditChannel.valueOf(it.name), "Strength") }
+                    }
+                    "Mask" -> {
+                        Text("Mask", style = MaterialTheme.typography.titleMedium)
+                        ControlTiles(MaskShape.entries.filter { it != MaskShape.None }.map { shape ->
+                            val icon = when (shape) {
+                                MaskShape.Oval -> Icons.Default.Circle
+                                MaskShape.Diamond -> Icons.Default.Diamond
+                                else -> Icons.Default.CropLandscape
+                            }
+                            ControlTile(shape.label, icon, selected = shape == clipMask.shape) {
+                                if (shape != clipMask.shape) {
+                                    rememberEdit()
+                                    updateMask { it.copy(shape = shape) }
+                                }
+                            }
+                        })
+                        if (clipMask.enabled) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                EditChannel.entries.filter { it.mask }.forEach { channel ->
+                                    FilterChip(maskControl == channel, { maskControl = channel }, label = { Text(channel.label.removePrefix("Mask ")) })
+                                }
+                            }
+                            key(maskControl) { AnimatedValue(maskControl) }
+                        } else Text("Choose a shape to keep part of the clip visible.", style = MaterialTheme.typography.bodySmall)
                     }
                     "Chroma Key" -> {
                         Text("Chroma Key", style = MaterialTheme.typography.titleMedium)

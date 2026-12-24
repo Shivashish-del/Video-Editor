@@ -111,4 +111,33 @@ class EditorAnimationTest {
         assertEquals(1f, BackgroundRemoval().at(curves, 500).amount, .001f)
         assertEquals(.4f, VideoLook().at(curves, 500).strengths.getValue(FinishEffect.Neon), .001f)
     }
+
+    @Test fun maskCurvesAnimatePositionAndKeepShapeAndInversion() {
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.MaskX, 1_000, .8f, 0, 0f)
+            .withKey(EditChannel.Thermal, 1_000, 1f, 0, 0f)
+        val mask = ClipMask(shape = MaskShape.Diamond, inverted = true).at(curves, 500)
+        assertEquals(.4f, mask.x, .001f)
+        assertEquals(.75f, mask.size, .001f)
+        assertEquals(MaskShape.Diamond, mask.shape)
+        assertEquals(true, mask.inverted)
+        assertEquals(0f, ClipMask().at(curves, 500).x, .001f)
+        assertEquals(.5f, VideoLook().at(curves, 500).strengths.getValue(FinishEffect.Thermal), .001f)
+    }
+
+    @Test fun newTransitionsReturnToNeutralAndMatchAtTheJoin() {
+        fun visual(type: ClipTransition, entering: Boolean, timeUs: Long): TransitionVisual {
+            val window = TransitionWindow(type, 0, 1_000)
+            return ClipTransitionWindows(if (entering) window else null, if (entering) null else window).visualAt(timeUs)
+        }
+        val white = TransitionVisual(brightness = 0f, white = 1f)
+        assertEquals(white, visual(ClipTransition.DipWhite, true, 0))
+        assertEquals(white, visual(ClipTransition.DipWhite, false, 1_000))
+        assertEquals(TransitionVisual(), visual(ClipTransition.DipWhite, true, 1_000))
+        assertEquals(-1f, visual(ClipTransition.SlideUp, true, 500).y, .001f)
+        assertEquals(1f, visual(ClipTransition.SlideUp, false, 500).y, .001f)
+        val zoom = visual(ClipTransition.Zoom, false, 500)
+        assertEquals(1.275f, zoom.scale, .001f)
+        assertEquals(.5f, zoom.brightness, .001f)
+    }
 }

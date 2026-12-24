@@ -22,7 +22,10 @@ internal enum class FinishEffect(val label: String, val description: String) {
     Glitch("Glitch", "Shift horizontal bands."),
     Neon("Neon edges", "Light up high-contrast edges."),
     Scanlines("Scanlines", "Add a retro screen texture."),
-    Matte("Matte fade", "Lift shadows with a faded finish.")
+    Matte("Matte fade", "Lift shadows with a faded finish."),
+    Sharpen("Sharpen", "Bring out fine edges."),
+    Halftone("Halftone", "Turn tones into printed dots."),
+    Thermal("Thermal", "Map brightness to heat colors.")
 }
 
 internal enum class VideoFilter(
@@ -77,6 +80,7 @@ uniform float uBlur;
 uniform float uVignette;
 uniform vec3 uExtraEffects;
 uniform vec3 uStyle;
+uniform vec3 uDetail;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -84,6 +88,8 @@ uniform sampler2D uBackdrop;
 uniform float uBackdropAspect;
 uniform sampler2D uPersonMask;
 uniform vec2 uRemoval;
+uniform vec3 uMaskStyle;
+uniform vec4 uMaskPose;
 uniform vec3 uAdjust;
 uniform vec4 uFilterR;
 uniform vec4 uFilterG;
@@ -172,6 +178,28 @@ void main() {
     if (uStyle.z > 0.0) {
         color.rgb = mix(color.rgb, color.rgb * 0.68 + 0.12, uStyle.z);
     }
+    if (uDetail.x > 0.0) {
+        vec2 stepSize = 1.5 / uSize;
+        vec3 center = texture2D(uFrame, uv).rgb;
+        vec3 adjacent = (texture2D(uFrame, uv + vec2(stepSize.x, 0.0)).rgb
+            + texture2D(uFrame, uv - vec2(stepSize.x, 0.0)).rgb
+            + texture2D(uFrame, uv + vec2(0.0, stepSize.y)).rgb
+            + texture2D(uFrame, uv - vec2(0.0, stepSize.y)).rgb) * 0.25;
+        color.rgb = max(vec3(0.0), color.rgb + (center - adjacent) * uDetail.x * 2.0);
+    }
+    if (uDetail.y > 0.0) {
+        float tone = clamp(dot(color.rgb, uLuma), 0.0, 1.0);
+        vec2 cell = fract(vTexCoord * uSize / shortSide * 86.0) - 0.5;
+        float radius = 0.08 + 0.54 * sqrt(1.0 - tone);
+        float paper = smoothstep(radius - 0.04, radius + 0.04, length(cell));
+        color.rgb = mix(color.rgb, mix(vec3(0.03, 0.035, 0.04), vec3(0.92, 0.91, 0.83), paper), uDetail.y);
+    }
+    if (uDetail.z > 0.0) {
+        float heat = clamp(dot(color.rgb, uLuma), 0.0, 1.0);
+        vec3 thermal = mix(vec3(0.02, 0.08, 0.35), vec3(0.95, 0.05, 0.16), smoothstep(0.0, 0.5, heat));
+        thermal = mix(thermal, vec3(1.0, 0.95, 0.22), smoothstep(0.45, 1.0, heat));
+        color.rgb = mix(color.rgb, thermal, uDetail.z);
+    }
     if (uKeySettings.x > 0.0 || uRemoval.x > 0.0) {
         float keep;
         if (uRemoval.x > 0.0) {
@@ -195,6 +223,25 @@ void main() {
         }
         color = vec4(mix(backdrop, color.rgb, keep), 1.0);
     }
+    if (uMaskStyle.x > 0.0) {
+        vec2 fromCenter = (vTexCoord - 0.5 - 0.5 * uMaskPose.xy) * uSize / shortSide;
+        float angle = radians(uMaskPose.w);
+        float c = cos(angle);
+        float s = sin(angle);
+        vec2 point = vec2(c * fromCenter.x + s * fromCenter.y, -s * fromCenter.x + c * fromCenter.y);
+        float distanceFromEdge;
+        if (uMaskStyle.x < 1.5) {
+            distanceFromEdge = length(point / vec2(1.2, 1.0));
+        } else if (uMaskStyle.x < 2.5) {
+            distanceFromEdge = max(abs(point.x) / 1.3, abs(point.y));
+        } else {
+            distanceFromEdge = abs(point.x) + abs(point.y);
+        }
+        float radius = 0.5 * uMaskPose.z;
+        float feather = uMaskStyle.y * radius + 1.0 / shortSide;
+        float inside = 1.0 - smoothstep(max(0.0, radius - feather), radius, distanceFromEdge);
+        color.rgb *= mix(inside, 1.0 - inside, uMaskStyle.z);
+    }
     gl_FragColor = color;
 }
 """
@@ -205,6 +252,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
     @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
     @Volatile var removalAt: (Long) -> BackgroundRemoval = { BackgroundRemoval() }
+    @Volatile var clipMaskAt: (Long) -> ClipMask = { ClipMask() }
     @Volatile var maskSource = ""
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram = try {
@@ -240,6 +288,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
             val values = current.strengths
             val key = keyAt(presentationTimeUs)
             val removal = removalAt(presentationTimeUs)
+            val clipMask = clipMaskAt(presentationTimeUs)
             val removeAmount = if (removal.enabled) removal.amount else 0f
             try {
                 val mask = if (removeAmount > 0f) personMask.texture(inputTexId, inputWidth, inputHeight, presentationTimeUs, maskSource)
@@ -257,6 +306,10 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                     values[FinishEffect.Posterize] ?: 0f, values[FinishEffect.Glitch] ?: 0f))
                 program.setFloatsUniform("uStyle", floatArrayOf(values[FinishEffect.Neon] ?: 0f,
                     values[FinishEffect.Scanlines] ?: 0f, values[FinishEffect.Matte] ?: 0f))
+                program.setFloatsUniform("uDetail", floatArrayOf(values[FinishEffect.Sharpen] ?: 0f,
+                    values[FinishEffect.Halftone] ?: 0f, values[FinishEffect.Thermal] ?: 0f))
+                program.setFloatsUniform("uMaskStyle", floatArrayOf(clipMask.shape.shaderId, clipMask.feather, if (clipMask.inverted) 1f else 0f))
+                program.setFloatsUniform("uMaskPose", floatArrayOf(clipMask.x, clipMask.y, clipMask.size, clipMask.rotation))
                 program.setFloatUniform("uTime", (presentationTimeUs % 20_000_000L) / 1_000_000f)
                 program.setFloatUniform("uGlow", values[FinishEffect.Glow] ?: 0f)
                 program.setFloatUniform("uShadows", values[FinishEffect.Shadows] ?: 0f)

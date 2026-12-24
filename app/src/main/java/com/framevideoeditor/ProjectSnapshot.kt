@@ -46,6 +46,12 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             removal.backdrop?.let { put("backdrop", it.toString()) }
                         })
                 }
+                if (clip.mask != ClipMask()) {
+                    val mask = clip.mask
+                    put("mask", JSONObject().put("shape", mask.shape.name).put("inverted", mask.inverted).apply {
+                        EditChannel.entries.filter { it.mask }.forEach { put(it.name, mask.value(it).toDouble()) }
+                    })
+                }
                 put("transition", clip.join.type.name)
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
@@ -153,6 +159,13 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     backdrop = data.optString("backdrop").takeIf { it.isNotBlank() }?.let(Uri::parse)
                 )
             } ?: BackgroundRemoval(),
+            mask = optJSONObject("mask")?.let { data ->
+                val shape = MaskShape.entries.firstOrNull { it.name == data.optString("shape") } ?: MaskShape.None
+                EditChannel.entries.filter { it.mask }.fold(ClipMask(shape = shape, inverted = data.optBoolean("inverted"))) { mask, channel ->
+                    val saved = data.optDouble(channel.name, channel.neutral.toDouble()).toFloat()
+                    mask.withValue(channel, saved.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
+                }
+            } ?: ClipMask(),
             speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
