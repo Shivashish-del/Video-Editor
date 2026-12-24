@@ -1,17 +1,14 @@
 package com.framevideoeditor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -50,53 +47,40 @@ internal fun ProjectTimeline(
         seek(index, target - boundaries[index])
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Project time", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-            Text("${formatTime(position.roundToLong())} / ${formatTime(total)}", style = MaterialTheme.typography.labelMedium)
-        }
-        Canvas(
-            Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceVariant, RoundedCornerShape(7.dp))
-                .pointerInput(lengths, windowMs) {
-                    detectTapGestures { tap ->
-                        commit(latestPlayhead + (tap.x / size.width - 0.5) * windowMs)
-                    }
+    Canvas(
+        modifier.fillMaxWidth().height(40.dp)
+            .pointerInput(lengths, windowMs) {
+                detectTapGestures { tap ->
+                    commit(latestPlayhead + (tap.x / size.width - 0.5) * windowMs)
                 }
-                .pointerInput(lengths, windowMs) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { scrub = latestPlayhead.toDouble() },
-                        onDragCancel = { scrub = null },
-                        onDragEnd = { scrub?.let(::commit); scrub = null }
-                    ) { change, distance ->
-                        change.consume()
-                        scrub = ((scrub ?: latestPlayhead.toDouble()) - distance.toDouble() / size.width * windowMs)
-                            .coerceIn(0.0, total.toDouble())
-                    }
-                }.semantics {
-                    contentDescription = "Project playhead"
-                    progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..total.toFloat())
-                    setProgress { commit(it.toDouble()); true }
+            }
+            .pointerInput(lengths, windowMs) {
+                detectHorizontalDragGestures(
+                    onDragStart = { scrub = latestPlayhead.toDouble() },
+                    onDragCancel = { scrub = null },
+                    onDragEnd = { scrub?.let(::commit); scrub = null }
+                ) { change, distance ->
+                    change.consume()
+                    scrub = ((scrub ?: latestPlayhead.toDouble()) - distance.toDouble() / size.width * windowMs)
+                        .coerceIn(0.0, total.toDouble())
                 }
-        ) {
-            fun x(time: Long) = (size.width / 2 + (time - position) * size.width / windowMs).toFloat()
-            val start = (position - windowMs / 2).toLong().coerceAtLeast(0)
-            val end = (position + windowMs / 2).toLong().coerceAtMost(total)
-            val firstTick = (start / tickMs + if (start % tickMs == 0L) 0 else 1) * tickMs
-            for (time in firstTick..end step tickMs) {
-                val offset = x(time)
-                val text = textMeasurer.measure(formatTime(time), label)
-                drawText(text, topLeft = Offset((offset - text.size.width / 2f).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f)), 4.dp.toPx()))
-                drawLine(colors.outline, Offset(offset, 20.dp.toPx()), Offset(offset, 25.dp.toPx()), 1.dp.toPx())
+            }.semantics {
+                contentDescription = "Timeline playhead"
+                progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..total.toFloat())
+                setProgress { commit(it.toDouble()); true }
             }
-            for (index in lengths.indices) {
-                val left = x(boundaries[index]).coerceIn(0f, size.width)
-                val right = x(boundaries[index + 1]).coerceIn(0f, size.width)
-                if (right > left) drawRect(
-                    if (index == selected) colors.primary.copy(alpha = 0.48f) else colors.outlineVariant,
-                    Offset(left, size.height - 10.dp.toPx()), Size(right - left, 5.dp.toPx())
-                )
-            }
-            drawLine(colors.primary, Offset(size.width / 2, 19.dp.toPx()), Offset(size.width / 2, size.height), 2.dp.toPx())
+    ) {
+        fun x(time: Long) = (size.width / 2 + (time - position) * size.width / windowMs).toFloat()
+        val start = (position - windowMs / 2).toLong().coerceAtLeast(0)
+        val end = (position + windowMs / 2).toLong().coerceAtMost(total)
+        val firstTick = (start / tickMs + if (start % tickMs == 0L) 0 else 1) * tickMs
+        for (time in firstTick..end step tickMs) {
+            val offset = x(time)
+            val text = textMeasurer.measure(formatTime(time), label)
+            val labelStart = (offset - text.size.width / 2f).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
+            drawText(text, topLeft = Offset(labelStart, 4.dp.toPx()))
+            drawLine(colors.outline, Offset(offset, 22.dp.toPx()), Offset(offset, 27.dp.toPx()), 1.dp.toPx())
         }
+        drawLine(colors.primary, Offset(size.width / 2, 21.dp.toPx()), Offset(size.width / 2, size.height), 2.dp.toPx())
     }
 }
