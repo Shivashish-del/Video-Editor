@@ -100,4 +100,15 @@ class EditorAnimationTest {
         assertEquals(.25f, finish.strengths.getValue(FinishEffect.Grain), .001f)
         assertEquals(1, finish.strengths.size)
     }
+
+    @Test fun cutoutControlsAndNewEffectAnimateIndependently() {
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.CutoutAmount, 1_000, 0f, 0, 1f)
+            .withKey(EditChannel.Neon, 1_000, .8f, 0, 0f)
+        val removal = BackgroundRemoval(enabled = true).at(curves, 500)
+        assertEquals(.5f, removal.amount, .001f)
+        assertEquals(.35f, removal.feather, .001f)
+        assertEquals(1f, BackgroundRemoval().at(curves, 500).amount, .001f)
+        assertEquals(.4f, VideoLook().at(curves, 500).strengths.getValue(FinishEffect.Neon), .001f)
+    }
 }

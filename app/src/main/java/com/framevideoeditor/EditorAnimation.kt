@@ -13,6 +13,9 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Grain("Film grain", 0f..1f, 0f),
     Posterize("Posterize", 0f..1f, 0f),
     Glitch("Glitch", 0f..1f, 0f),
+    Neon("Neon edges", 0f..1f, 0f),
+    Scanlines("Scanlines", 0f..1f, 0f),
+    Matte("Matte fade", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -40,15 +43,18 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     NullTiltY("Y tilt", -80f..80f, 0f),
     NullRotation("Z rotation", -180f..180f, 0f),
     KeyTolerance("Tolerance", 0f..1f, .35f),
-    KeySoftness("Edge softness", 0f..1f, .2f);
+    KeySoftness("Edge softness", 0f..1f, .2f),
+    CutoutAmount("Removal strength", 0f..1f, 1f),
+    CutoutFeather("Edge feather", 0f..1f, .35f);
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
     val stepped: Boolean get() = this == Filter || this == Mirror
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..Glitch
+    val picture: Boolean get() = this in Brightness..Matte
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
+    val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
 }
 
 internal data class EditKeyframe(val timeMs: Long, val value: Float)

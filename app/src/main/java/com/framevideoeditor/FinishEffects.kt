@@ -19,7 +19,10 @@ internal enum class FinishEffect(val label: String, val description: String) {
     Mosaic("Mosaic", "Group pixels into square blocks."),
     Grain("Film grain", "Add film texture."),
     Posterize("Posterize", "Reduce colors to flat bands."),
-    Glitch("Glitch", "Shift horizontal bands.")
+    Glitch("Glitch", "Shift horizontal bands."),
+    Neon("Neon edges", "Light up high-contrast edges."),
+    Scanlines("Scanlines", "Add a retro screen texture."),
+    Matte("Matte fade", "Lift shadows with a faded finish.")
 }
 
 internal enum class VideoFilter(
@@ -49,7 +52,7 @@ internal data class VideoLook(
     val filter: VideoFilter = VideoFilter.None
 )
 
-private const val FRAME_VERTEX_SHADER = """
+internal const val FRAME_VERTEX_SHADER = """
 attribute vec4 aFramePosition;
 varying vec2 vTexCoord;
 void main() {
@@ -73,11 +76,14 @@ uniform float uMosaic;
 uniform float uBlur;
 uniform float uVignette;
 uniform vec3 uExtraEffects;
+uniform vec3 uStyle;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
 uniform sampler2D uBackdrop;
 uniform float uBackdropAspect;
+uniform sampler2D uPersonMask;
+uniform vec2 uRemoval;
 uniform vec3 uAdjust;
 uniform vec4 uFilterR;
 uniform vec4 uFilterG;
@@ -151,12 +157,34 @@ void main() {
         float noise = fract(sin(dot(pixel, vec2(12.9898, 78.233)) + uTime) * 4095.3) - 0.5;
         color.rgb = max(vec3(0.0), color.rgb + noise * uExtraEffects.x * 0.20);
     }
-    if (uKeySettings.x > 0.0) {
-        vec3 source = max(vec3(0.0), texture2D(uFrame, vTexCoord).rgb);
-        vec3 hue = source / max(dot(source, vec3(1.0)), 0.001);
-        vec3 key = uKeyColor / dot(uKeyColor, vec3(1.0));
-        float cutoff = mix(0.025, 0.54, uKeySettings.y);
-        float keep = smoothstep(cutoff, cutoff + mix(0.003, 0.25, uKeySettings.z), distance(hue, key));
+    if (uStyle.x > 0.0) {
+        vec2 radius = vec2(0.0025) * shortSide / uSize;
+        float edgeX = dot(texture2D(uFrame, uv + vec2(radius.x, 0.0)).rgb
+            - texture2D(uFrame, uv - vec2(radius.x, 0.0)).rgb, uLuma);
+        float edgeY = dot(texture2D(uFrame, uv + vec2(0.0, radius.y)).rgb
+            - texture2D(uFrame, uv - vec2(0.0, radius.y)).rgb, uLuma);
+        color.rgb = color.rgb * (1.0 - 0.45 * uStyle.x) + vec3(0.18, 0.9, 1.0)
+            * uStyle.x * smoothstep(0.02, 0.36, length(vec2(edgeX, edgeY)));
+    }
+    if (uStyle.y > 0.0) {
+        color.rgb *= 1.0 - 0.55 * uStyle.y * smoothstep(0.62, 0.94, fract(vTexCoord.y * 160.0));
+    }
+    if (uStyle.z > 0.0) {
+        color.rgb = mix(color.rgb, color.rgb * 0.68 + 0.12, uStyle.z);
+    }
+    if (uKeySettings.x > 0.0 || uRemoval.x > 0.0) {
+        float keep;
+        if (uRemoval.x > 0.0) {
+            float confidence = texture2D(uPersonMask, vec2(vTexCoord.x, 1.0 - vTexCoord.y)).r;
+            float feather = mix(0.02, 0.45, uRemoval.y);
+            keep = mix(1.0, smoothstep(0.5 - feather, 0.5 + feather, confidence), uRemoval.x);
+        } else {
+            vec3 source = max(vec3(0.0), texture2D(uFrame, vTexCoord).rgb);
+            vec3 hue = source / max(dot(source, vec3(1.0)), 0.001);
+            vec3 key = uKeyColor / dot(uKeyColor, vec3(1.0));
+            float cutoff = mix(0.025, 0.54, uKeySettings.y);
+            keep = smoothstep(cutoff, cutoff + mix(0.003, 0.25, uKeySettings.z), distance(hue, key));
+        }
         vec3 backdrop = vec3(0.0);
         if (uBackdropAspect > 0.0) {
             float relative = (uSize.x / uSize.y) / uBackdropAspect;
@@ -173,9 +201,11 @@ void main() {
 
 // The player updates one immutable look across threads. Export gets its own snapshot.
 @UnstableApi
-internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
+internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val previewMaskIntervalUs: Long = 0L) : GlEffect {
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
     @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
+    @Volatile var removalAt: (Long) -> BackgroundRemoval = { BackgroundRemoval() }
+    @Volatile var maskSource = ""
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram = try {
         FinishShader(context, useHdr)
@@ -185,6 +215,9 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
 
     private inner class FinishShader(context: Context, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
         private val backdrop = BackdropTexture(context)
+        private val personMask = PersonMask(previewMaskIntervalUs)
+        private var inputWidth = 0
+        private var inputHeight = 0
         private val program = GlProgram(FRAME_VERTEX_SHADER, FINISH_FRAGMENT_SHADER).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
             setFloatsUniform(
@@ -195,6 +228,9 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
         }
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            this.inputWidth = inputWidth
+            this.inputHeight = inputHeight
+            personMask.invalidate()
             program.setFloatsUniform("uSize", floatArrayOf(inputWidth.toFloat(), inputHeight.toFloat()))
             return Size(inputWidth, inputHeight)
         }
@@ -203,16 +239,24 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
             val current = lookAt(presentationTimeUs)
             val values = current.strengths
             val key = keyAt(presentationTimeUs)
+            val removal = removalAt(presentationTimeUs)
+            val removeAmount = if (removal.enabled) removal.amount else 0f
             try {
-                backdrop.load(if (key.enabled) key.backdrop else null)
+                val mask = if (removeAmount > 0f) personMask.texture(inputTexId, inputWidth, inputHeight, presentationTimeUs, maskSource)
+                    else { personMask.invalidate(); inputTexId }
+                backdrop.load(if (removal.enabled) removal.backdrop else if (key.enabled) key.backdrop else null)
                 program.use()
                 program.setSamplerTexIdUniform("uFrame", inputTexId, 0)
                 program.setSamplerTexIdUniform("uBackdrop", if (backdrop.id != 0) backdrop.id else inputTexId, 1)
+                program.setSamplerTexIdUniform("uPersonMask", mask, 2)
+                program.setFloatsUniform("uRemoval", floatArrayOf(removeAmount, removal.feather))
                 program.setFloatUniform("uBackdropAspect", if (backdrop.id != 0) backdrop.aspect else 0f)
                 program.setFloatsUniform("uKeyColor", key.color.rgb)
                 program.setFloatsUniform("uKeySettings", floatArrayOf(if (key.enabled) 1f else 0f, key.tolerance, key.softness))
                 program.setFloatsUniform("uExtraEffects", floatArrayOf(values[FinishEffect.Grain] ?: 0f,
                     values[FinishEffect.Posterize] ?: 0f, values[FinishEffect.Glitch] ?: 0f))
+                program.setFloatsUniform("uStyle", floatArrayOf(values[FinishEffect.Neon] ?: 0f,
+                    values[FinishEffect.Scanlines] ?: 0f, values[FinishEffect.Matte] ?: 0f))
                 program.setFloatUniform("uTime", (presentationTimeUs % 20_000_000L) / 1_000_000f)
                 program.setFloatUniform("uGlow", values[FinishEffect.Glow] ?: 0f)
                 program.setFloatUniform("uShadows", values[FinishEffect.Shadows] ?: 0f)
@@ -227,7 +271,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GlUtil.checkGlError()
-            } catch (error: GlUtil.GlException) {
+            } catch (error: Exception) {
                 throw VideoFrameProcessingException(error, presentationTimeUs)
             }
         }
@@ -235,6 +279,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook()) : GlEffect {
         override fun release() {
             try {
                 backdrop.release()
+                personMask.release()
                 program.delete()
             } catch (error: GlUtil.GlException) {
                 throw VideoFrameProcessingException(error)

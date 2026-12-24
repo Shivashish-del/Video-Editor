@@ -39,6 +39,13 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             clip.chroma.backdrop?.let { put("backdrop", it.toString()) }
                         })
                 }
+                if (clip.backgroundRemoval != BackgroundRemoval()) {
+                    val removal = clip.backgroundRemoval
+                    put("backgroundRemoval", JSONObject().put("enabled", removal.enabled)
+                        .put("amount", removal.amount.toDouble()).put("feather", removal.feather.toDouble()).apply {
+                            removal.backdrop?.let { put("backdrop", it.toString()) }
+                        })
+                }
                 put("transition", clip.join.type.name)
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
@@ -138,6 +145,14 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     backdrop = data.optString("backdrop").takeIf { it.isNotBlank() }?.let(Uri::parse)
                 )
             } ?: ChromaKey(),
+            backgroundRemoval = optJSONObject("backgroundRemoval")?.let { data ->
+                BackgroundRemoval(
+                    enabled = data.optBoolean("enabled"),
+                    amount = data.optDouble("amount", 1.0).toFloat().coerceIn(0f, 1f),
+                    feather = data.optDouble("feather", .35).toFloat().coerceIn(0f, 1f),
+                    backdrop = data.optString("backdrop").takeIf { it.isNotBlank() }?.let(Uri::parse)
+                )
+            } ?: BackgroundRemoval(),
             speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
