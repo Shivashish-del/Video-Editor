@@ -8,6 +8,11 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Warmth("Warmth", -1f..1f, 0f),
     Highlights("Highlights", -1f..1f, 0f),
     ShadowLift("Shadow lift", -1f..1f, 0f),
+    Tint("Tint", -1f..1f, 0f),
+    Vibrance("Vibrance", -1f..1f, 0f),
+    Midtones("Midtones", -1f..1f, 0f),
+    Whites("Whites", -1f..1f, 0f),
+    Blacks("Blacks", -1f..1f, 0f),
     Blur("Blur", 0f..1f, 0f),
     Vignette("Vignette", 0f..1f, 0f),
     Glow("Glow", 0f..1f, 0f),
@@ -65,7 +70,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
     val picture: Boolean get() = this in Brightness..Thermal
-    val adjustment: Boolean get() = this in Brightness..ShadowLift
+    val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
     val mask: Boolean get() = this in MaskX..MaskFeather
@@ -100,24 +105,26 @@ internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook 
     EditChannel.Brightness -> copy(brightness = value)
     EditChannel.Contrast -> copy(contrast = value)
     EditChannel.Saturation -> copy(saturation = value)
-    EditChannel.Exposure, EditChannel.Warmth, EditChannel.Highlights, EditChannel.ShadowLift ->
-        copy(adjustments = if (value == 0f) adjustments - channel else adjustments + (channel to value))
     EditChannel.Blur -> copy(blur = value)
     EditChannel.Vignette -> copy(vignette = value)
     EditChannel.Filter -> copy(filter = VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)])
-    else -> channel.effect?.let { copy(strengths = if (value == 0f) strengths - it else strengths + (it to value)) } ?: this
+    else -> if (channel.adjustment) {
+        copy(adjustments = if (value == channel.neutral) adjustments - channel else adjustments + (channel to value))
+    } else channel.effect?.let { copy(strengths = if (value == 0f) strengths - it else strengths + (it to value)) } ?: this
 }
 
 internal fun VideoLook.value(channel: EditChannel): Float = when (channel) {
     EditChannel.Brightness -> brightness
     EditChannel.Contrast -> contrast
     EditChannel.Saturation -> saturation
-    EditChannel.Exposure, EditChannel.Warmth, EditChannel.Highlights, EditChannel.ShadowLift -> adjustments[channel] ?: 0f
     EditChannel.Blur -> blur
     EditChannel.Vignette -> vignette
     EditChannel.Filter -> filter.ordinal.toFloat()
-    else -> strengths[channel.effect] ?: 0f
+    else -> if (channel.adjustment) adjustments[channel] ?: channel.neutral else strengths[channel.effect] ?: 0f
 }
+
+internal fun VideoLook.withoutAdjustments(): VideoLook =
+    copy(brightness = 0f, contrast = 1f, saturation = 1f, adjustments = emptyMap())
 
 internal fun VideoTransform.withValue(channel: EditChannel, value: Float): VideoTransform = when (channel) {
     EditChannel.X -> copy(x = value)

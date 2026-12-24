@@ -93,6 +93,8 @@ uniform vec3 uMaskStyle;
 uniform vec4 uMaskPose;
 uniform vec3 uAdjust;
 uniform vec4 uGrade;
+uniform vec4 uTonal;
+uniform float uVibrance;
 uniform vec4 uFilterR;
 uniform vec4 uFilterG;
 uniform vec4 uFilterB;
@@ -155,6 +157,18 @@ void main() {
     float grade = 0.23 * uGrade.z * smoothstep(0.30, 1.0, tone)
         + 0.20 * uGrade.w * (1.0 - smoothstep(0.0, 0.55, tone));
     color.rgb = max(vec3(0.0), color.rgb + grade);
+    color.rgb *= vec3(1.0 + 0.12 * uTonal.x, 1.0 - 0.22 * uTonal.x, 1.0 + 0.12 * uTonal.x);
+    tone = dot(color.rgb, uLuma);
+    float midtone = clamp(tone, 0.0, 1.0);
+    float endpoints = 0.22 * uTonal.z * smoothstep(0.65, 1.0, tone)
+        + 0.15 * uTonal.w * (1.0 - smoothstep(0.0, 0.25, tone));
+    color.rgb = max(vec3(0.0), color.rgb + 0.18 * uTonal.y * (4.0 * midtone * (1.0 - midtone)) + endpoints);
+    float luma = dot(color.rgb, uLuma);
+    float highest = max(max(color.r, color.g), color.b);
+    float lowest = min(min(color.r, color.g), color.b);
+    float chroma = (highest - lowest) / max(highest, 0.001);
+    float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0)) * 1.15;
+    color.rgb = max(vec3(0.0), mix(vec3(luma), color.rgb, max(0.0, 1.0 + vibrance)));
     vec4 rgb = vec4(color.rgb, 1.0);
     color.rgb = max(vec3(0.0), vec3(dot(rgb, uFilterR), dot(rgb, uFilterG), dot(rgb, uFilterB)));
     if (uVignette > 0.0) {
@@ -327,6 +341,9 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uAdjust", floatArrayOf(current.brightness * 0.5f, current.contrast, current.saturation))
                 program.setFloatsUniform("uGrade", floatArrayOf(current.value(EditChannel.Exposure), current.value(EditChannel.Warmth),
                     current.value(EditChannel.Highlights), current.value(EditChannel.ShadowLift)))
+                program.setFloatsUniform("uTonal", floatArrayOf(current.value(EditChannel.Tint), current.value(EditChannel.Midtones),
+                    current.value(EditChannel.Whites), current.value(EditChannel.Blacks)))
+                program.setFloatUniform("uVibrance", current.value(EditChannel.Vibrance))
                 program.setFloatsUniform("uFilterR", current.filter.red)
                 program.setFloatsUniform("uFilterG", current.filter.green)
                 program.setFloatsUniform("uFilterB", current.filter.blue)

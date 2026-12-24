@@ -149,7 +149,7 @@ private fun Clip.overlayTimeUs(sourceMs: Long): Long =
 
 @UnstableApi
 private fun Clip.videoOverlayWindow(): VideoOverlayWindow? = videoOverlay?.let {
-    overlayWindow(it.startMs, it.sourceStartMs, it.durationMs, startMs, endMs, ::overlayTimeUs)
+    overlayWindow(it.startMs, it.sourceStartMs, it.durationMs, startMs, minOf(endMs, it.endMs ?: endMs), ::overlayTimeUs)
 }
 
 internal data class EditorSnapshot(
@@ -401,6 +401,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val projectLook = VideoLook(finishStrengths, blurAmount, vignetteAmount, brightness, contrast, saturation,
         VideoFilter.fromLabel(filterPreset))
+    var compareColor by remember(selected, activeTool) { mutableStateOf(false) }
     val clipLook = activeClip?.look ?: projectLook
     val clipChroma = activeClip?.chroma ?: ChromaKey()
     val clipRemoval = activeClip?.backgroundRemoval ?: BackgroundRemoval()
@@ -423,7 +424,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else clips.transitionWindows(selected) { (activeClip.startMs + it) * 1_000 }
     }
     SideEffect {
-        previewFinish.lookAt = { timeUs -> clipLook.at(clipCurves, timeUs / 1_000L) }
+        val compare = compareColor
+        previewFinish.lookAt = { timeUs ->
+            val adjusted = clipLook.at(clipCurves, timeUs / 1_000L)
+            if (compare) adjusted.withoutAdjustments() else adjusted
+        }
         previewFinish.keyAt = { timeUs -> clipChroma.at(clipCurves, timeUs / 1_000L) }
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
         previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
@@ -433,7 +438,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (clipFollowsNull) baseRig.at(clipCurves, timeUs / 1_000L).videoTransform() else VideoTransform()
         }
     }
-    val previewEdit = rememberUpdatedState(listOf(clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask,
+    val previewEdit = rememberUpdatedState(listOf(compareColor, clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
@@ -685,13 +690,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
         val parts = listOf(
             clip.copy(endMs = positionMs, join = TransitionJoin(),
-                textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) }),
+                textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) },
+                videoOverlay = clip.videoOverlay?.takeIf { it.startMs < positionMs }),
             clip.copy(startMs = positionMs, endMs = end,
                 textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
                 videoOverlay = clip.videoOverlay?.let { layer ->
                     val shiftedSource = layer.sourceStartMs +
                         ((clip.overlayTimeUs(positionMs) - clip.overlayTimeUs(layer.startMs)).coerceAtLeast(0L) / 1_000L)
-                    if (shiftedSource >= layer.durationMs) null
+                    if (shiftedSource >= layer.durationMs || (layer.endMs?.let { positionMs >= it } == true)) null
                     else layer.copy(startMs = maxOf(positionMs, layer.startMs), sourceStartMs = shiftedSource)
                 })
         )
@@ -1047,6 +1053,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             clips = clips.toMutableList().also { it[selected] = it[selected].copy(look = change(clipLook)) }
         }
     }
+    fun resetColor(channel: EditChannel? = null) {
+        rememberEdit()
+        compareColor = false
+        changeLook { look -> if (channel == null) look.withoutAdjustments() else look.withValue(channel, channel.neutral) }
+        clips = clips.mapIndexed { index, clip ->
+            if (index == selected) clip.copy(curves = clip.curves.filterKeys {
+                if (channel == null) !it.adjustment else it != channel
+            }) else clip
+        }
+    }
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
         when {
             channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
@@ -1138,6 +1154,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     fun changeChannel(channel: EditChannel, value: Float) {
         val clip = clips.getOrNull(selected) ?: return
+        if (channel.adjustment) compareColor = false
         if (channel in curvesFor(clip, channel) || channel.text) {
             saveChannelKey(channel, value)
             return
@@ -2231,13 +2248,31 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (overlayLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                         overlayError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         if (layer == null) Text("Add a video overlay at the playhead.")
-                        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Drag the overlay on the preview to move it.", Modifier.weight(1f))
-                            IconButton(onClick = {
-                                rememberEdit()
-                                editVideoOverlay { null }
-                                overlayError = null
-                            }) { Icon(Icons.Default.DeleteOutline, "Remove video overlay") }
+                        else if (activeClip != null) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Drag the overlay on the preview to move it.", Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    rememberEdit()
+                                    editVideoOverlay { null }
+                                    overlayError = null
+                                }) { Icon(Icons.Default.DeleteOutline, "Remove video overlay") }
+                            }
+                            val window = activeClip.videoOverlayWindow()
+                            val now = activeClip.overlayTimeUs(positionMs)
+                            val inside = window != null && now >= window.offsetUs + 1_000 &&
+                                now <= window.offsetUs + window.durationUs - 1_000
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled = inside, onClick = {
+                                    val source = overlaySourceAtNewStart(layer.sourceStartMs,
+                                        activeClip.overlayTimeUs(layer.startMs), now) ?: return@OutlinedButton
+                                    rememberEdit()
+                                    editVideoOverlay { it?.copy(startMs = positionMs, sourceStartMs = source) }
+                                }) { Text("Trim start here") }
+                                OutlinedButton(enabled = inside, onClick = {
+                                    rememberEdit()
+                                    editVideoOverlay { it?.copy(endMs = positionMs) }
+                                }) { Text("Trim end here") }
+                            }
                         }
                     }
                     "Stickers" -> {
@@ -2353,7 +2388,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     }
                     "Adjust" -> {
-                        Text("Color", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Color", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { compareColor = !compareColor }) {
+                                Text(if (compareColor) "Show edits" else "Compare")
+                            }
+                        }
                         ControlTiles(EditChannel.entries.filter { it.adjustment }.map { channel ->
                             val icon = when (channel) {
                                 EditChannel.Brightness -> Icons.Default.LightMode
@@ -2362,13 +2402,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 EditChannel.Exposure -> Icons.Default.Exposure
                                 EditChannel.Warmth -> Icons.Default.Thermostat
                                 EditChannel.Highlights -> Icons.Default.WbSunny
+                                EditChannel.Tint -> Icons.Default.Colorize
+                                EditChannel.Vibrance -> Icons.Default.Palette
+                                EditChannel.Midtones -> Icons.Default.Tonality
+                                EditChannel.Whites -> Icons.Default.LightMode
+                                EditChannel.Blacks -> Icons.Default.Brightness2
                                 else -> Icons.Default.DarkMode
                             }
                             ControlTile(channel.label, icon, selected = colorControl == channel) { colorControl = channel }
                         }, compact = true)
                         AnimatedValue(colorControl)
-                        if (channelValue(colorControl) != colorControl.neutral) {
-                            TextButton(onClick = { rememberEdit(); changeChannel(colorControl, colorControl.neutral) }) { Text("Reset ${colorControl.label.lowercase()}") }
+                        val allUnchanged = clipLook == clipLook.withoutAdjustments() && clipCurves.keys.none { it.adjustment }
+                        if (!allUnchanged) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val changed = clipLook.value(colorControl) != colorControl.neutral || colorControl in clipCurves
+                            TextButton(enabled = changed, onClick = { resetColor(colorControl) }) { Text("Reset selected") }
+                            TextButton(onClick = { resetColor() }) { Text("Reset all color") }
                         }
                     }
                     "Transform", "Advanced transform" -> {

@@ -27,6 +27,23 @@ class EditorAnimationTest {
         assertEquals(0f, animated.value(EditChannel.Highlights), .001f)
     }
 
+    @Test fun tintAndVibranceAnimateIndependentlyAndResetPreservesEffects() {
+        val base = VideoLook(filter = VideoFilter.Amber, strengths = mapOf(FinishEffect.Glow to .6f))
+            .withValue(EditChannel.Vibrance, .25f)
+            .withValue(EditChannel.Whites, -.2f)
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.Tint, 1_000, .8f, 0, 0f)
+        val adjusted = base.at(curves, 500)
+        assertEquals(.4f, adjusted.value(EditChannel.Tint), .001f)
+        assertEquals(.25f, adjusted.value(EditChannel.Vibrance), .001f)
+        assertEquals(-.2f, adjusted.value(EditChannel.Whites), .001f)
+        val reset = adjusted.withoutAdjustments()
+        assertEquals(base.filter, reset.filter)
+        assertEquals(base.strengths, reset.strengths)
+        assertEquals(0f, reset.value(EditChannel.Tint), .001f)
+        assertEquals(0f, reset.value(EditChannel.Vibrance), .001f)
+    }
+
     @Test fun firstLaterKeyAnchorsOriginalAtTrimStart() {
         val curves = emptyMap<EditChannel, List<EditKeyframe>>()
             .withKey(EditChannel.Glow, 3_000, .8f, 1_000, 0f)

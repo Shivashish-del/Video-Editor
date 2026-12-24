@@ -46,7 +46,8 @@ internal data class VideoOverlayLayer(
     val startMs: Long,
     val sourceStartMs: Long = 0L,
     val x: Float = .5f,
-    val y: Float = .5f
+    val y: Float = .5f,
+    val endMs: Long? = null
 )
 
 internal data class VideoOverlayWindow(val offsetUs: Long, val sourceUs: Long, val durationUs: Long)
@@ -61,6 +62,11 @@ internal fun overlayWindow(
     val sourceUs = sourceStartMs * 1_000 + (offsetUs - outputTimeUs(anchorMs)).coerceAtLeast(0)
     val durationUs = minOf(mediaDurationMs * 1_000 - sourceUs, outputTimeUs(clipEndMs) - offsetUs)
     return if (durationUs >= 1_000) VideoOverlayWindow(offsetUs, sourceUs, durationUs) else null
+}
+
+internal fun overlaySourceAtNewStart(sourceStartMs: Long, oldStartUs: Long, newStartUs: Long): Long? {
+    val offsetUs = sourceStartMs * 1_000 + newStartUs - oldStartUs
+    return if (offsetUs >= 0) offsetUs / 1_000 else null
 }
 
 internal fun readVideoOverlay(context: Context, uri: Uri): VideoOverlayMedia? = runCatching {

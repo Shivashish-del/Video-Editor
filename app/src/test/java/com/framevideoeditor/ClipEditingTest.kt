@@ -18,6 +18,15 @@ class ClipEditingTest {
         assertNull(overlayWindow(6_000, 0, 5_000, 1_000, 6_000) { (it - 1_000) * 500 })
     }
 
+    @Test fun trimmingAnOverlayKeepsItsRemainingFramesAlignedToTheMainClip() {
+        val source = requireNotNull(overlaySourceAtNewStart(500, 1_000_000, 2_000_000))
+        val before = overlayWindow(1_000, 500, 8_000, 0, 6_000) { it * 1_000 }
+        val after = overlayWindow(2_000, source, 8_000, 0, 4_000) { it * 1_000 }
+        assertEquals(1_500L, source)
+        assertEquals(VideoOverlayWindow(2_000_000, 1_500_000, 2_000_000), after)
+        assertEquals(before!!.sourceUs + after!!.offsetUs - before.offsetUs, after.sourceUs)
+    }
+
     @Test fun trimmingPastOverlayStartAdvancesItsSourceVideo() {
         val window = overlayWindow(1_000, 600, 3_000, 2_000, 8_000) { (it - 2_000) * 1000 }
         assertEquals(VideoOverlayWindow(0, 1_600_000, 1_400_000), window)
