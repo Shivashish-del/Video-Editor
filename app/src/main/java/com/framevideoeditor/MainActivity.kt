@@ -1200,7 +1200,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
         )
         "Effects" -> buildList {
-            add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
             add(EditorTool("Chroma Key", Icons.Default.Colorize) { activeTool = "Chroma Key" })
             if (FinishEffect.entries.any { effectStrength(it) > 0f } || clipCurves.keys.any { it.effect != null }) {
                 add(EditorTool("Clear effects", Icons.Default.DeleteSweep) {
@@ -1302,6 +1301,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 add(EditorTool("Text", Icons.Default.TextFields) { activeTool = "Text" })
                 add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
                 add(EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" })
+                add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
                 add(EditorTool("Keyframes", Icons.Default.Diamond) { activeTool = "Keyframes" })
                 add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
                 add(EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" })
