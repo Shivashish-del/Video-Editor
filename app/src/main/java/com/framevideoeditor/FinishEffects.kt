@@ -37,7 +37,10 @@ internal enum class FinishEffect(val label: String, val description: String, val
     DirectionalBlur("Directional Blur", "Smear detail along a diagonal.", isBlur = true),
     ZoomBlur("Zoom Blur", "Stretch detail outward from the center.", isBlur = true),
     SpinBlur("Spin Blur", "Smear detail in an arc around the center.", isBlur = true),
-    TurbulentDisplace("Turbulent Displace", "Bend the frame with moving waves.")
+    TurbulentDisplace("Turbulent Displace", "Bend the frame with moving waves."),
+    TiltShift("Tilt Shift", "Keep a horizontal band in focus and soften the rest.", isBlur = true),
+    Kaleidoscope("Kaleidoscope", "Reflect the frame into six repeating wedges."),
+    Dither("Dither", "Create patterned color steps.")
 }
 
 internal enum class VideoFilter(
@@ -66,7 +69,9 @@ internal data class VideoLook(
     val saturation: Float = 1f,
     val filter: VideoFilter = VideoFilter.None,
     val adjustments: Map<EditChannel, Float> = emptyMap()
-)
+) {
+    fun withoutEffects() = copy(strengths = emptyMap(), blur = 0f, vignette = 0f)
+}
 
 internal const val FRAME_VERTEX_SHADER = """
 attribute vec4 aFramePosition;
@@ -97,6 +102,7 @@ uniform vec3 uDetail;
 uniform vec4 uCreative;
 uniform vec4 uWarp;
 uniform vec4 uBlurs;
+uniform vec3 uStylized;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -172,6 +178,10 @@ vec4 spinBlur(vec2 uv, float amount) {
     return result / 25.0;
 }
 
+float ditherCell(vec2 cell) {
+    return 2.0 * cell.x + 3.0 * cell.y - 4.0 * cell.x * cell.y;
+}
+
 void main() {
     vec2 uv = vTexCoord;
     float shortSide = min(uSize.x, uSize.y);
@@ -197,6 +207,17 @@ void main() {
             cos(uv.x * 17.0 + sin(uv.y * 11.0 - uTime * 1.2) * 1.4)
         );
         uv += wiggle * (0.075 * uWarp.w * shortSide) / uSize;
+    }
+    if (uStylized.y > 0.0) {
+        vec2 offset = (uv - 0.5) * uSize;
+        float radius = length(offset);
+        if (radius > 0.001) {
+            const float wedge = 1.04719755;
+            float angle = atan(offset.y, offset.x);
+            float folded = abs(mod(angle + 0.5 * wedge, wedge) - 0.5 * wedge);
+            vec2 wedgeUv = 0.5 + vec2(cos(folded), sin(folded)) * radius / uSize;
+            uv = mix(uv, wedgeUv, uStylized.y);
+        }
     }
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
@@ -227,6 +248,10 @@ void main() {
     }
     if (uBlurs.z > 0.0) color = mix(color, zoomBlur(uv, 0.55 * uBlurs.z), uBlurs.z);
     if (uBlurs.w > 0.0) color = mix(color, spinBlur(uv, 0.17 * uBlurs.w), uBlurs.w);
+    if (uStylized.x > 0.0) {
+        float defocus = smoothstep(0.12, 0.43, abs(vTexCoord.y - 0.5)) * uStylized.x;
+        if (defocus > 0.0) color = mix(color, gaussianBlur(uv, frameScale * (0.027 * defocus)), defocus);
+    }
     if (uRgbSplit > 0.0) {
         vec2 shift = vec2(shortSide / uSize.x * uRgbSplit * 0.032, 0.0);
         color.r = texture2D(uFrame, uv + shift).r;
@@ -276,6 +301,14 @@ void main() {
     if (uExtraEffects.y > 0.0) {
         float bands = mix(24.0, 3.0, uExtraEffects.y);
         color.rgb = mix(color.rgb, floor(color.rgb * bands + 0.5) / bands, uExtraEffects.y);
+    }
+    if (uStylized.z > 0.0) {
+        float cellSize = max(1.0, shortSide / 240.0);
+        vec2 cell = mod(floor(vTexCoord * uSize / cellSize), 4.0);
+        float threshold = (4.0 * ditherCell(mod(cell, 2.0)) + ditherCell(floor(cell * 0.5)) + 0.5) / 16.0;
+        float levels = mix(10.0, 3.0, uStylized.z);
+        vec3 dithered = floor(clamp(color.rgb, 0.0, 1.0) * levels + threshold) / levels;
+        color.rgb = mix(color.rgb, dithered, uStylized.z);
     }
     if (uExtraEffects.x > 0.0) {
         vec2 pixel = mod(floor(vTexCoord * uSize), 256.0);
@@ -452,6 +485,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uBlurs", floatArrayOf(values[FinishEffect.GaussianBlur] ?: 0f,
                     values[FinishEffect.DirectionalBlur] ?: 0f, values[FinishEffect.ZoomBlur] ?: 0f,
                     values[FinishEffect.SpinBlur] ?: 0f))
+                program.setFloatsUniform("uStylized", floatArrayOf(values[FinishEffect.TiltShift] ?: 0f,
+                    values[FinishEffect.Kaleidoscope] ?: 0f, values[FinishEffect.Dither] ?: 0f))
                 program.setFloatsUniform("uCreative", floatArrayOf(values[FinishEffect.LightLeak] ?: 0f,
                     values[FinishEffect.Duotone] ?: 0f, values[FinishEffect.Fisheye] ?: 0f, values[FinishEffect.InkOutline] ?: 0f))
                 program.setFloatsUniform("uMaskStyle", floatArrayOf(clipMask.shape.shaderId, clipMask.feather, if (clipMask.inverted) 1f else 0f))

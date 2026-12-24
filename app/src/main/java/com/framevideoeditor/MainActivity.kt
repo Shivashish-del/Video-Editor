@@ -409,6 +409,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val projectLook = VideoLook(finishStrengths, blurAmount, vignetteAmount, brightness, contrast, saturation,
         VideoFilter.fromLabel(filterPreset))
     var compareColor by remember(selected, activeTool) { mutableStateOf(false) }
+    var compareEffects by remember(selected, activeTool) { mutableStateOf(false) }
     val clipLook = activeClip?.look ?: projectLook
     val clipChroma = activeClip?.chroma ?: ChromaKey()
     val clipRemoval = activeClip?.backgroundRemoval ?: BackgroundRemoval()
@@ -432,10 +433,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else clips.transitionWindows(selected) { (activeClip.startMs + it) * 1_000 }
     }
     SideEffect {
-        val compare = compareColor
+        val bypassColor = compareColor
+        val bypassEffects = compareEffects
         previewFinish.lookAt = { timeUs ->
             val adjusted = clipLook.at(clipCurves, timeUs / 1_000L)
-            if (compare) adjusted.withoutAdjustments() else adjusted
+            when {
+                bypassColor -> adjusted.withoutAdjustments()
+                bypassEffects -> adjusted.withoutEffects()
+                else -> adjusted
+            }
         }
         previewFinish.keyAt = { timeUs -> clipChroma.at(clipCurves, timeUs / 1_000L) }
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
@@ -448,7 +454,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (clipFollowsNull) baseRig.at(clipCurves, timeUs / 1_000L).videoTransform() else VideoTransform()
         }
     }
-    val previewEdit = rememberUpdatedState(listOf(compareColor, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
+    val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
@@ -1237,6 +1243,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun changeChannel(channel: EditChannel, value: Float) {
         val clip = clips.getOrNull(selected) ?: return
         if (channel.adjustment) compareColor = false
+        if (channel.effect != null) compareEffects = false
         if (channel in curvesFor(clip, channel) || channel.text) {
             saveChannelKey(channel, value)
             return
@@ -1587,11 +1594,31 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
         )
         "Effects" -> buildList {
+            val applied = FinishEffect.entries.filter { effect ->
+                val channel = EditChannel.valueOf(effect.name)
+                clipLook.value(channel) > 0f || channel in clipCurves
+            }
+            if (applied.isNotEmpty()) {
+                add(EditorTool(if (compareEffects) "Show effects" else "Compare", Icons.Default.Compare, compareEffects) {
+                    compareEffects = !compareEffects
+                })
+            }
+            selectedEffect?.takeIf { it in applied }?.let { effect ->
+                add(EditorTool("Remove selected", Icons.Default.DeleteOutline) {
+                    val channel = EditChannel.valueOf(effect.name)
+                    rememberEdit()
+                    compareEffects = false
+                    changeLook { it.withValue(channel, 0f) }
+                    replaceCurves(channel) { it - channel }
+                    selectedEffect = null
+                })
+            }
             add(EditorTool("Chroma Key", Icons.Default.Colorize) { activeTool = "Chroma Key" })
-            if (FinishEffect.entries.any { effectStrength(it) > 0f } || clipCurves.keys.any { it.effect != null }) {
+            if (applied.isNotEmpty()) {
                 add(EditorTool("Clear effects", Icons.Default.DeleteSweep) {
                     rememberEdit()
-                    changeLook { it.copy(blur = 0f, vignette = 0f, strengths = emptyMap()) }
+                    compareEffects = false
+                    changeLook { it.withoutEffects() }
                     clips = clips.mapIndexed { index, clip ->
                         if (linkClips || index == selected) clip.copy(curves = clip.curves.filterKeys { it.effect == null }) else clip
                     }
@@ -2325,6 +2352,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
                         else EffectsGallery(activeClip, selectedEffect, visible, ::effectStrength) { effect ->
                             selectedEffect = effect
+                            compareEffects = false
                             if (effectStrength(effect) == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
                                 rememberEdit()
                                 setEffectStrength(effect, EFFECT_SAMPLE_STRENGTH)

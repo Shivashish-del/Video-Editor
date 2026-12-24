@@ -5,10 +5,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun comparingEffectsLeavesColorAndFiltersInPlace() {
+        val look = VideoLook(brightness = .2f, filter = VideoFilter.Amber)
+            .withValue(EditChannel.GaussianBlur, .8f).withValue(EditChannel.Dither, .5f)
+        val compared = look.withoutEffects()
+        assertEquals(0f, compared.value(EditChannel.GaussianBlur), .001f)
+        assertEquals(0f, compared.value(EditChannel.Dither), .001f)
+        assertEquals(.2f, compared.brightness, .001f)
+        assertEquals(VideoFilter.Amber, compared.filter)
+    }
+
     @Test fun blurGroupHasIndependentAnimatedStrengths() {
         val blur = FinishEffect.entries.filter { it.isBlur }
         assertEquals(listOf(FinishEffect.Blur, FinishEffect.GaussianBlur, FinishEffect.DirectionalBlur,
-            FinishEffect.ZoomBlur, FinishEffect.SpinBlur), blur)
+            FinishEffect.ZoomBlur, FinishEffect.SpinBlur, FinishEffect.TiltShift), blur)
         val curves = emptyMap<EditChannel, List<EditKeyframe>>()
             .withKey(EditChannel.GaussianBlur, 1_000, .8f, 0, 0f)
             .withKey(EditChannel.SpinBlur, 1_000, .4f, 0, 0f)
