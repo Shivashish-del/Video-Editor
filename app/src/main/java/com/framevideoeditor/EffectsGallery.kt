@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 internal const val EFFECT_SAMPLE_STRENGTH = .55f
 
 @Composable
-internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, strength: (FinishEffect) -> Float, onSelect: (FinishEffect) -> Unit) {
+internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, effects: List<FinishEffect>, strength: (FinishEffect) -> Float, onSelect: (FinishEffect) -> Unit) {
     val context = LocalContext.current
     val sample = rememberClipFrame(clip?.uri, clip?.let { it.startMs + it.length() / 4 } ?: 0L)
     val previews by produceState<Map<FinishEffect, ImageBitmap>>(emptyMap(), sample) {
@@ -33,7 +33,7 @@ internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, strength: (Fin
             value = withContext(Dispatchers.Default) { runCatching { renderEffectPreviews(context, frame) }.getOrDefault(emptyMap()) }
         }
     }
-    GalleryGrid(FinishEffect.entries) { effect, modifier ->
+    GalleryGrid(effects) { effect, modifier ->
         val amount = strength(effect)
         GalleryCard(effect.label, previews[effect] ?: sample, selected == effect, modifier,
             value = if (amount > 0f) "${(amount * 100).roundToInt()}%" else null) { onSelect(effect) }

@@ -5,6 +5,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun newEffectsHaveIndependentKeyframeChannels() {
+        val effects = listOf(FinishEffect.LightLeak, FinishEffect.Duotone, FinishEffect.Fisheye, FinishEffect.InkOutline)
+        effects.forEach { effect ->
+            val channel = EditChannel.valueOf(effect.name)
+            check(channel.picture && channel.effect == effect)
+            val base = VideoLook(strengths = mapOf(FinishEffect.Glow to .3f))
+            val curves = emptyMap<EditChannel, List<EditKeyframe>>().withKey(channel, 1_000, .8f, 0, 0f)
+            val look = base.at(curves, 500)
+            assertEquals(.4f, look.value(channel), .001f)
+            assertEquals(.3f, look.value(EditChannel.Glow), .001f)
+        }
+    }
+
     @Test fun textStartsAtPlayheadAndSurvivesClipSplit() {
         val text = requireNotNull(newTextLayer("title", 2_000, 1_000, 8_000))
         assertEquals(2_000L, text.startMs)

@@ -33,20 +33,24 @@ internal fun EditorToolbar(group: String, tools: List<EditorTool>, onBack: (() -
         }
         key(group) {
             val scroll = if (onBack == null) mainScroll else rememberScrollState()
+            val compactMain = group == "Media" && tools.size > 1
+            val row = Modifier.weight(1f)
             Row(
-                Modifier.weight(1f).horizontalScroll(scroll).padding(horizontal = 4.dp, vertical = 4.dp),
+                (if (compactMain) row else row.horizontalScroll(scroll)).padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 tools.forEach { tool ->
                     val colors = MaterialTheme.colorScheme
                     Surface(
                         onClick = tool.onClick,
+                        modifier = if (compactMain) Modifier.weight(1f) else Modifier,
                         color = if (tool.selected) colors.primary.copy(alpha = 0.14f) else colors.surface,
                         contentColor = if (tool.selected) colors.primary else colors.onSurface,
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Column(
-                            Modifier.widthIn(min = 60.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                            if (compactMain) Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            else Modifier.widthIn(min = 60.dp).padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {

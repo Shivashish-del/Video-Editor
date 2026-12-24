@@ -192,7 +192,10 @@ internal data class EditorSnapshot(
 )
 
 @Composable
-private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun TimelineClipCard(
+    clip: Clip, index: Int, selected: Boolean, modifier: Modifier = Modifier,
+    trimHandles: (@Composable () -> Unit)? = null, onClick: () -> Unit
+) {
     val thumbnail = rememberClipFrame(clip.uri, clip.startMs)
     Surface(onClick = onClick, modifier = modifier.width(136.dp).height(66.dp),
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
@@ -207,7 +210,8 @@ private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, modifier
                     Text(formatTime(clip.length()), color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
                 }
             }
-            if (selected) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
+            if (selected && trimHandles == null) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
+            trimHandles?.invoke()
         }
     }
 }
@@ -665,19 +669,20 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
 
-    fun saveClipRange(newStart: Long = startMs, newEnd: Long = if (endMs > 0) endMs else durationMs) {
+    fun saveClipRange(newStart: Long = startMs, newEnd: Long = if (endMs > 0) endMs else durationMs, seekToEnd: Boolean = false) {
         val clip = clips.getOrNull(selected) ?: return
         val sourceEnd = if (durationMs > 0) durationMs else newEnd
         if (newStart < 0L || newEnd <= newStart || newEnd > sourceEnd) {
             Toast.makeText(context, "Choose a valid range inside the clip", Toast.LENGTH_SHORT).show()
             return
         }
+        if (newStart == clip.startMs && newEnd == clip.endMs) return
         rememberEdit()
         startMs = newStart
         endMs = newEnd
-        positionMs = newStart
+        positionMs = if (seekToEnd) newEnd - 1L else newStart
         clips = clips.toMutableList().also { it[selected] = clip.copy(startMs = newStart, endMs = newEnd) }
-        player.seekTo(newStart)
+        player.seekTo(positionMs)
         Toast.makeText(context, "Trim applied", Toast.LENGTH_SHORT).show()
     }
 
@@ -989,6 +994,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     var joinIndex by remember { mutableIntStateOf(0) }
     var selectedEffect by remember { mutableStateOf<FinishEffect?>(null) }
+    var showAppliedEffects by remember { mutableStateOf(false) }
     var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
     var colorControl by remember { mutableStateOf(EditChannel.Brightness) }
     var nullControl by remember { mutableStateOf("Move") }
@@ -1394,16 +1400,27 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         clips.sumOf { clip -> clip.textLayers.count { it.followsNull } } +
         stickerTransforms.take(stickerUris.size).count { it.followsNull } +
         if (textFollowsNull && overlayText.isNotBlank()) 1 else 0
+    val moreTools = buildList {
+        add(EditorTool("Overlay", Icons.Default.Layers) { activeTool = "Overlay" })
+        add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
+        add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
+        add(EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" })
+        add(EditorTool("Canvas", Icons.Default.AspectRatio) { activeTool = "Canvas" })
+        add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
+        add(EditorTool("Mask", Icons.Default.Crop, clipMask.enabled) { activeTool = "Mask" })
+        add(EditorTool("Chroma Key", Icons.Default.Colorize) { activeTool = "Chroma Key" })
+        if (clips.size >= 2) add(EditorTool("Transitions", Icons.Default.SwapHoriz) {
+            joinIndex = selected.coerceAtMost(clips.lastIndex - 1)
+            activeTool = "Transitions"
+        })
+        add(EditorTool(if (nullCreated) "Null" else "Add Null", Icons.Default.Layers) { openOrCreateNull() })
+        add(EditorTool("Add media", Icons.Default.VideoLibrary) { mediaPicker = "video" })
+    }
     val toolItems = when (toolGroup) {
         "Edit" -> listOf(
-            EditorTool("Trim", Icons.Default.CropFree, activeTool == "Trim") { activeTool = "Trim" },
             EditorTool("Split", Icons.Default.ContentCut) { splitAtPlayhead() },
-            EditorTool("Speed", Icons.Default.Speed) { activeTool = "Speed" },
-            EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" },
-            EditorTool("Chroma Key", Icons.Default.Colorize) { activeTool = "Chroma Key" },
-            EditorTool("Duplicate", Icons.Default.ContentCopy) {
-                activeClip?.let { clip -> rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, clip.copy()) } }
-            },
+            EditorTool("Trim", Icons.Default.CropFree, activeTool == "Trim") { activeTool = "Trim" },
+            EditorTool("Volume", Icons.Default.VolumeUp) { activeTool = "Clip volume" },
             EditorTool("Delete", Icons.Default.Delete) {
                 if (activeClip != null) {
                     rememberEdit()
@@ -1414,6 +1431,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         activeTool = "Media"
                     } else loadClip(selected.coerceAtMost(clips.lastIndex))
                 }
+            },
+            EditorTool("Speed", Icons.Default.Speed) { activeTool = "Speed" },
+            EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" },
+            EditorTool("Duplicate", Icons.Default.ContentCopy) {
+                activeClip?.let { clip -> rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, clip.copy()) } }
             }
         ) + buildList {
             if (selected > 0) add(EditorTool("Move earlier", Icons.Default.ChevronLeft) { moveClip(selected, selected - 1) })
@@ -1580,28 +1602,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
             add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
         }
-        else -> buildList {
-            add(EditorTool("Add media", Icons.Default.VideoLibrary) { mediaPicker = "video" })
-            if (activeClip != null) {
-                add(EditorTool("Edit", Icons.Default.ContentCut) { activeTool = "Edit" })
-                add(EditorTool("Audio", Icons.Default.MusicNote) { activeTool = "Audio" })
-                add(EditorTool("Text", Icons.Default.TextFields) { beginTextEdit() })
-                add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
-                add(EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" })
-                add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
-                add(EditorTool("Mask", Icons.Default.Crop, clipMask.enabled) { activeTool = "Mask" })
-                add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
-                add(EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" })
-                add(EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" })
-                add(EditorTool("Canvas", Icons.Default.AspectRatio) { activeTool = "Canvas" })
-                add(EditorTool("Overlay", Icons.Default.Layers) { activeTool = "Overlay" })
-                if (clips.size >= 2) add(EditorTool("Transitions", Icons.Default.SwapHoriz) {
-                    joinIndex = selected.coerceAtMost(clips.lastIndex - 1)
-                    activeTool = "Transitions"
-                })
-                add(EditorTool(if (nullCreated) "Null" else "Add Null", Icons.Default.Layers) { openOrCreateNull() })
-            }
-        }
+        "More" -> emptyList()
+        else -> if (activeClip == null) listOf(EditorTool("Add media", Icons.Default.VideoLibrary) { mediaPicker = "video" })
+        else listOf(
+            EditorTool("Edit", Icons.Default.ContentCut) { activeTool = "Edit" },
+            EditorTool("Audio", Icons.Default.MusicNote) { activeTool = "Audio" },
+            EditorTool("Text", Icons.Default.TextFields) { beginTextEdit() },
+            EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" },
+            EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" },
+            EditorTool("More", Icons.Default.MoreHoriz) { activeTool = "More" }
+        )
     }
 
     Scaffold(
@@ -1970,7 +1980,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         val dragModifier = rememberClipDrag(clips, clipScroll, ::moveClip)
                         Row(Modifier.weight(1f).horizontalScroll(clipScroll), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             clips.forEachIndexed { index, clip ->
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected, modifier = dragModifier(index), onClick = {
+                                val showTrim = index == selected && activeTool in setOf("Edit", "Trim") &&
+                                    clip.length() > 0 && durationMs >= clip.endMs
+                                val handles: (@Composable () -> Unit)? = if (showTrim) { {
+                                    ClipTrimHandles(clip, durationMs, { player.pause() }) { from, to, isStart ->
+                                        saveClipRange(from, to, seekToEnd = !isStart)
+                                    }
+                                } } else null
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected,
+                                    modifier = dragModifier(index), trimHandles = handles, onClick = {
                                     if (index != selected) loadClip(index)
                                     activeTool = "Edit"
                                 })
@@ -2093,10 +2111,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             if (filter != videoLook.filter) { rememberEdit(); changeChannel(EditChannel.Filter, filter.ordinal.toFloat()) }
                         }
                     }
+                    "More" -> ControlTiles(moreTools.map {
+                        ControlTile(it.label, it.icon, selected = it.selected, onSelect = it.onClick)
+                    }, compact = true)
                     "Effects" -> {
-                        Text("Effects", style = MaterialTheme.typography.titleMedium)
-                        selectedEffect?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
-                        EffectsGallery(activeClip, selectedEffect, ::effectStrength) { effect ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!showAppliedEffects, { showAppliedEffects = false }, label = { Text("All effects") })
+                            FilterChip(showAppliedEffects, { showAppliedEffects = true }, label = { Text("Applied") })
+                        }
+                        val applied = FinishEffect.entries.filter { effect ->
+                            clipLook.value(EditChannel.valueOf(effect.name)) > 0f || EditChannel.valueOf(effect.name) in clipCurves
+                        }
+                        val visible = if (showAppliedEffects) applied else FinishEffect.entries
+                        selectedEffect?.takeIf { it in visible }?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
+                        if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
+                        else EffectsGallery(activeClip, selectedEffect, visible, ::effectStrength) { effect ->
                             selectedEffect = effect
                             if (effectStrength(effect) == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
                                 rememberEdit()
@@ -2533,7 +2562,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             OutlinedButton(onClick = { rememberEdit(); rotationDegrees = (rotationDegrees + 90) % 360 }) { Icon(Icons.Default.RotateRight, "Rotate right") }
                         }
                     }
-                    "Edit" -> Text("Choose a clip edit below.", style = MaterialTheme.typography.titleMedium)
                     "Trim" -> {
                         Text("Trim at the playhead", style = MaterialTheme.typography.titleMedium)
                         if (activeClip != null && durationMs > 0) {
@@ -2552,10 +2580,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             OutlinedButton(onClick = { saveClipRange(0L, durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Reset") }
                         }
                     }
-                    "Media" -> {
-                        Text("Edit your video", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Select a clip in the timeline, then choose a tool below.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
-                    }
                 }
                 if (exporting) {
                     LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF35D8C4))
@@ -2566,8 +2590,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val editingArea: @Composable () -> Unit = {
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    if (activeTool != "Media" && textDraft == null) {
-                        if (durationMs > 0 && activeClip != null && activeTool != "Trim" && activeTool != "Transitions") {
+                    if (activeTool !in setOf("Media", "Edit") && textDraft == null) {
+                        if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More")) {
                             ThinEditorSlider(
                                 label = "Clip playhead",
                                 value = positionMs.coerceIn(0, durationMs).toFloat(),

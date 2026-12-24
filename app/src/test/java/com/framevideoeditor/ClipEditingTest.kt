@@ -5,6 +5,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ClipEditingTest {
+    @Test fun trimHandlesKeepRangeWithinSourceAndPreventCrossing() {
+        assertEquals(3_000L, draggedTrimTime(true, 2_000, 6_000, 9_000, .25f))
+        assertEquals(5_900L, draggedTrimTime(true, 2_000, 6_000, 9_000, 2f))
+        assertEquals(0L, draggedTrimTime(true, 2_000, 6_000, 9_000, -2f))
+        assertEquals(2_100L, draggedTrimTime(false, 2_000, 6_000, 9_000, -2f))
+        assertEquals(9_000L, draggedTrimTime(false, 2_000, 6_000, 9_000, 2f))
+    }
+
     @Test fun dragCommitsOnlyAfterCrossingTheNextSlotMidpoint() {
         assertEquals(1, clipDropIndex(1, 82f, 192f, 4))
         assertEquals(2, clipDropIndex(1, 103f, 192f, 4))

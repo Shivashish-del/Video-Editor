@@ -25,7 +25,11 @@ internal enum class FinishEffect(val label: String, val description: String) {
     Matte("Matte fade", "Lift shadows with a faded finish."),
     Sharpen("Sharpen", "Bring out fine edges."),
     Halftone("Halftone", "Turn tones into printed dots."),
-    Thermal("Thermal", "Map brightness to heat colors.")
+    Thermal("Thermal", "Map brightness to heat colors."),
+    LightLeak("Light Leak", "Add a warm flare along the edge."),
+    Duotone("Duotone", "Blend cool shadows with peach highlights."),
+    Fisheye("Fisheye", "Bow the image around the center."),
+    InkOutline("Ink Outline", "Trace high-contrast edges in dark ink.")
 }
 
 internal enum class VideoFilter(
@@ -82,6 +86,7 @@ uniform float uVignette;
 uniform vec3 uExtraEffects;
 uniform vec3 uStyle;
 uniform vec3 uDetail;
+uniform vec4 uCreative;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -117,6 +122,11 @@ void main() {
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
         uv = (floor(uv * uSize / cell) + 0.5) * cell / uSize;
+    }
+    if (uCreative.z > 0.0) {
+        vec2 point = (uv - 0.5) * 2.0;
+        float radius = min(1.0, dot(point, point) * 0.5);
+        uv = 0.5 + 0.5 * point * (1.0 - 0.65 * uCreative.z * (1.0 - radius));
     }
     vec4 color = texture2D(uFrame, uv);
     if (uBlur > 0.0) {
@@ -220,6 +230,25 @@ void main() {
         vec3 thermal = mix(vec3(0.02, 0.08, 0.35), vec3(0.95, 0.05, 0.16), smoothstep(0.0, 0.5, heat));
         thermal = mix(thermal, vec3(1.0, 0.95, 0.22), smoothstep(0.45, 1.0, heat));
         color.rgb = mix(color.rgb, thermal, uDetail.z);
+    }
+    if (uCreative.x > 0.0) {
+        vec2 edge = (vTexCoord - vec2(-0.03, 0.66)) * vec2(1.5, 0.9);
+        float flare = 1.0 - smoothstep(0.02, 0.72, length(edge));
+        color.rgb += vec3(1.0, 0.33, 0.08) * (0.85 * flare * uCreative.x);
+    }
+    if (uCreative.y > 0.0) {
+        float light = clamp(dot(color.rgb, uLuma), 0.0, 1.0);
+        vec3 duotone = mix(vec3(0.01, 0.035, 0.13), vec3(1.0, 0.56, 0.28), light);
+        color.rgb = mix(color.rgb, duotone, uCreative.y);
+    }
+    if (uCreative.w > 0.0) {
+        vec2 stepSize = shortSide / uSize * 0.006;
+        float gx = dot(texture2D(uFrame, uv + vec2(stepSize.x, 0.0)).rgb -
+            texture2D(uFrame, uv - vec2(stepSize.x, 0.0)).rgb, uLuma);
+        float gy = dot(texture2D(uFrame, uv + vec2(0.0, stepSize.y)).rgb -
+            texture2D(uFrame, uv - vec2(0.0, stepSize.y)).rgb, uLuma);
+        float edge = smoothstep(0.025, 0.19, length(vec2(gx, gy)));
+        color.rgb = mix(color.rgb, vec3(0.012, 0.018, 0.026), uCreative.w * edge);
     }
     if (uKeySettings.x > 0.0 || uRemoval.x > 0.0) {
         float keep;
@@ -329,6 +358,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                     values[FinishEffect.Scanlines] ?: 0f, values[FinishEffect.Matte] ?: 0f))
                 program.setFloatsUniform("uDetail", floatArrayOf(values[FinishEffect.Sharpen] ?: 0f,
                     values[FinishEffect.Halftone] ?: 0f, values[FinishEffect.Thermal] ?: 0f))
+                program.setFloatsUniform("uCreative", floatArrayOf(values[FinishEffect.LightLeak] ?: 0f,
+                    values[FinishEffect.Duotone] ?: 0f, values[FinishEffect.Fisheye] ?: 0f, values[FinishEffect.InkOutline] ?: 0f))
                 program.setFloatsUniform("uMaskStyle", floatArrayOf(clipMask.shape.shaderId, clipMask.feather, if (clipMask.inverted) 1f else 0f))
                 program.setFloatsUniform("uMaskPose", floatArrayOf(clipMask.x, clipMask.y, clipMask.size, clipMask.rotation))
                 program.setFloatUniform("uTime", (presentationTimeUs % 20_000_000L) / 1_000_000f)

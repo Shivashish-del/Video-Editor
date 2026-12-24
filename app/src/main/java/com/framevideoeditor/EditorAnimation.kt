@@ -28,6 +28,10 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Sharpen("Sharpen", 0f..1f, 0f),
     Halftone("Halftone", 0f..1f, 0f),
     Thermal("Thermal", 0f..1f, 0f),
+    LightLeak("Light Leak", 0f..1f, 0f),
+    Duotone("Duotone", 0f..1f, 0f),
+    Fisheye("Fisheye", 0f..1f, 0f),
+    InkOutline("Ink Outline", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -69,7 +73,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..Thermal
+    val picture: Boolean get() = this in Brightness..InkOutline
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
