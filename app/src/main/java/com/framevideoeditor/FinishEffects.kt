@@ -29,7 +29,10 @@ internal enum class FinishEffect(val label: String, val description: String) {
     LightLeak("Light Leak", "Add a warm flare along the edge."),
     Duotone("Duotone", "Blend cool shadows with peach highlights."),
     Fisheye("Fisheye", "Bow the image around the center."),
-    InkOutline("Ink Outline", "Trace high-contrast edges in dark ink.")
+    InkOutline("Ink Outline", "Trace high-contrast edges in dark ink."),
+    WaveDistortion("Wave Distortion", "Ripple the frame in moving bands."),
+    PrismMirror("Prism Mirror", "Fold the image across two mirror axes."),
+    PixelStretch("Pixel Stretch", "Pull bands of color sideways.")
 }
 
 internal enum class VideoFilter(
@@ -87,6 +90,7 @@ uniform vec3 uExtraEffects;
 uniform vec3 uStyle;
 uniform vec3 uDetail;
 uniform vec4 uCreative;
+uniform vec3 uWarp;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -118,6 +122,17 @@ void main() {
         float band = floor(uv.y * 28.0);
         float phase = fract(sin(band * 9.7 + floor(uTime * 8.0)) * 613.9);
         uv.x += (phase - 0.5) * uExtraEffects.z * 0.18 * step(0.77, phase);
+    }
+    if (uWarp.x > 0.0) {
+        uv.x += sin(uv.y * 35.0 + uTime * 4.0) * 0.09 * uWarp.x * (4.0 * uv.x * (1.0 - uv.x));
+    }
+    if (uWarp.y > 0.0) {
+        uv = mix(uv, 0.5 + abs(uv - 0.5), uWarp.y);
+    }
+    if (uWarp.z > 0.0) {
+        float band = floor(uv.y * 28.0);
+        float reach = 0.4 + 0.1 * sin(band * 8.9);
+        uv.x = mix(uv.x, min(uv.x, reach), uWarp.z);
     }
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
@@ -358,6 +373,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                     values[FinishEffect.Scanlines] ?: 0f, values[FinishEffect.Matte] ?: 0f))
                 program.setFloatsUniform("uDetail", floatArrayOf(values[FinishEffect.Sharpen] ?: 0f,
                     values[FinishEffect.Halftone] ?: 0f, values[FinishEffect.Thermal] ?: 0f))
+                program.setFloatsUniform("uWarp", floatArrayOf(values[FinishEffect.WaveDistortion] ?: 0f,
+                    values[FinishEffect.PrismMirror] ?: 0f, values[FinishEffect.PixelStretch] ?: 0f))
                 program.setFloatsUniform("uCreative", floatArrayOf(values[FinishEffect.LightLeak] ?: 0f,
                     values[FinishEffect.Duotone] ?: 0f, values[FinishEffect.Fisheye] ?: 0f, values[FinishEffect.InkOutline] ?: 0f))
                 program.setFloatsUniform("uMaskStyle", floatArrayOf(clipMask.shape.shaderId, clipMask.feather, if (clipMask.inverted) 1f else 0f))

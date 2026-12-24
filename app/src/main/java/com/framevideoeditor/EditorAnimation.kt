@@ -32,6 +32,9 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Duotone("Duotone", 0f..1f, 0f),
     Fisheye("Fisheye", 0f..1f, 0f),
     InkOutline("Ink Outline", 0f..1f, 0f),
+    WaveDistortion("Wave Distortion", 0f..1f, 0f),
+    PrismMirror("Prism Mirror", 0f..1f, 0f),
+    PixelStretch("Pixel Stretch", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -66,17 +69,22 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     MaskY("Mask Y", -1f..1f, 0f),
     MaskSize("Mask size", .1f..2f, .75f),
     MaskRotation("Mask angle", -180f..180f, 0f),
-    MaskFeather("Mask feather", 0f..1f, .1f);
+    MaskFeather("Mask feather", 0f..1f, .1f),
+    CameraX("Pan X", -1f..1f, 0f),
+    CameraY("Pan Y", -1f..1f, 0f),
+    CameraZoom("Zoom", .5f..4f, 1f),
+    CameraRoll("Roll", -180f..180f, 0f);
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
     val stepped: Boolean get() = this == Filter || this == Mirror
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..InkOutline
+    val picture: Boolean get() = this in Brightness..PixelStretch
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
+    val camera: Boolean get() = this in CameraX..CameraRoll
     val mask: Boolean get() = this in MaskX..MaskFeather
 }
 

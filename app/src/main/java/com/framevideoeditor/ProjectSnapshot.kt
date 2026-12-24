@@ -41,6 +41,22 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson()))
                     }
                 })
+                clip.camera?.let { camera ->
+                    put("camera", JSONObject().apply {
+                        EditChannel.entries.filter { it.camera }.forEach { put(it.name, camera.value(it).toDouble()) }
+                    })
+                }
+                if (clip.drawings.isNotEmpty()) put("drawings", JSONArray().apply {
+                    clip.drawings.forEach { drawing ->
+                        put(JSONObject().put("color", drawing.color).put("width", drawing.width.toDouble())
+                            .put("closed", drawing.closed).put("filled", drawing.filled)
+                            .put("points", JSONArray().apply {
+                                drawing.points.forEach { point ->
+                                    put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()))
+                                }
+                            }))
+                    }
+                })
                 clip.videoOverlay?.let { layer ->
                     put("videoOverlay", JSONObject().put("uri", layer.uri.toString()).put("durationMs", layer.durationMs)
                         .put("aspect", layer.aspect.toDouble()).put("startMs", layer.startMs)
@@ -164,6 +180,20 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat(),
                     optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"))
             }.filter { it.text.isNotBlank() && it.endMs > it.startMs },
+            camera = optJSONObject("camera")?.let { data ->
+                EditChannel.entries.filter { it.camera }.fold(CameraPose()) { camera, channel ->
+                    val value = data.optDouble(channel.name, channel.neutral.toDouble()).toFloat()
+                    camera.changed(channel, value.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
+                }
+            },
+            drawings = objects("drawings") {
+                val points = objects("points") {
+                    DrawPoint(optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat())
+                }.filter { it.x in 0f..1f && it.y in 0f..1f }.take(1_500)
+                val width = optDouble("width", .014).toFloat()
+                DrawPath(points, optInt("color", -1), width.takeIf { it in .003f.. .06f } ?: .014f,
+                    optBoolean("closed"), optBoolean("filled"))
+            }.filter { it.points.isNotEmpty() }.take(128),
             videoOverlay = optJSONObject("videoOverlay")?.let { layer ->
                 VideoOverlayLayer(Uri.parse(layer.getString("uri")), layer.getLong("durationMs"),
                     layer.getDouble("aspect").toFloat(), layer.getLong("startMs"), layer.optLong("sourceStartMs"),

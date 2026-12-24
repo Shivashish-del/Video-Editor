@@ -101,7 +101,9 @@ internal data class Clip(
     val mask: ClipMask = ClipMask(),
     val followsNull: Boolean = false,
     val textLayers: List<TimedTextLayer> = emptyList(),
-    val videoOverlay: VideoOverlayLayer? = null
+    val videoOverlay: VideoOverlayLayer? = null,
+    val camera: CameraPose? = null,
+    val drawings: List<DrawPath> = emptyList()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -339,10 +341,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val previewFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L) }
     val previewTransform = remember { VideoTransformEffect() }
+    val previewCamera = remember { CameraObjectEffect() }
     val previewTransitions = remember { TransitionRenderer() }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
-            setVideoEffects(listOf(previewTransform, previewFinish) + previewTransitions.effects)
+            setVideoEffects(listOf(previewTransform, previewCamera, previewFinish) + previewTransitions.effects)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     previewError = "Preview couldn’t play this clip (${error.errorCodeName})."
@@ -414,10 +417,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val videoLook = clipLook.at(clipCurves, positionMs)
     val clipTransform = activeClip?.transform ?: VideoTransform()
     val clipFollowsNull = nullCreated && activeClip?.followsNull == true
-    val previewEffects = remember(rotationDegrees, previewTransform, previewFinish, previewTransitions) {
+    val previewEffects = remember(rotationDegrees, previewTransform, previewCamera, previewFinish, previewTransitions) {
         buildList<androidx.media3.common.Effect> {
             if (rotationDegrees != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             add(previewTransform)
+            add(previewCamera)
             add(previewFinish)
             addAll(previewTransitions.effects)
         }
@@ -437,12 +441,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
         previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
         previewFinish.maskSource = activeClip?.uri?.toString().orEmpty()
+        val camera = activeClip?.camera
+        previewCamera.poseAt = { timeUs -> camera?.at(clipCurves, timeUs / 1_000L) ?: CameraPose() }
         previewTransform.transformAt = { timeUs -> clipTransform.at(clipCurves, timeUs / 1_000L) }
         previewTransform.parentAt = { timeUs ->
             if (clipFollowsNull) baseRig.at(clipCurves, timeUs / 1_000L).videoTransform() else VideoTransform()
         }
     }
-    val previewEdit = rememberUpdatedState(listOf(compareColor, clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask,
+    val previewEdit = rememberUpdatedState(listOf(compareColor, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
@@ -792,6 +798,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     parentAt = { timeUs -> rigAt(timeUs, clip.followsNull).videoTransform() }
                 })
             }
+            clip.camera?.let { camera ->
+                effects.add(CameraObjectEffect().apply { poseAt = { timeUs -> camera.at(exportCurves, timeUs / 1_000) } })
+            }
             (mixedCanvasAspect ?: canvasRatio.aspect)?.let { aspect ->
                 effects.add(Presentation.createForAspectRatio(aspect, Presentation.LAYOUT_SCALE_TO_FIT))
             }
@@ -866,6 +875,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     outputTime(layer.startMs), outputTime(layer.endMs)
                 ) { timeUs -> rigAt(timeUs, layer.followsNull) })
             }
+            if (clip.drawings.isNotEmpty()) visualOverlays.add(DrawingOverlay(clip.drawings))
             clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
             if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
@@ -997,6 +1007,71 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var showAppliedEffects by remember { mutableStateOf(false) }
     var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
     var colorControl by remember { mutableStateOf(EditChannel.Brightness) }
+    var cameraChannel by remember { mutableStateOf(EditChannel.CameraX) }
+    var trackFrom by remember(selected) { mutableStateOf<Long?>(null) }
+    var trackingJob by remember { mutableStateOf<Job?>(null) }
+    var trackProgress by remember { mutableFloatStateOf(0f) }
+    var trackingMessage by remember(selected) { mutableStateOf<String?>(null) }
+    var drawMode by remember { mutableStateOf(DrawMode.Freehand) }
+    var drawColor by remember { mutableIntStateOf(0xFFFFFFFF.toInt()) }
+    var drawWidth by remember { mutableFloatStateOf(.014f) }
+    var closePath by remember { mutableStateOf(false) }
+    var fillPath by remember { mutableStateOf(false) }
+    var vectorNodes by remember(selected, activeClip?.uri) { mutableStateOf(emptyList<DrawPoint>()) }
+    val draftPath = DrawPath(vectorNodes, drawColor, drawWidth, closePath, fillPath)
+    val drawingScope = rememberCoroutineScope()
+
+    fun updateEditorClip(edit: (Clip) -> Clip) {
+        val clip = clips.getOrNull(selected) ?: return
+        clips = clips.toMutableList().also { it[selected] = edit(clip) }
+    }
+
+    fun saveDrawing(path: DrawPath) {
+        val clip = clips.getOrNull(selected) ?: return
+        if (path.points.isEmpty() || clip.drawings.size >= 128) return
+        rememberEdit()
+        updateEditorClip { it.copy(drawings = it.drawings + path) }
+    }
+
+    fun runCameraTrack(clip: Clip, time: Long, seed: TrackPoint) {
+        trackFrom = null
+        player.pause()
+        val index = selected
+        trackingMessage = null
+        trackProgress = 0f
+        trackingJob = drawingScope.launch {
+            try {
+                val end = minOf(clip.endMs, time + CAMERA_TRACK_LIMIT_MS)
+                val points = trackCameraPoint(context, clip.uri, time, end, seed) { progress ->
+                    withContext(Dispatchers.Main) { trackProgress = progress }
+                }
+                if (selected != index || clips.getOrNull(index) != clip) return@launch
+                if (points.size < 2) {
+                    trackingMessage = "Couldn’t follow this point. Try a sharp, visible detail."
+                } else {
+                    rememberEdit()
+                    val camera = clip.camera ?: CameraPose(zoom = 1.25f)
+                    updateEditorClip {
+                        it.copy(camera = camera, curves = trackingCameraCurves(it.curves, points, clip.startMs, camera))
+                    }
+                    trackingMessage = "Tracked %.1f s. Pan keyframes are ready to edit."
+                        .format((points.last().timeMs - time) / 1_000f)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (selected == index) trackingMessage = "Couldn’t read the frames for tracking."
+            } finally {
+                trackingJob = null
+            }
+        }
+    }
+
+    trackFrom?.let { time ->
+        activeClip?.let { clip ->
+            CameraTrackPicker(clip, time, onDismiss = { trackFrom = null }) { seed -> runCameraTrack(clip, time, seed) }
+        }
+    }
     var nullControl by remember { mutableStateOf("Move") }
     var linkClips by remember { mutableStateOf(false) }
     var transformAxis by remember { mutableStateOf(EditChannel.Z) }
@@ -1129,6 +1204,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.CutoutAmount -> clip?.backgroundRemoval?.amount ?: channel.neutral
             EditChannel.CutoutFeather -> clip?.backgroundRemoval?.feather ?: channel.neutral
             else -> when {
+                channel.camera -> (clip?.camera ?: CameraPose()).value(channel)
                 channel.mask -> (clip?.mask ?: ClipMask()).value(channel)
                 channel.videoTransform -> (clip?.transform ?: VideoTransform()).value(channel)
                 else -> (clip?.look ?: projectLook).value(channel)
@@ -1193,6 +1269,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.CutoutAmount -> updateRemoval { it.copy(amount = value) }
             EditChannel.CutoutFeather -> updateRemoval { it.copy(feather = value) }
             else -> when {
+                channel.camera -> updateEditorClip { it.copy(camera = (it.camera ?: CameraPose()).changed(channel, value)) }
                 channel.mask -> updateMask { it.withValue(channel, value) }
                 channel.videoTransform -> updateVideoTransform { it.withValue(channel, value) }
                 else -> changeLook { it.withValue(channel, value) }
@@ -1227,7 +1304,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val keyed = points.any { it.timeMs == positionMs.coerceIn(from, to.coerceAtLeast(from)) }
         val display = when (channel) {
             EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.TextRotation, EditChannel.LayerRotation,
-            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation -> "${value.roundToInt()}°"
+            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation, EditChannel.CameraRoll -> "${value.roundToInt()}°"
             EditChannel.Filter -> VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)].label
             EditChannel.Mirror -> if (value >= .5f) "On" else "Off"
             EditChannel.Brightness, EditChannel.Contrast, EditChannel.Saturation -> "${((value - channel.neutral) * 100).roundToInt()}%"
@@ -1386,6 +1463,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val graphGroups = buildMap {
         put("Video", EditChannel.entries.filter { it.videoTransform })
+        if (activeClip?.camera != null) put("Camera", EditChannel.entries.filter { it.camera })
         put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
         put("Effects", EditChannel.entries.filter { it.effect != null })
         if (overlayText.isNotBlank() || selectedTextLayer != null) put("Text", EditChannel.entries.filter { it.text })
@@ -1404,6 +1482,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         stickerTransforms.take(stickerUris.size).count { it.followsNull } +
         if (textFollowsNull && overlayText.isNotBlank()) 1 else 0
     val moreTools = buildList {
+        add(EditorTool("Camera", Icons.Default.Videocam) { activeTool = "Camera" })
+        add(EditorTool("Draw", Icons.Default.Draw) { player.pause(); activeTool = "Draw" })
         add(EditorTool("Overlay", Icons.Default.Layers) { activeTool = "Overlay" })
         add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
         add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
@@ -1595,6 +1675,23 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 if (canvasRatio != ratio) { rememberEdit(); canvasRatio = ratio }
             }
         }
+        "Camera" -> buildList {
+            if (activeClip?.camera == null) add(EditorTool("Add camera", Icons.Default.Videocam) {
+                rememberEdit()
+                updateEditorClip { it.copy(camera = CameraPose()) }
+            })
+            if (trackingJob != null) add(EditorTool("Cancel tracking", Icons.Default.Close) { trackingJob?.cancel() })
+            else if (endMs - startMs >= 260) add(EditorTool("Track point", Icons.Default.CenterFocusStrong) {
+                player.pause()
+                trackFrom = positionMs.coerceIn(startMs, endMs - 260)
+            })
+            add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
+        }
+        "Draw" -> listOf(
+            EditorTool("Freehand", Icons.Default.Brush, drawMode == DrawMode.Freehand) { drawMode = DrawMode.Freehand },
+            EditorTool("Vector", Icons.Default.Polyline, drawMode == DrawMode.Vector) { drawMode = DrawMode.Vector },
+            EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
+        )
         "Transitions" -> listOf(EditorTool("Done", Icons.Default.Check) {
             if (joinPreviewEnd != null) player.pause()
             joinPreviewEnd = null
@@ -1826,6 +1923,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         modifier = Modifier.align(Alignment.Center).offset(x = maxWidth * (x / 2), y = -maxHeight * (y / 2)))
                                 }
                             }
+                            val isDrawing = activeTool == "Draw" && !fullScreenPreview && activeClip.drawings.size < 128
+                            if (activeClip.drawings.isNotEmpty() || isDrawing) {
+                                DrawingLayer(activeClip.drawings, drawMode.takeIf { isDrawing }, draftPath.takeIf { isDrawing },
+                                    onVectorPoint = { if (vectorNodes.size < 128) vectorNodes = vectorNodes + it },
+                                    onMoveVectorPoint = { index, point ->
+                                        if (index in vectorNodes.indices) vectorNodes = vectorNodes.toMutableList().also { it[index] = point }
+                                    },
+                                    onFreehand = { saveDrawing(DrawPath(it, drawColor, drawWidth)) })
+                            }
                             activeCaption?.let { cue ->
                                 CaptionPreview(cue.text, Modifier.align(Alignment.BottomCenter).padding(6.dp))
                             }
@@ -1874,6 +1980,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeTool == "Keyframes") activeTool = "Media"
                     else {
                         if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
+                        if (activeTool == "Camera" && activeClip?.camera != null) {
+                            keyframeGroup = "Camera"
+                            keyframeChannel = cameraChannel
+                        }
                         activeTool = "Keyframes"
                     }
                 }, enabled = activeClip != null && textDraft == null) {
@@ -1947,6 +2057,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         DropdownMenu(expanded = showAddTrack, onDismissRequest = { showAddTrack = false }) {
                             DropdownMenuItem(text = { Text("Video clips") }, leadingIcon = { Icon(Icons.Default.VideoLibrary, null) },
                                 onClick = { showAddTrack = false; mediaPicker = "video" })
+                            DropdownMenuItem(text = { Text("Camera") }, leadingIcon = { Icon(Icons.Default.Videocam, null) },
+                                enabled = activeClip != null, onClick = { showAddTrack = false; activeTool = "Camera" })
+                            DropdownMenuItem(text = { Text("Drawing") }, leadingIcon = { Icon(Icons.Default.Draw, null) },
+                                enabled = activeClip != null, onClick = { showAddTrack = false; player.pause(); activeTool = "Draw" })
                             DropdownMenuItem(text = { Text("Null layer") }, leadingIcon = { Icon(Icons.Default.Layers, null) },
                                 enabled = activeClip != null, onClick = {
                                     showAddTrack = false
@@ -1995,6 +2109,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 // Stacked editing tracks for video, text, overlays and audio.
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     nullLane()
+                    if (activeClip?.camera != null) FilterChip(activeTool == "Camera",
+                        onClick = { activeTool = "Camera" }, label = { Text("Camera") },
+                        leadingIcon = { Icon(Icons.Default.Videocam, null, Modifier.size(16.dp)) })
+                    if (activeClip?.drawings?.isNotEmpty() == true) FilterChip(activeTool == "Draw",
+                        onClick = { player.pause(); activeTool = "Draw" }, label = { Text("Drawing") },
+                        leadingIcon = { Icon(Icons.Default.Draw, null, Modifier.size(16.dp)) })
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
                         val clipScroll = rememberScrollState()
@@ -2103,7 +2223,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -2130,6 +2250,58 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         AnimatedValue(EditChannel.Filter)
                         FilterGallery(activeClip, videoLook.filter) { filter ->
                             if (filter != videoLook.filter) { rememberEdit(); changeChannel(EditChannel.Filter, filter.ordinal.toFloat()) }
+                        }
+                    }
+                    "Camera" -> {
+                        if (trackingJob != null) LinearProgressIndicator(progress = { trackProgress }, modifier = Modifier.fillMaxWidth())
+                        trackingMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (activeClip?.camera == null) Text("Add a camera or track a point in the video.")
+                        else {
+                            ControlTiles(EditChannel.entries.filter { it.camera }.map { channel ->
+                                val icon = when (channel) {
+                                    EditChannel.CameraX -> Icons.Default.SwapHoriz
+                                    EditChannel.CameraY -> Icons.Default.SwapVert
+                                    EditChannel.CameraZoom -> Icons.Default.ZoomIn
+                                    else -> Icons.Default.RotateRight
+                                }
+                                ControlTile(channel.label, icon, selected = cameraChannel == channel) { cameraChannel = channel }
+                            }, compact = true)
+                            AnimatedValue(cameraChannel)
+                            TextButton(onClick = {
+                                rememberEdit()
+                                updateEditorClip { it.copy(camera = null, curves = it.curves.filterKeys { key -> !key.camera }) }
+                                trackingMessage = null
+                            }) { Text("Remove camera") }
+                        }
+                    }
+                    "Draw" -> {
+                        Text(if (drawMode == DrawMode.Freehand) "Draw on the preview" else "Tap to add points. Drag a point to move it.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            listOf("White" to 0xFFFFFFFF, "Cyan" to 0xFF35D8E6, "Yellow" to 0xFFFFD55C,
+                                "Pink" to 0xFFFF659A, "Black" to 0xFF151820).forEach { (label, color) ->
+                                IconButton(onClick = { drawColor = color.toInt() }) {
+                                    Icon(if (drawColor == color.toInt()) Icons.Default.CheckCircle else Icons.Default.Circle,
+                                        label, tint = Color(color))
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(enabled = activeClip?.drawings?.isNotEmpty() == true, onClick = {
+                                rememberEdit()
+                                updateEditorClip { it.copy(drawings = it.drawings.dropLast(1)) }
+                            }) { Icon(Icons.Default.DeleteOutline, "Remove last drawing") }
+                        }
+                        ThinEditorSlider(label = "Stroke width", value = drawWidth, range = .003f.. .06f, onChange = { drawWidth = it })
+                        if (drawMode == DrawMode.Vector) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                FilterChip(closePath, { closePath = !closePath }, label = { Text("Closed") })
+                                FilterChip(fillPath, { fillPath = !fillPath }, enabled = closePath, label = { Text("Fill") })
+                                TextButton(enabled = vectorNodes.isNotEmpty(), onClick = { vectorNodes = vectorNodes.dropLast(1) }) { Text("Undo point") }
+                            }
+                            Button(enabled = vectorNodes.size >= if (closePath) 3 else 2, onClick = {
+                                saveDrawing(draftPath)
+                                vectorNodes = emptyList()
+                            }) { Text("Add path") }
                         }
                     }
                     "More" -> ControlTiles(moreTools.map {
@@ -2612,7 +2784,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     if (activeTool !in setOf("Media", "Edit") && textDraft == null) {
-                        if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More")) {
+                        if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More", "Draw")) {
                             ThinEditorSlider(
                                 label = "Clip playhead",
                                 value = positionMs.coerceIn(0, durationMs).toFloat(),
@@ -2639,6 +2811,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             } else {
                 Column(Modifier.fillMaxSize()) {
                     val previewShare = if (textDraft != null) .76f
+                        else if (activeTool == "Draw") .55f
                         else if (activeTool in focusedTools && activeTool != "Filters") .40f else .49f
                     if (!fullScreenPreview) preview((availableHeight * previewShare).coerceIn(80.dp, 360.dp))
                     Box(Modifier.weight(1f).fillMaxWidth()) { editingArea() }
