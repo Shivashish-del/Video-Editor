@@ -1004,7 +1004,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     var joinIndex by remember { mutableIntStateOf(0) }
     var selectedEffect by remember { mutableStateOf<FinishEffect?>(null) }
-    var showAppliedEffects by remember { mutableStateOf(false) }
+    var effectFilter by remember { mutableStateOf(EffectGalleryFilter.All) }
     var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
     var colorControl by remember { mutableStateOf(EditChannel.Brightness) }
     var cameraChannel by remember { mutableStateOf(EditChannel.CameraX) }
@@ -2309,13 +2309,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }, compact = true)
                     "Effects" -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!showAppliedEffects, { showAppliedEffects = false }, label = { Text("All effects") })
-                            FilterChip(showAppliedEffects, { showAppliedEffects = true }, label = { Text("Applied") })
+                            EffectGalleryFilter.entries.forEach { filter ->
+                                FilterChip(effectFilter == filter, { effectFilter = filter }, label = { Text(filter.label) })
+                            }
                         }
-                        val applied = FinishEffect.entries.filter { effect ->
-                            clipLook.value(EditChannel.valueOf(effect.name)) > 0f || EditChannel.valueOf(effect.name) in clipCurves
+                        val visible = when (effectFilter) {
+                            EffectGalleryFilter.All -> FinishEffect.entries
+                            EffectGalleryFilter.Blur -> FinishEffect.entries.filter { it.isBlur }
+                            EffectGalleryFilter.Applied -> FinishEffect.entries.filter { effect ->
+                                val channel = EditChannel.valueOf(effect.name)
+                                clipLook.value(channel) > 0f || channel in clipCurves
+                            }
                         }
-                        val visible = if (showAppliedEffects) applied else FinishEffect.entries
                         selectedEffect?.takeIf { it in visible }?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
                         if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
                         else EffectsGallery(activeClip, selectedEffect, visible, ::effectStrength) { effect ->

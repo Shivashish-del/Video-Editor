@@ -35,6 +35,11 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     WaveDistortion("Wave Distortion", 0f..1f, 0f),
     PrismMirror("Prism Mirror", 0f..1f, 0f),
     PixelStretch("Pixel Stretch", 0f..1f, 0f),
+    GaussianBlur("Gaussian Blur", 0f..1f, 0f),
+    DirectionalBlur("Directional Blur", 0f..1f, 0f),
+    ZoomBlur("Zoom Blur", 0f..1f, 0f),
+    SpinBlur("Spin Blur", 0f..1f, 0f),
+    TurbulentDisplace("Turbulent Displace", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -80,7 +85,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..PixelStretch
+    val picture: Boolean get() = this in Brightness..TurbulentDisplace
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather

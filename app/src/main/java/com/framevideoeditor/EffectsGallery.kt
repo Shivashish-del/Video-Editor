@@ -23,14 +23,23 @@ import kotlin.math.roundToInt
 
 internal const val EFFECT_SAMPLE_STRENGTH = .55f
 
+internal enum class EffectGalleryFilter(val label: String) {
+    All("All effects"), Blur("Blur"), Applied("Applied")
+}
+
 @Composable
 internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, effects: List<FinishEffect>, strength: (FinishEffect) -> Float, onSelect: (FinishEffect) -> Unit) {
     val context = LocalContext.current
     val sample = rememberClipFrame(clip?.uri, clip?.let { it.startMs + it.length() / 4 } ?: 0L)
-    val previews by produceState<Map<FinishEffect, ImageBitmap>>(emptyMap(), sample) {
-        value = emptyMap()
-        sample?.let { frame ->
-            value = withContext(Dispatchers.Default) { runCatching { renderEffectPreviews(context, frame) }.getOrDefault(emptyMap()) }
+    val previews = remember(sample) { mutableStateMapOf<FinishEffect, ImageBitmap>() }
+    LaunchedEffect(sample, effects) {
+        val frame = sample ?: return@LaunchedEffect
+        val missing = effects.filterNot(previews::containsKey)
+        if (missing.isNotEmpty()) {
+            val results = withContext(Dispatchers.Default) {
+                runCatching { renderEffectPreviews(context, frame, missing) }.getOrDefault(emptyMap())
+            }
+            previews.putAll(results)
         }
     }
     GalleryGrid(effects) { effect, modifier ->
@@ -44,7 +53,9 @@ private val toLinear = IntArray(256) { ((it / 255f).pow(2.2f) * 255f).roundToInt
 private val toDisplay = IntArray(256) { ((it / 255f).pow(1f / 2.2f) * 255f).roundToInt() }
 
 @UnstableApi
-private fun renderEffectPreviews(context: Context, frame: ImageBitmap): Map<FinishEffect, ImageBitmap> {
+private fun renderEffectPreviews(
+    context: Context, frame: ImageBitmap, effects: List<FinishEffect>
+): Map<FinishEffect, ImageBitmap> {
     val source = frame.asAndroidBitmap()
     val scale = minOf(1f, 180f / maxOf(source.width, source.height))
     val width = (source.width * scale).roundToInt().coerceAtLeast(1)
@@ -78,7 +89,7 @@ private fun renderEffectPreviews(context: Context, frame: ImageBitmap): Map<Fini
         program = shader
         shader.configure(width, height)
         val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        return FinishEffect.entries.associateWith { effect ->
+        return effects.associateWith { effect ->
             val look = VideoLook().withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
             finish.lookAt = { look }
             shader.drawFrame(input, 1_200_000)

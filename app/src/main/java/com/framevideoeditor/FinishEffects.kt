@@ -10,8 +10,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 
-internal enum class FinishEffect(val label: String, val description: String) {
-    Blur("Blur", "Soften the video."),
+internal enum class FinishEffect(val label: String, val description: String, val isBlur: Boolean = false) {
+    Blur("Blur", "Soften the video.", isBlur = true),
     Vignette("Vignette", "Darken the edges."),
     Glow("Glow", "Spread light from bright areas."),
     Shadows("Deep Shadows", "Darken lowlights while keeping highlights bright."),
@@ -32,7 +32,12 @@ internal enum class FinishEffect(val label: String, val description: String) {
     InkOutline("Ink Outline", "Trace high-contrast edges in dark ink."),
     WaveDistortion("Wave Distortion", "Ripple the frame in moving bands."),
     PrismMirror("Prism Mirror", "Fold the image across two mirror axes."),
-    PixelStretch("Pixel Stretch", "Pull bands of color sideways.")
+    PixelStretch("Pixel Stretch", "Pull bands of color sideways."),
+    GaussianBlur("Gaussian Blur", "Soften detail evenly with Gaussian-weighted blur.", isBlur = true),
+    DirectionalBlur("Directional Blur", "Smear detail along a diagonal.", isBlur = true),
+    ZoomBlur("Zoom Blur", "Stretch detail outward from the center.", isBlur = true),
+    SpinBlur("Spin Blur", "Smear detail in an arc around the center.", isBlur = true),
+    TurbulentDisplace("Turbulent Displace", "Bend the frame with moving waves.")
 }
 
 internal enum class VideoFilter(
@@ -90,7 +95,8 @@ uniform vec3 uExtraEffects;
 uniform vec3 uStyle;
 uniform vec3 uDetail;
 uniform vec4 uCreative;
-uniform vec3 uWarp;
+uniform vec4 uWarp;
+uniform vec4 uBlurs;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -115,6 +121,57 @@ vec3 highlights(vec2 uv) {
     return color * smoothstep(0.35, 0.85, dot(color, uLuma));
 }
 
+// The product of two normalized one-dimensional Gaussian kernels.
+float gaussianWeight(float tap) {
+    if (tap == 0.0) return 0.402620;
+    if (tap == 1.0) return 0.244201;
+    return 0.054489;
+}
+
+vec4 gaussianBlur(vec2 uv, vec2 spacing) {
+    vec4 result = vec4(0.0);
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            vec2 tap = vec2(float(x), float(y));
+            float weight = gaussianWeight(abs(tap.x)) * gaussianWeight(abs(tap.y));
+            result += texture2D(uFrame, uv + tap * spacing) * weight;
+        }
+    }
+    return result;
+}
+
+vec4 directionalBlur(vec2 uv, vec2 stride) {
+    vec4 result = vec4(0.0);
+    for (int i = -4; i <= 4; i++) {
+        float tap = float(i);
+        result += texture2D(uFrame, uv + stride * tap) * (5.0 - abs(tap));
+    }
+    return result / 25.0;
+}
+
+vec4 zoomBlur(vec2 uv, float amount) {
+    vec2 direction = (vec2(0.5) - uv) * amount;
+    vec4 result = vec4(0.0);
+    for (int i = 0; i <= 8; i++) {
+        result += texture2D(uFrame, uv + direction * (float(i) / 8.0));
+    }
+    return result / 9.0;
+}
+
+vec4 spinBlur(vec2 uv, float amount) {
+    vec2 offset = (uv - 0.5) * uSize;
+    vec4 result = vec4(0.0);
+    for (int i = -4; i <= 4; i++) {
+        float tap = float(i);
+        float angle = amount * tap;
+        float c = cos(angle);
+        float s = sin(angle);
+        vec2 rotated = vec2(c * offset.x - s * offset.y, s * offset.x + c * offset.y);
+        result += texture2D(uFrame, 0.5 + rotated / uSize) * (5.0 - abs(tap));
+    }
+    return result / 25.0;
+}
+
 void main() {
     vec2 uv = vTexCoord;
     float shortSide = min(uSize.x, uSize.y);
@@ -133,6 +190,13 @@ void main() {
         float band = floor(uv.y * 28.0);
         float reach = 0.4 + 0.1 * sin(band * 8.9);
         uv.x = mix(uv.x, min(uv.x, reach), uWarp.z);
+    }
+    if (uWarp.w > 0.0) {
+        vec2 wiggle = vec2(
+            sin(uv.y * 19.0 + sin(uv.x * 13.0 + uTime * 1.7) * 1.6),
+            cos(uv.x * 17.0 + sin(uv.y * 11.0 - uTime * 1.2) * 1.4)
+        );
+        uv += wiggle * (0.075 * uWarp.w * shortSide) / uSize;
     }
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
@@ -154,6 +218,15 @@ void main() {
             + texture2D(uFrame, uv + x + y) + texture2D(uFrame, uv + x - y)
             + texture2D(uFrame, uv - x + y) + texture2D(uFrame, uv - x - y)) / 16.0;
     }
+    vec2 frameScale = shortSide / uSize;
+    if (uBlurs.x > 0.0) {
+        color = mix(color, gaussianBlur(uv, frameScale * (0.018 * uBlurs.x)), uBlurs.x);
+    }
+    if (uBlurs.y > 0.0) {
+        color = mix(color, directionalBlur(uv, frameScale * vec2(0.022, 0.012) * uBlurs.y), uBlurs.y);
+    }
+    if (uBlurs.z > 0.0) color = mix(color, zoomBlur(uv, 0.55 * uBlurs.z), uBlurs.z);
+    if (uBlurs.w > 0.0) color = mix(color, spinBlur(uv, 0.17 * uBlurs.w), uBlurs.w);
     if (uRgbSplit > 0.0) {
         vec2 shift = vec2(shortSide / uSize.x * uRgbSplit * 0.032, 0.0);
         color.r = texture2D(uFrame, uv + shift).r;
@@ -374,7 +447,11 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uDetail", floatArrayOf(values[FinishEffect.Sharpen] ?: 0f,
                     values[FinishEffect.Halftone] ?: 0f, values[FinishEffect.Thermal] ?: 0f))
                 program.setFloatsUniform("uWarp", floatArrayOf(values[FinishEffect.WaveDistortion] ?: 0f,
-                    values[FinishEffect.PrismMirror] ?: 0f, values[FinishEffect.PixelStretch] ?: 0f))
+                    values[FinishEffect.PrismMirror] ?: 0f, values[FinishEffect.PixelStretch] ?: 0f,
+                    values[FinishEffect.TurbulentDisplace] ?: 0f))
+                program.setFloatsUniform("uBlurs", floatArrayOf(values[FinishEffect.GaussianBlur] ?: 0f,
+                    values[FinishEffect.DirectionalBlur] ?: 0f, values[FinishEffect.ZoomBlur] ?: 0f,
+                    values[FinishEffect.SpinBlur] ?: 0f))
                 program.setFloatsUniform("uCreative", floatArrayOf(values[FinishEffect.LightLeak] ?: 0f,
                     values[FinishEffect.Duotone] ?: 0f, values[FinishEffect.Fisheye] ?: 0f, values[FinishEffect.InkOutline] ?: 0f))
                 program.setFloatsUniform("uMaskStyle", floatArrayOf(clipMask.shape.shaderId, clipMask.feather, if (clipMask.inverted) 1f else 0f))

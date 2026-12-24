@@ -5,6 +5,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun blurGroupHasIndependentAnimatedStrengths() {
+        val blur = FinishEffect.entries.filter { it.isBlur }
+        assertEquals(listOf(FinishEffect.Blur, FinishEffect.GaussianBlur, FinishEffect.DirectionalBlur,
+            FinishEffect.ZoomBlur, FinishEffect.SpinBlur), blur)
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.GaussianBlur, 1_000, .8f, 0, 0f)
+            .withKey(EditChannel.SpinBlur, 1_000, .4f, 0, 0f)
+        val base = VideoLook().withValue(EditChannel.TurbulentDisplace, .6f)
+        val midpoint = base.at(curves, 500)
+        assertEquals(.4f, midpoint.value(EditChannel.GaussianBlur), .001f)
+        assertEquals(.2f, midpoint.value(EditChannel.SpinBlur), .001f)
+        assertEquals(.6f, midpoint.value(EditChannel.TurbulentDisplace), .001f)
+        assertEquals(0f, midpoint.value(EditChannel.ZoomBlur), .001f)
+    }
+
     @Test fun newEffectsHaveIndependentKeyframeChannels() {
         val effects = listOf(FinishEffect.LightLeak, FinishEffect.Duotone, FinishEffect.Fisheye, FinishEffect.InkOutline)
         effects.forEach { effect ->
