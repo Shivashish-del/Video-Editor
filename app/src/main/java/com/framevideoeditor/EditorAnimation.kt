@@ -156,6 +156,16 @@ internal fun EffectKeyframe.at(curves: EditCurves, timeMs: Long) = copy(
 )
 
 internal data class LayerRig(val x: Float, val y: Float, val depth: Float, val tiltX: Float, val tiltY: Float, val rotation: Float) {
+    fun forMember(linked: Boolean): LayerRig = if (linked) this else Identity
+
+    fun videoTransform() = VideoTransform(
+        x = tiltX, y = tiltY, z = rotation, positionX = x * .5f, positionY = y * .5f, positionZ = depth
+    )
+
+    companion object {
+        val Identity = LayerRig(0f, 0f, 0f, 0f, 0f, 0f)
+    }
+
     fun at(curves: EditCurves, timeMs: Long) = LayerRig(
         curves.value(EditChannel.NullX, timeMs, x), curves.value(EditChannel.NullY, timeMs, y),
         curves.value(EditChannel.NullDepth, timeMs, depth), curves.value(EditChannel.NullTiltX, timeMs, tiltX),

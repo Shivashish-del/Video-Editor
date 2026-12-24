@@ -32,6 +32,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     }
                 })
                 put("volume", clip.volume.toDouble())
+                put("followsNull", clip.followsNull)
                 clip.musicGain?.let { put("musicGain", it.toDouble()) }
                 if (clip.chroma != ChromaKey()) {
                     put("chroma", JSONObject().put("enabled", clip.chroma.enabled).put("color", clip.chroma.color.name)
@@ -70,7 +71,8 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("stickerTransforms", JSONArray().apply {
         stickerTransforms.forEach {
             put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble())
-                .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble()).put("opacity", it.opacity.toDouble()))
+                .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble()).put("opacity", it.opacity.toDouble())
+                .put("followsNull", it.followsNull))
         }
     })
     put("effectKeyframes", JSONArray().apply {
@@ -103,6 +105,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("overlayX", overlayX.toDouble())
     put("overlayY", overlayY.toDouble())
     put("nullCreated", nullCreated)
+    put("textFollowsNull", textFollowsNull)
     put("nullX", nullX.toDouble())
     put("nullY", nullY.toDouble())
     put("nullZ", nullZ.toDouble())
@@ -141,6 +144,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             curves = optJSONObject("curves")?.readCurves().orEmpty(),
             layerCurves = objects("layerCurves") { getInt("layer") to getJSONObject("curves").readCurves() }.toMap(),
             volume = optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+            followsNull = optBoolean("followsNull"),
             musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
             chroma = optJSONObject("chroma")?.let { data ->
                 ChromaKey(
@@ -177,7 +181,8 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     stickerUris = optJSONArray("stickerUris")?.let { array -> List(array.length()) { Uri.parse(array.getString(it)) } }.orEmpty(),
     stickerTransforms = objects("stickerTransforms") {
         StickerTransform(getDouble("x").toFloat(), getDouble("y").toFloat(), getDouble("scale").toFloat(),
-            getDouble("rotation").toFloat(), optDouble("opacity", 1.0).toFloat())
+            getDouble("rotation").toFloat(), optDouble("opacity", 1.0).toFloat(),
+            optBoolean("followsNull", this@editorSnapshot.optBoolean("nullCreated")))
     },
     effectKeyframes = objects("effectKeyframes") {
         EffectKeyframe(getDouble("progress").toFloat(), getDouble("x").toFloat(), getDouble("y").toFloat(),
@@ -214,6 +219,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     overlayX = optDouble("overlayX", 0.0).toFloat(),
     overlayY = optDouble("overlayY", 0.0).toFloat(),
     nullCreated = optBoolean("nullCreated", false),
+    textFollowsNull = optBoolean("textFollowsNull", optBoolean("nullCreated")),
     nullX = optDouble("nullX", 0.0).toFloat(),
     nullY = optDouble("nullY", 0.0).toFloat(),
     nullZ = optDouble("nullZ", 0.0).toFloat(),

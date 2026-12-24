@@ -140,4 +140,15 @@ class EditorAnimationTest {
         assertEquals(1.275f, zoom.scale, .001f)
         assertEquals(.5f, zoom.brightness, .001f)
     }
+
+    @Test fun onlyLinkedLayersInheritNullMotion() {
+        val rig = LayerRig(.4f, -.2f, .5f, 10f, -5f, 30f)
+        assertEquals(LayerRig.Identity, rig.forMember(false))
+        val linked = rig.forMember(true).videoTransform()
+        assertEquals(.2f, linked.positionX, .001f)
+        assertEquals(-.1f, linked.positionY, .001f)
+        assertEquals(.5f, linked.positionZ, .001f)
+        assertEquals(30f, linked.z, .001f)
+        assertEquals(VideoTransform(), rig.forMember(false).videoTransform())
+    }
 }

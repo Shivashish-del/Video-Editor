@@ -76,7 +76,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
-internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f)
+internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
+    val followsNull: Boolean = false)
 
 private fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
 
@@ -98,7 +99,8 @@ internal data class Clip(
     val musicGain: Float? = null,
     val chroma: ChromaKey = ChromaKey(),
     val backgroundRemoval: BackgroundRemoval = BackgroundRemoval(),
-    val mask: ClipMask = ClipMask()
+    val mask: ClipMask = ClipMask(),
+    val followsNull: Boolean = false
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -174,7 +176,8 @@ internal data class EditorSnapshot(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val saturation: Float = 1f,
-    val finishStrengths: Map<FinishEffect, Float> = emptyMap()
+    val finishStrengths: Map<FinishEffect, Float> = emptyMap(),
+    val textFollowsNull: Boolean = false
 )
 
 @Composable
@@ -245,6 +248,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var overlayX by remember { mutableFloatStateOf(0f) }
     var overlayY by remember { mutableFloatStateOf(0f) }
     var nullCreated by remember { mutableStateOf(false) }
+    var textFollowsNull by remember { mutableStateOf(false) }
     var nullX by remember { mutableFloatStateOf(0f) }
     var nullY by remember { mutableFloatStateOf(0f) }
     var nullZ by remember { mutableFloatStateOf(0f) }
@@ -259,7 +263,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -281,7 +285,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else interpolateEffect(effectKeyframes, effectProgress)
     val animatedEffect = legacyText.at(activeClip?.curves.orEmpty(), positionMs)
     val baseRig = LayerRig(nullX, nullY, nullZ, nullRotationX, nullRotationY, nullRotationZ)
-    val previewRig = if (nullCreated) baseRig.at(activeClip?.curves.orEmpty(), positionMs) else LayerRig(0f, 0f, 0f, 0f, 0f, 0f)
+    val previewRig = if (nullCreated) baseRig.at(activeClip?.curves.orEmpty(), positionMs) else LayerRig.Identity
     fun applyTextMotion(preset: TextMotion, portion: Float, strength: Float, easing: MotionEasing) {
         if (overlayText.isBlank()) return
         rememberEdit()
@@ -365,6 +369,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val clipCurves = activeClip?.curves.orEmpty()
     val videoLook = clipLook.at(clipCurves, positionMs)
     val clipTransform = activeClip?.transform ?: VideoTransform()
+    val clipFollowsNull = nullCreated && activeClip?.followsNull == true
     val previewEffects = remember(rotationDegrees, previewTransform, previewFinish, previewTransitions) {
         buildList<androidx.media3.common.Effect> {
             if (rotationDegrees != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
@@ -385,8 +390,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
         previewFinish.maskSource = activeClip?.uri?.toString().orEmpty()
         previewTransform.transformAt = { timeUs -> clipTransform.at(clipCurves, timeUs / 1_000L) }
+        previewTransform.parentAt = { timeUs ->
+            if (clipFollowsNull) baseRig.at(clipCurves, timeUs / 1_000L).videoTransform() else VideoTransform()
+        }
     }
-    val previewEdit = rememberUpdatedState(listOf(clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask))
+    val previewEdit = rememberUpdatedState(listOf(clipLook, rotationDegrees, clipTransform, clipCurves, clipChroma, clipRemoval, clipMask,
+        if (clipFollowsNull) baseRig else null))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
@@ -438,6 +447,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         overlayX = snapshot.overlayX
         overlayY = snapshot.overlayY
         nullCreated = snapshot.nullCreated
+        textFollowsNull = snapshot.textFollowsNull
         nullX = snapshot.nullX
         nullY = snapshot.nullY
         nullZ = snapshot.nullZ
@@ -649,17 +659,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }.distinctBy { it.timeMs }
             }
             val exportCurves = mapCurves(clip.curves)
-            fun rigAt(timeUs: Long) = if (nullCreated) baseRig.at(exportCurves, timeUs / 1_000)
-                else LayerRig(0f, 0f, 0f, 0f, 0f, 0f)
+            fun rigAt(timeUs: Long, linked: Boolean) =
+                if (nullCreated && linked) baseRig.at(exportCurves, timeUs / 1_000) else LayerRig.Identity
             val outputLength = clip.playbackOffsetUs(clip.length()) / 1_000L
             val musicBase = clip.musicGain ?: musicVolume
             if (outputLength > 0) musicSections.add(AudioSection(outputLength, musicBase, exportCurves[EditChannel.MusicVolume].orEmpty()))
             if (rotationDegrees != 0) {
                 effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             }
-            if (clip.transform != VideoTransform() || exportCurves.keys.any { it.videoTransform }) {
+            if (clip.transform != VideoTransform() || exportCurves.keys.any { it.videoTransform } || (nullCreated && clip.followsNull)) {
                 effects.add(VideoTransformEffect(clip.transform).apply {
                     transformAt = { timeUs -> clip.transform.at(exportCurves, timeUs / 1_000L) }
+                    parentAt = { timeUs -> rigAt(timeUs, clip.followsNull).videoTransform() }
                 })
             }
             canvasRatio.aspect?.let { aspect ->
@@ -690,10 +701,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         visualOverlays.add(object : BitmapOverlay() {
                             override fun getBitmap(presentationTimeUs: Long) = bitmap
                             override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
-                                rigAt(presentationTimeUs).vertexTransform(super.getVertexTransformation(presentationTimeUs))
+                                rigAt(presentationTimeUs, transform.followsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
                             override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
                                 val layer = transform.at(curve, presentationTimeUs / 1_000L)
-                                val rig = rigAt(presentationTimeUs)
+                                val rig = rigAt(presentationTimeUs, transform.followsNull)
                                 val scale = (0.38f * layer.scale * perspectiveScale(rig.depth)).coerceIn(.08f, .9f)
                                 return androidx.media3.effect.StaticOverlaySettings.Builder()
                                     .setBackgroundFrameAnchor((layer.x + rig.x).coerceIn(-.9f, .9f), (layer.y + rig.y).coerceIn(-.9f, .9f))
@@ -710,13 +721,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 val textOverlay = object : TextOverlay() {
                     override fun getText(presentationTimeUs: Long): SpannableString = text
                     override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
-                        rigAt(presentationTimeUs).vertexTransform(super.getVertexTransformation(presentationTimeUs))
+                        rigAt(presentationTimeUs, textFollowsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
                     override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
                         val progress = (presentationTimeUs.toFloat() / (outputLength * 1_000L).coerceAtLeast(1L)).coerceIn(0f, 1f)
                         val legacyKey = if (effectKeyframes.isEmpty()) EffectKeyframe(progress, overlayX, overlayY, 1f, 0f)
                             else interpolateEffect(effectKeyframes, progress)
                         val key = legacyKey.at(exportCurves, presentationTimeUs / 1_000L)
-                        val rig = rigAt(presentationTimeUs)
+                        val rig = rigAt(presentationTimeUs, textFollowsNull)
                         val scale = (key.scale * perspectiveScale(rig.depth)).coerceIn(0.2f, 2.8f)
                         return androidx.media3.effect.StaticOverlaySettings.Builder()
                             .setBackgroundFrameAnchor((key.x + rig.x).coerceIn(-0.9f, 0.9f), (key.y + rig.y).coerceIn(-0.9f, 0.9f))
@@ -1032,6 +1043,28 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         nullX = 0f; nullY = 0f; nullZ = 0f
         nullRotationX = 0f; nullRotationY = 0f; nullRotationZ = 0f
     }
+    fun openOrCreateNull() {
+        if (nullCreated) {
+            activeTool = "Null"
+            return
+        }
+        if (selected !in clips.indices) return
+        rememberEdit()
+        nullCreated = true
+        clips = clips.toMutableList().also { it[selected] = it[selected].copy(followsNull = true) }
+        activeTool = "Media"
+    }
+    fun removeNull() {
+        rememberEdit()
+        nullCreated = false
+        textFollowsNull = false
+        stickerTransforms = stickerTransforms.map { it.copy(followsNull = false) }
+        resetNull()
+        clips = clips.map { clip ->
+            clip.copy(followsNull = false, curves = clip.curves.filterKeys { it !in EditChannel.NullX..EditChannel.NullRotation })
+        }
+        activeTool = "Media"
+    }
     var addCaptionRequested by remember { mutableStateOf(false) }
     fun effectStrength(effect: FinishEffect): Float = channelValue(EditChannel.valueOf(effect.name))
     fun setEffectStrength(effect: FinishEffect, value: Float) = changeChannel(EditChannel.valueOf(effect.name), value)
@@ -1120,6 +1153,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         "Text keys" -> "Text"
         "Speed", "Rotation" -> "Adjust"
         "Advanced transform" -> "Transform"
+        "Null group" -> "Null"
         "Aspect Ratio", "Background" -> "Canvas"
         "Overlay" -> "Stickers"
         "Voiceover", "Audio volume", "Clip volume" -> "Audio"
@@ -1150,6 +1184,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val selectedGraphGroup = keyframeGroup.takeIf { it in graphGroups } ?: "Video"
     val graphChannels = graphGroups.getValue(selectedGraphGroup)
     val activeGraph = keyframeChannel.takeIf { it in graphChannels } ?: graphChannels.first()
+    val nullMemberCount = clips.count { it.followsNull } +
+        stickerTransforms.take(stickerUris.size).count { it.followsNull } +
+        if (textFollowsNull && overlayText.isNotBlank()) 1 else 0
     val toolItems = when (toolGroup) {
         "Edit" -> listOf(
             EditorTool("Trim", Icons.Default.CropFree, activeTool == "Trim") { activeTool = "Trim" },
@@ -1307,20 +1344,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool(transition.label, Icons.Default.SwapHoriz, selectedJoin?.type == transition) { changeJoinType(transition) }
         }
         "Null" -> buildList {
-            val hasLayers = overlayText.isNotBlank() || stickerUris.isNotEmpty()
-            add(EditorTool(if (nullCreated) "Remove null" else "Create null", Icons.Default.Layers, nullCreated) {
-                rememberEdit()
-                nullCreated = !nullCreated
-                if (!nullCreated) {
-                    resetNull()
-                    clips = clips.map { clip ->
-                        clip.copy(curves = clip.curves.filterKeys { it !in EditChannel.NullX..EditChannel.NullRotation })
-                    }
-                }
-            })
-            if (!hasLayers) {
-                add(EditorTool("Add text", Icons.Default.TextFields) { activeTool = "Text" })
-                add(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" })
+            if (activeTool == "Null group") {
+                add(EditorTool("Transform", Icons.Default.OpenWith) { activeTool = "Null" })
+                add(EditorTool("Remove null", Icons.Default.DeleteOutline) { removeNull() })
+            } else {
+                add(EditorTool("Group", Icons.Default.Link) { activeTool = "Null group" })
             }
             add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
         }
@@ -1344,7 +1372,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     joinIndex = selected.coerceAtMost(clips.lastIndex - 1)
                     activeTool = "Transitions"
                 })
-                add(EditorTool("Null", Icons.Default.Layers) { activeTool = "Null" })
+                add(EditorTool(if (nullCreated) "Null" else "Add Null", Icons.Default.Layers) { openOrCreateNull() })
             }
         }
     }
@@ -1435,6 +1463,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             stickerUris.forEachIndexed { layerIndex, stickerUri ->
                                 val transform = (stickerTransforms.getOrNull(layerIndex) ?: StickerTransform())
                                     .at(activeClip.layerCurves[layerIndex].orEmpty(), positionMs)
+                                val layerRig = previewRig.forMember(transform.followsNull)
                                 val stickerBitmap = remember(stickerUri) {
                                     try {
                                         context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
@@ -1449,23 +1478,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                             .align(Alignment.Center)
                                             .size(112.dp)
                                             .graphicsLayer {
-                                                val depthScale = transform.scale * perspectiveScale(previewRig.depth)
+                                                val depthScale = transform.scale * perspectiveScale(layerRig.depth)
                                                 cameraDistance = 8f * density
-                                                rotationX = previewRig.tiltX
-                                                rotationY = previewRig.tiltY
+                                                rotationX = layerRig.tiltX
+                                                rotationY = layerRig.tiltY
                                                 scaleX = depthScale
                                                 scaleY = depthScale
-                                                rotationZ = -(transform.rotation + previewRig.rotation)
+                                                rotationZ = -(transform.rotation + layerRig.rotation)
                                                 alpha = transform.opacity
-                                                translationX = (transform.x + previewRig.x) * maxWidth.toPx() / 2f
-                                                translationY = -(transform.y + previewRig.y) * maxHeight.toPx() / 2f
+                                                translationX = (transform.x + layerRig.x) * maxWidth.toPx() / 2f
+                                                translationY = -(transform.y + layerRig.y) * maxHeight.toPx() / 2f
                                             }
                                     )
                                 }
                             }
                             if (overlayText.isNotBlank()) {
-                                val textX = animatedEffect.x + previewRig.x
-                                val textY = animatedEffect.y + previewRig.y
+                                val textRig = previewRig.forMember(textFollowsNull)
+                                val textX = animatedEffect.x + textRig.x
+                                val textY = animatedEffect.y + textRig.y
                                 Text(
                                     text = overlayText,
                                     color = Color.White,
@@ -1474,15 +1504,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         .align(Alignment.Center)
                                         .offset(x = (textX * maxWidth.value / 2).dp, y = (-textY * maxHeight.value / 2).dp)
                                         .graphicsLayer {
-                                            val depthScale = perspectiveScale(previewRig.depth)
+                                            val depthScale = perspectiveScale(textRig.depth)
                                             cameraDistance = 8f * density
-                                            rotationX = previewRig.tiltX
-                                            rotationY = previewRig.tiltY
+                                            rotationX = textRig.tiltX
+                                            rotationY = textRig.tiltY
                                             scaleX = depthScale * animatedEffect.scale
                                             scaleY = depthScale * animatedEffect.scale
                                             alpha = animatedEffect.opacity
-                                            rotationZ = -(animatedEffect.rotation + previewRig.rotation)
-                                            shadowElevation = kotlin.math.abs(previewRig.depth) * 24f
+                                            rotationZ = -(animatedEffect.rotation + textRig.rotation)
+                                            shadowElevation = kotlin.math.abs(textRig.depth) * 24f
                                         }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
                                         .padding(horizontal = 5.dp, vertical = 3.dp)
@@ -1580,6 +1610,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 drawCircle(Color(0xFFE7D7FF), 2.5.dp.toPx(), Offset(x, size.height / 2))
                             }
                         }
+                        Text("$nullMemberCount linked", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -1607,8 +1638,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             DropdownMenuItem(text = { Text("Null layer") }, leadingIcon = { Icon(Icons.Default.Layers, null) },
                                 enabled = activeClip != null, onClick = {
                                     showAddTrack = false
-                                    if (!nullCreated) { rememberEdit(); nullCreated = true }
-                                    activeTool = "Null"
+                                    openOrCreateNull()
                                 })
                             DropdownMenuItem(text = { Text("Image overlay") }, leadingIcon = { Icon(Icons.Default.Image, null) },
                                 enabled = activeClip != null, onClick = {
@@ -1715,7 +1745,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Keyframes")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -1961,7 +1991,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 replaceCurves(layerChannel) { emptyMap() }
                                 stickerTransforms = stickerTransforms.toMutableList().also {
                                     while (it.size <= selectedStickerIndex) it.add(StickerTransform())
-                                    it[selectedStickerIndex] = StickerTransform()
+                                    it[selectedStickerIndex] = StickerTransform(followsNull = selectedSticker.followsNull)
                                 }
                             }) { Text("Reset selected layer") }
                         }
@@ -1980,12 +2010,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     "Null" -> {
                         Text("Null layer", style = MaterialTheme.typography.titleMedium)
-                        nullLane()
-                        if (overlayText.isBlank() && stickerUris.isEmpty()) {
-                            Text("Add text or an image to control it here.", style = MaterialTheme.typography.bodySmall)
-                        } else if (!nullCreated) {
-                            Text("Create a null to move text and image layers together.", style = MaterialTheme.typography.bodySmall)
-                        } else {
+                        if (nullMemberCount == 0) Text("Open Group to link clips or layers.", style = MaterialTheme.typography.bodySmall)
+                        if (nullCreated) {
                             ControlTiles(listOf("Move" to Icons.Default.OpenWith, "Depth" to Icons.Default.Layers, "Rotate" to Icons.Default.RotateRight)
                                 .map { (name, icon) -> ControlTile(name, icon, selected = nullControl == name) { nullControl = name } })
                             when (nullControl) {
@@ -2005,6 +2031,35 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 resetNull()
                                 replaceCurves(EditChannel.NullX) { it.filterKeys { channel -> channel !in EditChannel.NullX..EditChannel.NullRotation } }
                             }) { Text("Reset null") }
+                        }
+                    }
+                    "Null group" -> {
+                        Text("Group with Null 1", style = MaterialTheme.typography.titleMedium)
+                        Text("Linked clips and layers follow the null transform.", style = MaterialTheme.typography.bodySmall)
+                        @Composable fun Member(label: String, linked: Boolean, onChange: (Boolean) -> Unit) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(label, modifier = Modifier.weight(1f))
+                                Checkbox(checked = linked, onCheckedChange = onChange)
+                            }
+                        }
+                        clips.forEachIndexed { index, clip ->
+                            Member("Video clip ${index + 1}", clip.followsNull) { linked ->
+                                rememberEdit()
+                                clips = clips.toMutableList().also { it[index] = it[index].copy(followsNull = linked) }
+                            }
+                        }
+                        if (overlayText.isNotBlank()) Member("Text layer", textFollowsNull) { linked ->
+                            rememberEdit()
+                            textFollowsNull = linked
+                        }
+                        stickerUris.forEachIndexed { index, _ ->
+                            Member("Image layer ${index + 1}", stickerTransforms.getOrNull(index)?.followsNull == true) { linked ->
+                                rememberEdit()
+                                stickerTransforms = stickerTransforms.toMutableList().also {
+                                    while (it.size <= index) it.add(StickerTransform())
+                                    it[index] = it[index].copy(followsNull = linked)
+                                }
+                            }
                         }
                     }
                     "Adjust" -> {

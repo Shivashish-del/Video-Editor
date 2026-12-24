@@ -46,9 +46,12 @@ private val frameCorners = floatArrayOf(-1f, -1f, 1f, -1f, 1f, 1f, -1f, 1f)
 @UnstableApi
 internal class VideoTransformEffect(initial: VideoTransform = VideoTransform()) : MatrixTransformation {
     @Volatile var transformAt: (Long) -> VideoTransform = { initial }
+    @Volatile var parentAt: (Long) -> VideoTransform = { VideoTransform() }
     private var aspect = 1f
     private var cached: VideoTransform? = null
+    private var cachedParent: VideoTransform? = null
     private val matrix = Matrix()
+    private val parentMatrix = Matrix()
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         aspect = inputWidth.toFloat() / inputHeight
@@ -58,12 +61,19 @@ internal class VideoTransformEffect(initial: VideoTransform = VideoTransform()) 
 
     override fun getMatrix(presentationTimeUs: Long): Matrix {
         val settings = transformAt(presentationTimeUs)
-        if (settings != cached) {
+        val parent = parentAt(presentationTimeUs)
+        if (settings != cached || parent != cachedParent) {
             matrix.reset()
             if (settings != VideoTransform()) {
                 matrix.setPolyToPoly(frameCorners, 0, settings.corners(aspect), 0, 4)
             }
+            if (parent != VideoTransform()) {
+                parentMatrix.reset()
+                parentMatrix.setPolyToPoly(frameCorners, 0, parent.corners(aspect), 0, 4)
+                matrix.postConcat(parentMatrix)
+            }
             cached = settings
+            cachedParent = parent
         }
         return matrix
     }
