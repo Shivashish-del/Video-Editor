@@ -31,10 +31,10 @@ internal data class ControlTile(
 )
 
 @Composable
-internal fun ControlTiles(tiles: List<ControlTile>) {
+internal fun ControlTiles(tiles: List<ControlTile>, compact: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        tiles.chunked(3).forEach { row ->
+        tiles.chunked(if (compact) 4 else 3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { tile ->
                     Surface(
@@ -46,11 +46,11 @@ internal fun ControlTiles(tiles: List<ControlTile>) {
                         border = BorderStroke(1.dp, if (tile.selected) colors.primary else colors.outlineVariant)
                     ) {
                         Column(
-                            Modifier.heightIn(min = 54.dp).padding(horizontal = 7.dp, vertical = 6.dp),
+                            Modifier.heightIn(min = if (compact) 42.dp else 54.dp).padding(horizontal = 7.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.Center
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(tile.icon, null, Modifier.size(17.dp))
+                                Icon(tile.icon, null, Modifier.size(if (compact) 14.dp else 17.dp))
                                 Spacer(Modifier.weight(1f))
                                 tile.value?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                             }

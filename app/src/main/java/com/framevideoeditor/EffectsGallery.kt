@@ -1,0 +1,105 @@
+package com.framevideoeditor
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.opengl.EGL14
+import android.opengl.EGLContext
+import android.opengl.EGLSurface
+import android.opengl.GLES20
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+internal const val EFFECT_SAMPLE_STRENGTH = .55f
+
+@Composable
+internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, strength: (FinishEffect) -> Float, onSelect: (FinishEffect) -> Unit) {
+    val context = LocalContext.current
+    val sample = rememberClipFrame(clip?.uri, clip?.let { it.startMs + it.length() / 4 } ?: 0L)
+    val previews by produceState<Map<FinishEffect, ImageBitmap>>(emptyMap(), sample) {
+        value = emptyMap()
+        sample?.let { frame ->
+            value = withContext(Dispatchers.Default) { runCatching { renderEffectPreviews(context, frame) }.getOrDefault(emptyMap()) }
+        }
+    }
+    GalleryGrid(FinishEffect.entries) { effect, modifier ->
+        val amount = strength(effect)
+        GalleryCard(effect.label, previews[effect] ?: sample, selected == effect, modifier,
+            value = if (amount > 0f) "${(amount * 100).roundToInt()}%" else null) { onSelect(effect) }
+    }
+}
+
+private val toLinear = IntArray(256) { ((it / 255f).pow(2.2f) * 255f).roundToInt() }
+private val toDisplay = IntArray(256) { ((it / 255f).pow(1f / 2.2f) * 255f).roundToInt() }
+
+@UnstableApi
+private fun renderEffectPreviews(context: Context, frame: ImageBitmap): Map<FinishEffect, ImageBitmap> {
+    val source = frame.asAndroidBitmap()
+    val scale = minOf(1f, 180f / maxOf(source.width, source.height))
+    val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+    val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+    val scaled = Bitmap.createScaledBitmap(source, width, height, true)
+    val pixels = IntArray(width * height)
+    try { scaled.getPixels(pixels, 0, width, 0, 0, width, height) }
+    finally { if (scaled !== source) scaled.recycle() }
+    for (i in pixels.indices) {
+        val pixel = pixels[i]
+        pixels[i] = 0xff000000.toInt() or (toLinear[(pixel ushr 16) and 255] shl 16) or
+            (toLinear[(pixel ushr 8) and 255] shl 8) or toLinear[pixel and 255]
+    }
+    val display = GlUtil.getDefaultEglDisplay()
+    var egl: EGLContext = EGL14.EGL_NO_CONTEXT
+    var surface: EGLSurface = EGL14.EGL_NO_SURFACE
+    var program: BaseGlShaderProgram? = null
+    var input = 0
+    var output = 0
+    var framebuffer = 0
+    try {
+        egl = GlUtil.createEglContext(display)
+        surface = GlUtil.createFocusedPlaceholderEglSurface(egl, display)
+        val upload = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        try { input = GlUtil.createTexture(upload) } finally { upload.recycle() }
+        output = GlUtil.createTexture(width, height, false)
+        framebuffer = GlUtil.createFboForTexture(output)
+        GlUtil.focusFramebufferUsingCurrentContext(framebuffer, width, height)
+        val finish = FinishEffects()
+        val shader = finish.toGlShaderProgram(context, false)
+        program = shader
+        shader.configure(width, height)
+        val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        return FinishEffect.entries.associateWith { effect ->
+            val look = VideoLook().withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
+            finish.lookAt = { look }
+            shader.drawFrame(input, 1_200_000)
+            buffer.clear()
+            GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+            GlUtil.checkGlError()
+            val rgba = buffer.asIntBuffer()
+            for (i in pixels.indices) {
+                val pixel = rgba.get()
+                pixels[i] = 0xff000000.toInt() or (toDisplay[pixel and 255] shl 16) or
+                    (toDisplay[(pixel ushr 8) and 255] shl 8) or toDisplay[(pixel ushr 16) and 255]
+            }
+            Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+    } finally {
+        runCatching { program?.release() }
+        if (framebuffer != 0) runCatching { GlUtil.deleteFbo(framebuffer) }
+        if (input != 0) runCatching { GlUtil.deleteTexture(input) }
+        if (output != 0) runCatching { GlUtil.deleteTexture(output) }
+        runCatching { GlUtil.destroyEglSurface(display, surface) }
+        runCatching { GlUtil.destroyEglContext(display, egl) }
+        EGL14.eglReleaseThread()
+    }
+}

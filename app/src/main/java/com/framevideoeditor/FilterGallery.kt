@@ -51,51 +51,57 @@ internal fun rememberClipFrame(uri: Uri?, timeMs: Long): ImageBitmap? {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FilterGallery(clip: Clip?, selected: VideoFilter, onSelect: (VideoFilter) -> Unit) {
     val frame = rememberClipFrame(clip?.uri, clip?.let { it.startMs + it.length() / 4 } ?: 0L)
+    GalleryGrid(VideoFilter.entries) { filter, modifier ->
+        val tint = remember(filter) {
+            val (r, g, b) = listOf(filter.red, filter.green, filter.blue)
+            ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+                r[0], r[1], r[2], 0f, r[3] * 255f,
+                g[0], g[1], g[2], 0f, g[3] * 255f,
+                b[0], b[1], b[2], 0f, b[3] * 255f,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
+        GalleryCard(filter.label, frame, selected == filter, modifier, tint = tint) { onSelect(filter) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun <T> GalleryGrid(items: List<T>, item: @Composable (T, Modifier) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth < 280.dp) 2 else 3
         val gap = 8.dp
         val cardWidth = (maxWidth - gap * (columns - 1)) / columns
-        FlowRow(
-            maxItemsInEachRow = columns,
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            VideoFilter.entries.forEach { filter ->
-                val active = selected == filter
-                val colors = MaterialTheme.colorScheme
-                val tint = remember(filter) {
-                    val (r, g, b) = listOf(filter.red, filter.green, filter.blue)
-                    ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-                        r[0], r[1], r[2], 0f, r[3] * 255f,
-                        g[0], g[1], g[2], 0f, g[3] * 255f,
-                        b[0], b[1], b[2], 0f, b[3] * 255f,
-                        0f, 0f, 0f, 1f, 0f
-                    )))
-                }
-                Surface(
-                    onClick = { onSelect(filter) },
-                    modifier = Modifier.width(cardWidth),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (active) Color(0xFF173639) else colors.surfaceVariant,
-                    border = BorderStroke(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant)
-                ) {
-                    Column {
-                        Box(Modifier.fillMaxWidth().height(66.dp).background(colors.surface), contentAlignment = Alignment.Center) {
-                            if (frame == null) Icon(Icons.Default.Filter, null, tint = colors.onSurfaceVariant)
-                            else Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = tint)
-                            if (active) Icon(Icons.Default.CheckCircle, "Selected", tint = colors.primary,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp))
-                        }
-                        Text(filter.label, Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            color = if (active) colors.primary else Color.White,
-                            style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    }
-                }
+        FlowRow(maxItemsInEachRow = columns, horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap)) {
+            items.forEach { item(it, Modifier.width(cardWidth)) }
+        }
+    }
+}
+
+@Composable
+internal fun GalleryCard(label: String, frame: ImageBitmap?, active: Boolean, modifier: Modifier = Modifier,
+                         value: String? = null, tint: ColorFilter? = null, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp),
+        color = if (active) Color(0xFF173639) else colors.surfaceVariant,
+        border = BorderStroke(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant)) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(66.dp).background(colors.surface), contentAlignment = Alignment.Center) {
+                if (frame == null) Icon(Icons.Default.Filter, null, tint = colors.onSurfaceVariant)
+                else Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = tint)
+                if (active) Icon(Icons.Default.CheckCircle, "Selected", tint = colors.primary,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp))
+                if (value != null) Text(value, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0xB90B1014), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 2.dp))
             }
+            Text(label, Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                color = if (active) colors.primary else Color.White,
+                style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

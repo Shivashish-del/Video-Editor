@@ -5,6 +5,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun textStartsAtPlayheadAndSurvivesClipSplit() {
+        val text = requireNotNull(newTextLayer("title", 2_000, 1_000, 8_000))
+        assertEquals(2_000L, text.startMs)
+        assertEquals(5_000L, text.endMs)
+        assertEquals(3_500L, text.within(1_000, 3_500)?.endMs)
+        assertEquals(3_500L, text.within(3_500, 8_000)?.startMs)
+        assertEquals(null, text.within(5_000, 8_000))
+        assertEquals(false, text.visibleAt(5_000))
+    }
+
+    @Test fun exposureKeyframesKeepWarmthAndContrastIndependent() {
+        val look = VideoLook().withValue(EditChannel.Warmth, .3f)
+            .withValue(EditChannel.Contrast, 1.2f)
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.Exposure, 1_000, 1f, 0, 0f)
+        val animated = look.at(curves, 500)
+        assertEquals(.5f, animated.value(EditChannel.Exposure), .001f)
+        assertEquals(.3f, animated.value(EditChannel.Warmth), .001f)
+        assertEquals(1.2f, animated.value(EditChannel.Contrast), .001f)
+        assertEquals(0f, animated.value(EditChannel.Highlights), .001f)
+    }
+
     @Test fun firstLaterKeyAnchorsOriginalAtTrimStart() {
         val curves = emptyMap<EditChannel, List<EditKeyframe>>()
             .withKey(EditChannel.Glow, 3_000, .8f, 1_000, 0f)

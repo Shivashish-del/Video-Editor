@@ -4,6 +4,10 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     Brightness("Brightness", -1f..1f, 0f),
     Contrast("Contrast", .5f..1.5f, 1f),
     Saturation("Saturation", 0f..2f, 1f),
+    Exposure("Exposure", -1f..1f, 0f),
+    Warmth("Warmth", -1f..1f, 0f),
+    Highlights("Highlights", -1f..1f, 0f),
+    ShadowLift("Shadow lift", -1f..1f, 0f),
     Blur("Blur", 0f..1f, 0f),
     Vignette("Vignette", 0f..1f, 0f),
     Glow("Glow", 0f..1f, 0f),
@@ -61,6 +65,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
     val picture: Boolean get() = this in Brightness..Thermal
+    val adjustment: Boolean get() = this in Brightness..ShadowLift
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
     val mask: Boolean get() = this in MaskX..MaskFeather
@@ -95,6 +100,8 @@ internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook 
     EditChannel.Brightness -> copy(brightness = value)
     EditChannel.Contrast -> copy(contrast = value)
     EditChannel.Saturation -> copy(saturation = value)
+    EditChannel.Exposure, EditChannel.Warmth, EditChannel.Highlights, EditChannel.ShadowLift ->
+        copy(adjustments = if (value == 0f) adjustments - channel else adjustments + (channel to value))
     EditChannel.Blur -> copy(blur = value)
     EditChannel.Vignette -> copy(vignette = value)
     EditChannel.Filter -> copy(filter = VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)])
@@ -105,6 +112,7 @@ internal fun VideoLook.value(channel: EditChannel): Float = when (channel) {
     EditChannel.Brightness -> brightness
     EditChannel.Contrast -> contrast
     EditChannel.Saturation -> saturation
+    EditChannel.Exposure, EditChannel.Warmth, EditChannel.Highlights, EditChannel.ShadowLift -> adjustments[channel] ?: 0f
     EditChannel.Blur -> blur
     EditChannel.Vignette -> vignette
     EditChannel.Filter -> filter.ordinal.toFloat()

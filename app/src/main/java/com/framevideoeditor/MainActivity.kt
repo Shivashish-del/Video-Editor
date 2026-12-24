@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -46,9 +45,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -100,7 +99,8 @@ internal data class Clip(
     val chroma: ChromaKey = ChromaKey(),
     val backgroundRemoval: BackgroundRemoval = BackgroundRemoval(),
     val mask: ClipMask = ClipMask(),
-    val followsNull: Boolean = false
+    val followsNull: Boolean = false,
+    val textLayers: List<TimedTextLayer> = emptyList()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -237,6 +237,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var savedExport by remember { mutableStateOf<Uri?>(null) }
     var exportError by remember { mutableStateOf<String?>(null) }
     var overlayText by remember { mutableStateOf("") }
+    var selectedTextId by remember { mutableStateOf<String?>(null) }
     var stickerUris by remember { mutableStateOf(listOf<Uri>()) }
     var stickerTransforms by remember { mutableStateOf(listOf<StickerTransform>()) }
     var selectedStickerIndex by remember { mutableIntStateOf(0) }
@@ -270,6 +271,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         redoHistory.clear()
     }
     val activeClip = clips.getOrNull(selected)
+    val selectedTextLayer = activeClip?.textLayers?.firstOrNull { it.id == selectedTextId }
     val activeCaption = activeClip?.captions?.firstOrNull {
         positionMs >= startMs && positionMs < endMs && positionMs >= it.startMs && positionMs < it.endMs
     }
@@ -287,6 +289,30 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val baseRig = LayerRig(nullX, nullY, nullZ, nullRotationX, nullRotationY, nullRotationZ)
     val previewRig = if (nullCreated) baseRig.at(activeClip?.curves.orEmpty(), positionMs) else LayerRig.Identity
     fun applyTextMotion(preset: TextMotion, portion: Float, strength: Float, easing: MotionEasing) {
+        if (selectedTextLayer != null) {
+            val layer = selectedTextLayer
+            val keys = preset.keyframes(layer.x, layer.y, portion, strength, easing)
+            val channels = EditChannel.entries.filter { it.text }
+            val curves = channels.associateWith { channel ->
+                keys.map { key ->
+                    val value = when (channel) {
+                        EditChannel.TextX -> key.x
+                        EditChannel.TextY -> key.y
+                        EditChannel.TextScale -> key.scale
+                        EditChannel.TextRotation -> key.rotation
+                        else -> key.opacity
+                    }
+                    EditKeyframe(layer.startMs + ((layer.endMs - layer.startMs) * key.progress).toLong(), value)
+                }.distinctBy { it.timeMs }
+            }
+            rememberEdit()
+            clips = clips.toMutableList().also { list ->
+                list[selected] = list[selected].copy(textLayers = list[selected].textLayers.map {
+                    if (it.id == layer.id) it.copy(curves = curves) else it
+                })
+            }
+            return
+        }
         if (overlayText.isBlank()) return
         rememberEdit()
         effectKeyframes = preset.keyframes(overlayX, overlayY, portion, strength, easing)
@@ -599,8 +625,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         val parts = listOf(
-            clip.copy(endMs = positionMs, join = TransitionJoin()),
-            clip.copy(startMs = positionMs, endMs = end)
+            clip.copy(endMs = positionMs, join = TransitionJoin(),
+                textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) }),
+            clip.copy(startMs = positionMs, endMs = end,
+                textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) })
         )
         rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
@@ -739,6 +767,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
                 visualOverlays.add(textOverlay)
             }
+            clip.textLayers.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { layer ->
+                fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
+                    speedProvider, (timeMs - clip.startMs) * 1_000L
+                )
+                visualOverlays.add(layer.copy(curves = mapCurves(layer.curves)).asOverlay(
+                    outputTime(layer.startMs), outputTime(layer.endMs)
+                ) { timeUs -> rigAt(timeUs, layer.followsNull) })
+            }
             clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
             if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
@@ -815,6 +851,46 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     var activeTool by remember { mutableStateOf("Media") }
+    data class TextDraft(val clipIndex: Int, val uri: Uri, val layer: TimedTextLayer, val legacy: Boolean = false)
+    var textDraft by remember { mutableStateOf<TextDraft?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun updateTextLayer(id: String, edit: (TimedTextLayer) -> TimedTextLayer) {
+        val clip = clips.getOrNull(selected) ?: return
+        clips = clips.toMutableList().also { list ->
+            list[selected] = clip.copy(textLayers = clip.textLayers.map { if (it.id == id) edit(it) else it })
+        }
+    }
+    fun beginTextEdit(layer: TimedTextLayer? = null, legacy: Boolean = false) {
+        val clip = clips.getOrNull(selected) ?: return
+        val text = layer ?: newTextLayer(java.util.UUID.randomUUID().toString(), positionMs, startMs, endMs) ?: return
+        if (legacy) selectedTextId = null else selectedTextId = layer?.id
+        player.pause()
+        if (!legacy && !text.visibleAt(positionMs)) {
+            positionMs = text.startMs.coerceIn(startMs, endMs)
+            player.seekTo(positionMs)
+        }
+        textDraft = TextDraft(selected, clip.uri, if (legacy) text.copy(text = overlayText, x = overlayX, y = overlayY) else text, legacy)
+        activeTool = "Text"
+    }
+    fun finishTextEdit(save: Boolean) {
+        val draft = textDraft ?: return
+        keyboard?.hide()
+        textDraft = null
+        val clip = clips.getOrNull(draft.clipIndex) ?: return
+        val value = draft.layer.text.trim()
+        if (!save || value.isBlank() || clip.uri != draft.uri || selected != draft.clipIndex) return
+        rememberEdit()
+        if (draft.legacy) overlayText = value
+        else {
+            val layer = draft.layer.copy(text = value)
+            clips = clips.toMutableList().also { list ->
+                list[selected] = clip.copy(textLayers = if (clip.textLayers.any { it.id == layer.id }) {
+                    clip.textLayers.map { if (it.id == layer.id) layer else it }
+                } else clip.textLayers + layer)
+            }
+            selectedTextId = layer.id
+        }
+    }
     var joinIndex by remember { mutableIntStateOf(0) }
     var selectedEffect by remember { mutableStateOf<FinishEffect?>(null) }
     var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
@@ -876,15 +952,19 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             contrast = updated.contrast
             saturation = updated.saturation
             filterPreset = updated.filter.label
-            clips = clips.map { clip -> clip.look?.let { clip.copy(look = change(it)) } ?: clip }
+            clips = clips.map { clip -> clip.copy(look = change(clip.look ?: projectLook)) }
         } else if (selected in clips.indices) {
             clips = clips.toMutableList().also { it[selected] = it[selected].copy(look = change(clipLook)) }
         }
     }
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
-        if (channel.layer) clip?.layerCurves?.get(selectedStickerIndex).orEmpty() else clip?.curves.orEmpty()
+        when {
+            channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
+            channel.text && selectedTextLayer != null -> selectedTextLayer.curves
+            else -> clip?.curves.orEmpty()
+        }
     fun presetTextPoints(clip: Clip?, channel: EditChannel): List<EditKeyframe> {
-        if (clip == null || !channel.text) return emptyList()
+        if (clip == null || !channel.text || selectedTextLayer != null) return emptyList()
         return effectKeyframes.map { key ->
             val value = when (channel) {
                 EditChannel.TextX -> key.x
@@ -899,6 +979,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun pointsFor(clip: Clip?, channel: EditChannel): List<EditKeyframe> =
         curvesFor(clip, channel)[channel] ?: presetTextPoints(clip, channel)
     fun replaceCurves(channel: EditChannel, update: (EditCurves) -> EditCurves) {
+        if (channel.text && selectedTextLayer != null) {
+            updateTextLayer(selectedTextLayer.id) { it.copy(curves = update(it.curves)) }
+            return
+        }
         val clip = clips.getOrNull(selected) ?: return
         val updated = update(curvesFor(clip, channel))
         val changed = if (channel.layer) clip.copy(layerCurves =
@@ -907,6 +991,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         clips = clips.toMutableList().also { it[selected] = changed }
     }
     fun baseChannelValue(channel: EditChannel, clip: Clip?): Float {
+        if (channel.text && selectedTextLayer != null) return selectedTextLayer.baseValue(channel)
         val initialText = if (effectKeyframes.isEmpty()) EffectKeyframe(0f, overlayX, overlayY, 1f, 0f) else interpolateEffect(effectKeyframes, 0f)
         return when (channel) {
             EditChannel.ClipVolume -> clip?.volume ?: 1f
@@ -938,21 +1023,27 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
     }
+    val editableTextPose = selectedTextLayer?.poseAt(positionMs) ?: animatedEffect
     fun channelValue(channel: EditChannel): Float = when (channel) {
-        EditChannel.TextX -> animatedEffect.x
-        EditChannel.TextY -> animatedEffect.y
-        EditChannel.TextScale -> animatedEffect.scale
-        EditChannel.TextRotation -> animatedEffect.rotation
-        EditChannel.TextOpacity -> animatedEffect.opacity
+        EditChannel.TextX -> editableTextPose.x
+        EditChannel.TextY -> editableTextPose.y
+        EditChannel.TextScale -> editableTextPose.scale
+        EditChannel.TextRotation -> editableTextPose.rotation
+        EditChannel.TextOpacity -> editableTextPose.opacity
         else -> curvesFor(activeClip, channel).value(channel, positionMs, baseChannelValue(channel, activeClip))
     }
+    fun graphStart(channel: EditChannel): Long = if (channel.text) maxOf(startMs, selectedTextLayer?.startMs ?: startMs) else startMs
+    fun graphEnd(channel: EditChannel): Long = if (channel.text) minOf(endMs, selectedTextLayer?.endMs ?: endMs) else endMs
     fun saveChannelKey(channel: EditChannel, value: Float) {
         val clip = clips.getOrNull(selected) ?: return
-        val time = positionMs.coerceIn(clip.startMs, clip.endMs.coerceAtLeast(clip.startMs))
+        val from = graphStart(channel)
+        val to = graphEnd(channel)
+        if (to <= from) return
+        val time = positionMs.coerceIn(from, to)
         replaceCurves(channel) { curves ->
             val preset = presetTextPoints(clip, channel)
             val seeded = if (channel !in curves && preset.isNotEmpty()) curves + (channel to preset) else curves
-            seeded.withKey(channel, time, value, clip.startMs, baseChannelValue(channel, clip))
+            seeded.withKey(channel, time, value, from, baseChannelValue(channel, clip))
         }
     }
     fun changeChannel(channel: EditChannel, value: Float) {
@@ -997,7 +1088,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     fun toggleChannelKey(channel: EditChannel) {
         val clip = clips.getOrNull(selected) ?: return
-        val time = positionMs.coerceIn(clip.startMs, clip.endMs.coerceAtLeast(clip.startMs))
+        val from = graphStart(channel)
+        val to = graphEnd(channel)
+        if (to <= from) return
+        val time = positionMs.coerceIn(from, to)
         val points = pointsFor(clip, channel)
         rememberEdit()
         if (points.any { it.timeMs == time }) {
@@ -1015,7 +1109,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun AnimatedValue(channel: EditChannel, label: String = channel.label) {
         val value = channelValue(channel)
         val points = pointsFor(activeClip, channel)
-        val keyed = points.any { it.timeMs == positionMs.coerceIn(startMs, endMs.coerceAtLeast(startMs)) }
+        val from = graphStart(channel)
+        val to = graphEnd(channel)
+        val keyed = points.any { it.timeMs == positionMs.coerceIn(from, to.coerceAtLeast(from)) }
         val display = when (channel) {
             EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.TextRotation, EditChannel.LayerRotation,
             EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation -> "${value.roundToInt()}°"
@@ -1027,12 +1123,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         EditValue(label, display, value, channel.range, ::rememberEdit,
             { changeChannel(channel, it) }, reference = channel.neutral, showSlider = !channel.stepped, keyButton = {
                 IconButton(onClick = { toggleChannelKey(channel) }, modifier = Modifier.size(42.dp),
-                    enabled = endMs > startMs) {
+                    enabled = to > from) {
                     Icon(Icons.Default.Diamond, if (keyed) "Remove keyframe" else "Add keyframe",
                         tint = if (keyed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             })
-        KeyframeStrip(points, startMs, endMs, positionMs, channel, ::rememberEdit, { updated ->
+        KeyframeStrip(points, from, to, positionMs, channel, ::rememberEdit, { updated ->
             replaceCurves(channel) { it + (channel to updated) }
         }) { time ->
             positionMs = time
@@ -1061,7 +1157,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         stickerTransforms = stickerTransforms.map { it.copy(followsNull = false) }
         resetNull()
         clips = clips.map { clip ->
-            clip.copy(followsNull = false, curves = clip.curves.filterKeys { it !in EditChannel.NullX..EditChannel.NullRotation })
+            clip.copy(followsNull = false, curves = clip.curves.filterKeys { it !in EditChannel.NullX..EditChannel.NullRotation },
+                textLayers = clip.textLayers.map { it.copy(followsNull = false) })
         }
         activeTool = "Media"
     }
@@ -1150,7 +1247,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var showResolution by remember { mutableStateOf(false) }
     val toolGroup = when (activeTool) {
         "Trim" -> "Edit"
-        "Text keys" -> "Text"
         "Speed", "Rotation" -> "Adjust"
         "Advanced transform" -> "Transform"
         "Null group" -> "Null"
@@ -1160,7 +1256,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else -> activeTool
     }
     androidx.activity.compose.BackHandler(activeTool != "Media" && mediaPicker == null && !fullScreenPreview && !showExport) {
-        activeTool = "Media"
+        if (textDraft != null) finishTextEdit(false) else activeTool = "Media"
     }
     fun changeJoinType(type: ClipTransition) {
         val index = joinIndex.coerceAtMost(clips.lastIndex - 1)
@@ -1171,9 +1267,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val graphGroups = buildMap {
         put("Video", EditChannel.entries.filter { it.videoTransform })
-        put("Color", listOf(EditChannel.Brightness, EditChannel.Contrast, EditChannel.Saturation, EditChannel.Filter))
+        put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
         put("Effects", EditChannel.entries.filter { it.effect != null })
-        if (overlayText.isNotBlank()) put("Text", EditChannel.entries.filter { it.text })
+        if (overlayText.isNotBlank() || selectedTextLayer != null) put("Text", EditChannel.entries.filter { it.text })
         if (stickerUris.isNotEmpty()) put("Layers", EditChannel.entries.filter { it.layer })
         put("Audio", listOf(EditChannel.ClipVolume) + if (musicUri != null) listOf(EditChannel.MusicVolume) else emptyList())
         if (nullCreated) put("Null", EditChannel.entries.filter { it in EditChannel.NullX..EditChannel.NullRotation })
@@ -1185,6 +1281,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val graphChannels = graphGroups.getValue(selectedGraphGroup)
     val activeGraph = keyframeChannel.takeIf { it in graphChannels } ?: graphChannels.first()
     val nullMemberCount = clips.count { it.followsNull } +
+        clips.sumOf { clip -> clip.textLayers.count { it.followsNull } } +
         stickerTransforms.take(stickerUris.size).count { it.followsNull } +
         if (textFollowsNull && overlayText.isNotBlank()) 1 else 0
     val toolItems = when (toolGroup) {
@@ -1224,16 +1321,29 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 add(EditorTool("Remove audio", Icons.Default.Delete) { rememberEdit(); musicUri = null })
             }
         }
-        "Text" -> listOf(
-            EditorTool("Add text", Icons.Default.TextFields, activeTool == "Text") { activeTool = "Text" },
-            EditorTool("Keyframes", Icons.Default.Key, activeTool == "Text keys") { activeTool = "Text keys" },
-            EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" }
-        ) + if (overlayText.isBlank()) emptyList() else TextMotion.entries.map { preset ->
-            EditorTool(preset.label, Icons.Default.AutoAwesome) {
-                applyTextMotion(preset, 0.3f, 0.8f, effectKeyframes.firstOrNull()?.easing ?: MotionEasing.Linear)
-                positionMs = startMs
-                player.seekTo(startMs)
-                player.play()
+        "Text" -> if (textDraft != null) listOf(
+            EditorTool("Apply", Icons.Default.Check) { finishTextEdit(true) },
+            EditorTool("Cancel", Icons.Default.Close) { finishTextEdit(false) }
+        ) else buildList {
+            add(EditorTool("Add text", Icons.Default.TextFields) { beginTextEdit() })
+            if (selectedTextLayer != null || overlayText.isNotBlank()) {
+                add(EditorTool("Edit text", Icons.Default.Edit) { beginTextEdit(selectedTextLayer, legacy = selectedTextLayer == null) })
+            }
+            if (selectedTextLayer != null) add(EditorTool("Delete text", Icons.Default.Delete) {
+                val clip = clips.getOrNull(selected) ?: return@EditorTool
+                rememberEdit()
+                clips = clips.toMutableList().also { it[selected] = clip.copy(textLayers = clip.textLayers.filterNot { layer -> layer.id == selectedTextId }) }
+                selectedTextId = null
+            })
+            add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
+            if (selectedTextLayer != null || overlayText.isNotBlank()) TextMotion.entries.forEach { preset ->
+                add(EditorTool(preset.label, Icons.Default.AutoAwesome) {
+                    applyTextMotion(preset, 0.3f, 0.8f, effectKeyframes.firstOrNull()?.easing ?: MotionEasing.Linear)
+                    val start = selectedTextLayer?.startMs?.coerceAtLeast(startMs) ?: startMs
+                    positionMs = start
+                    player.seekTo(start)
+                    player.play()
+                })
             }
         }
         "Stickers" -> listOf(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" }) +
@@ -1357,12 +1467,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (activeClip != null) {
                 add(EditorTool("Edit", Icons.Default.ContentCut) { activeTool = "Edit" })
                 add(EditorTool("Audio", Icons.Default.MusicNote) { activeTool = "Audio" })
-                add(EditorTool("Text", Icons.Default.TextFields) { activeTool = "Text" })
+                add(EditorTool("Text", Icons.Default.TextFields) { beginTextEdit() })
                 add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
                 add(EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" })
                 add(EditorTool("Remove BG", Icons.Default.Person, clipRemoval.enabled) { activeTool = "Background Remover" })
                 add(EditorTool("Mask", Icons.Default.Crop, clipMask.enabled) { activeTool = "Mask" })
-                add(EditorTool("Keyframes", Icons.Default.Diamond) { activeTool = "Keyframes" })
                 add(EditorTool("Filters", Icons.Default.Filter) { activeTool = "Filters" })
                 add(EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" })
                 add(EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" })
@@ -1378,6 +1487,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = Color(0xFF08090D),
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
@@ -1386,7 +1496,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack, enabled = !exporting) {
+                    IconButton(onClick = { if (textDraft != null) finishTextEdit(false) else onBack() }, enabled = !exporting) {
                         Icon(Icons.Default.ArrowBack, "Back to projects")
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1394,7 +1504,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         Text(canvasRatio.label, color = Color(0xFF8FA4A3), style = MaterialTheme.typography.labelSmall)
                     }
                     Box {
-                        TextButton(onClick = { showResolution = true }, enabled = activeClip != null && !exporting,
+                        TextButton(onClick = { showResolution = true }, enabled = activeClip != null && !exporting && textDraft == null,
                             contentPadding = PaddingValues(horizontal = 4.dp)) {
                             Text("${exportResolution}p", maxLines = 1)
                         }
@@ -1409,7 +1519,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Button(
                         onClick = { savedExport = null; exportError = null; showExport = true },
-                        enabled = clips.isNotEmpty() && !exporting,
+                        enabled = clips.isNotEmpty() && !exporting && textDraft == null,
                         contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
                         shape = RoundedCornerShape(7.dp),
                         colors = ButtonDefaults.buttonColors()
@@ -1419,7 +1529,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
-                EditorToolbar(toolGroup, toolItems, if (activeTool == "Media") null else { { activeTool = "Media" } })
+                EditorToolbar(toolGroup, toolItems, if (activeTool == "Media") null else {
+                    { if (textDraft != null) finishTextEdit(false) else activeTool = "Media" }
+                })
             }
         }
     ) { padding ->
@@ -1492,7 +1604,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     )
                                 }
                             }
-                            if (overlayText.isNotBlank()) {
+                            if (overlayText.isNotBlank() && textDraft?.legacy != true) {
                                 val textRig = previewRig.forMember(textFollowsNull)
                                 val textX = animatedEffect.x + textRig.x
                                 val textY = animatedEffect.y + textRig.y
@@ -1525,6 +1637,38 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         }
                                 )
                             }
+                            activeClip.textLayers.filter { it.visibleAt(positionMs) && textDraft?.layer?.id != it.id }.forEach { layer ->
+                                key(layer.id) {
+                                    PreviewTextLayer(layer, layer.poseAt(positionMs), previewRig.forMember(layer.followsNull), maxWidth, maxHeight,
+                                        selected = !fullScreenPreview && layer.id == selectedTextId,
+                                        modifier = Modifier.align(Alignment.Center), onSelect = {
+                                            if (!fullScreenPreview && textDraft == null) beginTextEdit(layer)
+                                        }, onDragStart = {
+                                            if (!fullScreenPreview && textDraft == null) {
+                                                rememberEdit()
+                                                selectedTextId = layer.id
+                                                activeTool = "Text"
+                                            }
+                                        }, onDrag = { x, y ->
+                                            if (!fullScreenPreview && textDraft == null) updateTextLayer(layer.id) {
+                                                val pose = it.poseAt(positionMs)
+                                                it.movedTo((pose.x + x).coerceIn(-.8f, .8f), (pose.y + y).coerceIn(-.8f, .8f), positionMs)
+                                            }
+                                        })
+                                }
+                            }
+                            textDraft?.let { draft ->
+                                val pose = if (draft.legacy) animatedEffect else draft.layer.poseAt(positionMs)
+                                val rig = previewRig.forMember(if (draft.legacy) textFollowsNull else draft.layer.followsNull)
+                                val x = (pose.x + rig.x).coerceIn(-.16f, .16f)
+                                val y = (pose.y + rig.y).coerceIn(-.74f, .74f)
+                                key(draft.layer.id) {
+                                    PreviewTextInput(draft.layer.text, { value ->
+                                        textDraft = draft.copy(layer = draft.layer.copy(text = value.take(160)))
+                                    }, onDone = { finishTextEdit(true) },
+                                        modifier = Modifier.align(Alignment.Center).offset(x = maxWidth * (x / 2), y = -maxHeight * (y / 2)))
+                                }
+                            }
                             activeCaption?.let { cue ->
                                 CaptionPreview(cue.text, Modifier.align(Alignment.BottomCenter).padding(6.dp))
                             }
@@ -1544,7 +1688,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 Modifier.fillMaxWidth().background(Color(0xFF08090D)).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { fullScreenPreview = !fullScreenPreview }, enabled = activeClip != null) {
+                IconButton(onClick = { fullScreenPreview = !fullScreenPreview }, enabled = activeClip != null && textDraft == null) {
                     Icon(if (fullScreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Toggle fullscreen preview")
                 }
                 Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
@@ -1559,16 +1703,26 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (positionMs >= endMs && endMs > startMs) player.seekTo(startMs)
                         player.play()
                     }
-                }, enabled = activeClip != null) {
+                }, enabled = activeClip != null && textDraft == null) {
                     Icon(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
                         if (previewError != null) "Retry preview" else if (playing) "Pause" else "Play",
                         tint = Color.White, modifier = Modifier.size(34.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty()) {
+                IconButton(onClick = {
+                    if (activeTool == "Keyframes") activeTool = "Media"
+                    else {
+                        if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
+                        activeTool = "Keyframes"
+                    }
+                }, enabled = activeClip != null && textDraft == null) {
+                    val color = if (activeTool == "Keyframes") MaterialTheme.colorScheme.primary else LocalContentColor.current
+                    KeyframeRhombus(color)
+                }
+                IconButton(onClick = { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty() && textDraft == null) {
                     Icon(Icons.Default.Undo, "Undo")
                 }
-                IconButton(onClick = { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) }, enabled = redoHistory.isNotEmpty()) {
+                IconButton(onClick = { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) }, enabled = redoHistory.isNotEmpty() && textDraft == null) {
                     Icon(Icons.Default.Redo, "Redo")
                 }
             }
@@ -1625,9 +1779,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.weight(1f))
                     Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                    IconButton(enabled = activeClip != null && overlayText.isNotBlank(), onClick = { activeTool = "Text keys" }) {
-                        Icon(Icons.Default.Diamond, "Open text keyframes")
-                    }
                     Box {
                         IconButton(onClick = { showAddTrack = true }) {
                             Icon(Icons.Default.Add, "Add to timeline", tint = MaterialTheme.colorScheme.primary)
@@ -1647,7 +1798,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     mediaPicker = "image"
                                 })
                             DropdownMenuItem(text = { Text("Text overlay") }, leadingIcon = { Icon(Icons.Default.TextFields, null) },
-                                enabled = activeClip != null, onClick = { showAddTrack = false; activeTool = "Text" })
+                                enabled = activeClip != null, onClick = { showAddTrack = false; beginTextEdit() })
                             DropdownMenuItem(text = { Text("Caption") }, leadingIcon = { Icon(Icons.Default.Subtitles, null) },
                                 enabled = activeClip != null, onClick = { showAddTrack = false; activeTool = "Captions" })
                             DropdownMenuItem(text = { Text("Background audio") }, leadingIcon = { Icon(Icons.Default.MusicNote, null) },
@@ -1697,10 +1848,26 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("TEXT", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Surface(onClick = { activeTool = "Text" }, color = if (overlayText.isNotBlank()) Color(0xFF59442B) else Color(0xFF20232B), shape = RoundedCornerShape(4.dp)) {
-                            Text(if (overlayText.isBlank()) "+ Add text" else overlayText, color = Color(0xFFFFD59A), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 88.dp, max = 220.dp).padding(horizontal = 8.dp, vertical = 7.dp), maxLines = 1)
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text("TEXT", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.width(48.dp).padding(top = 8.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (overlayText.isNotBlank()) {
+                                FilterChip(false, onClick = { beginTextEdit(legacy = true) }, label = { Text(overlayText, maxLines = 1) })
+                            }
+                            activeClip?.textLayers.orEmpty().mapNotNull { it.within(startMs, endMs) }
+                                .sortedBy { it.startMs }.forEach { layer ->
+                                    TextTimelineStrip(layer, startMs, endMs, selectedTextId == layer.id) {
+                                        selectedTextId = layer.id
+                                        activeTool = "Text"
+                                        player.pause()
+                                        if (!layer.visibleAt(positionMs)) {
+                                            positionMs = layer.startMs
+                                            player.seekTo(positionMs)
+                                        }
+                                    }
+                                }
+                            if (activeClip != null) TextButton(onClick = { beginTextEdit() }) { Text("+ Add text") }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1777,34 +1944,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     "Effects" -> {
                         Text("Effects", style = MaterialTheme.typography.titleMedium)
                         selectedEffect?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
-                        ControlTiles(FinishEffect.entries.map { effect ->
-                            val icon = when (effect) {
-                                FinishEffect.Blur -> Icons.Default.BlurOn
-                                FinishEffect.Vignette -> Icons.Default.Vignette
-                                FinishEffect.Glow -> Icons.Default.AutoAwesome
-                                FinishEffect.Shadows -> Icons.Default.Contrast
-                                FinishEffect.RgbSplit -> Icons.Default.Layers
-                                FinishEffect.Mosaic -> Icons.Default.GridOn
-                                FinishEffect.Grain -> Icons.Default.Grain
-                                FinishEffect.Posterize -> Icons.Default.Palette
-                                FinishEffect.Glitch -> Icons.Default.BrokenImage
-                                FinishEffect.Neon -> Icons.Default.Bolt
-                                FinishEffect.Scanlines -> Icons.Default.ViewStream
-                                FinishEffect.Matte -> Icons.Default.Tonality
-                                FinishEffect.Sharpen -> Icons.Default.Details
-                                FinishEffect.Halftone -> Icons.Default.Texture
-                                FinishEffect.Thermal -> Icons.Default.Whatshot
+                        EffectsGallery(activeClip, selectedEffect, ::effectStrength) { effect ->
+                            selectedEffect = effect
+                            if (effectStrength(effect) == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
+                                rememberEdit()
+                                setEffectStrength(effect, EFFECT_SAMPLE_STRENGTH)
                             }
-                            val strength = effectStrength(effect)
-                            ControlTile(effect.label, icon, if (strength > 0f) "${(strength * 100).roundToInt()}%" else null,
-                                selectedEffect == effect) {
-                                selectedEffect = effect
-                                if (strength == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
-                                    rememberEdit()
-                                    setEffectStrength(effect, .45f)
-                                }
-                            }
-                        })
+                        }
                     }
                     "Mask" -> {
                         Text("Mask", style = MaterialTheme.typography.titleMedium)
@@ -1934,30 +2080,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             loadClip(index, (left.endMs - half - 300).coerceAtLeast(left.startMs), autoplay = true)
                         }) { Text("Preview join") }
                     } else Text("Add a second clip to edit a transition.")
-                    "Text keys" -> {
-                        Text("Text animation", style = MaterialTheme.typography.titleMedium)
-                        if (overlayText.isBlank()) Text("Add text to animate it.", style = MaterialTheme.typography.bodySmall)
-                        else {
-                            ControlTiles(EditChannel.entries.filter { it.text }.map { channel ->
-                                ControlTile(channel.label.removePrefix("Text "), Icons.Default.TextFields, selected = textChannel == channel) { textChannel = channel }
-                            })
-                            AnimatedValue(textChannel)
-                            if (effectKeyframes.isNotEmpty() || clipCurves.keys.any { it.text }) {
-                                TextButton(onClick = {
-                                    rememberEdit()
-                                    effectKeyframes = emptyList()
-                                    replaceCurves(textChannel) { it.filterKeys { channel -> !channel.text } }
-                                }) { Text("Clear text animation") }
-                            }
-                        }
-                    }
                     "Text" -> {
-                        OutlinedTextField(value = overlayText, onValueChange = { rememberEdit(); overlayText = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Text on video") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
-                        Text("Drag the text directly on the preview to move it.", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0.45f }) { Text("Top") }
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = 0f }) { Text("Center") }
-                            OutlinedButton(onClick = { rememberEdit(); overlayX = 0f; overlayY = -0.55f }) { Text("Bottom") }
+                        selectedTextLayer?.let { layer ->
+                            Text("Text layer", style = MaterialTheme.typography.titleMedium)
+                            Text("${formatTime(layer.startMs - startMs)} to ${formatTime(layer.endMs - startMs)}",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(enabled = positionMs in startMs until layer.endMs, onClick = {
+                                    rememberEdit()
+                                    updateTextLayer(layer.id) { it.copy(startMs = positionMs) }
+                                }) { Text("Start here") }
+                                TextButton(enabled = positionMs > layer.startMs && positionMs <= endMs, onClick = {
+                                    rememberEdit()
+                                    updateTextLayer(layer.id) { it.copy(endMs = positionMs) }
+                                }) { Text("End here") }
+                            }
                         }
                     }
                     "Stickers" -> {
@@ -2047,6 +2184,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 rememberEdit()
                                 clips = clips.toMutableList().also { it[index] = it[index].copy(followsNull = linked) }
                             }
+                            clip.textLayers.forEach { layer ->
+                                Member("Clip ${index + 1} · ${layer.text.take(24)}", layer.followsNull) { linked ->
+                                    rememberEdit()
+                                    clips = clips.toMutableList().also { list ->
+                                        list[index] = list[index].copy(textLayers = list[index].textLayers.map {
+                                            if (it.id == layer.id) it.copy(followsNull = linked) else it
+                                        })
+                                    }
+                                }
+                            }
                         }
                         if (overlayText.isNotBlank()) Member("Text layer", textFollowsNull) { linked ->
                             rememberEdit()
@@ -2064,10 +2211,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     "Adjust" -> {
                         Text("Color", style = MaterialTheme.typography.titleMedium)
-                        ControlTiles(listOf(EditChannel.Brightness to Icons.Default.LightMode,
-                            EditChannel.Contrast to Icons.Default.Contrast, EditChannel.Saturation to Icons.Default.Opacity).map { (channel, icon) ->
+                        ControlTiles(EditChannel.entries.filter { it.adjustment }.map { channel ->
+                            val icon = when (channel) {
+                                EditChannel.Brightness -> Icons.Default.LightMode
+                                EditChannel.Contrast -> Icons.Default.Contrast
+                                EditChannel.Saturation -> Icons.Default.Opacity
+                                EditChannel.Exposure -> Icons.Default.Exposure
+                                EditChannel.Warmth -> Icons.Default.Thermostat
+                                EditChannel.Highlights -> Icons.Default.WbSunny
+                                else -> Icons.Default.DarkMode
+                            }
                             ControlTile(channel.label, icon, selected = colorControl == channel) { colorControl = channel }
-                        })
+                        }, compact = true)
                         AnimatedValue(colorControl)
                         if (channelValue(colorControl) != colorControl.neutral) {
                             TextButton(onClick = { rememberEdit(); changeChannel(colorControl, colorControl.neutral) }) { Text("Reset ${colorControl.label.lowercase()}") }
@@ -2220,7 +2375,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val editingArea: @Composable () -> Unit = {
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    if (activeTool != "Media") {
+                    if (activeTool != "Media" && textDraft == null) {
                         if (durationMs > 0 && activeClip != null && activeTool != "Trim") {
                             ThinEditorSlider(
                                 label = "Clip playhead",
@@ -2232,7 +2387,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                         controls()
                     }
-                    if (activeTool !in focusedTools) timeline()
+                    if (activeTool !in focusedTools && textDraft == null) timeline()
                 }
             }
         }
@@ -2247,7 +2402,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    val previewShare = if (activeTool in focusedTools && activeTool != "Filters") 0.40f else 0.49f
+                    val previewShare = if (textDraft != null) .76f
+                        else if (activeTool in focusedTools && activeTool != "Filters") .40f else .49f
                     if (!fullScreenPreview) preview((availableHeight * previewShare).coerceIn(80.dp, 360.dp))
                     Box(Modifier.weight(1f).fillMaxWidth()) { editingArea() }
                 }

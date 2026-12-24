@@ -52,7 +52,8 @@ internal data class VideoLook(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val saturation: Float = 1f,
-    val filter: VideoFilter = VideoFilter.None
+    val filter: VideoFilter = VideoFilter.None,
+    val adjustments: Map<EditChannel, Float> = emptyMap()
 )
 
 internal const val FRAME_VERTEX_SHADER = """
@@ -91,6 +92,7 @@ uniform vec2 uRemoval;
 uniform vec3 uMaskStyle;
 uniform vec4 uMaskPose;
 uniform vec3 uAdjust;
+uniform vec4 uGrade;
 uniform vec4 uFilterR;
 uniform vec4 uFilterG;
 uniform vec4 uFilterB;
@@ -148,6 +150,11 @@ void main() {
     }
     color.rgb = mix(vec3(dot(color.rgb, uLuma)), color.rgb, uAdjust.z);
     color.rgb = max(vec3(0.0), (color.rgb - 0.5) * uAdjust.y + 0.5 + uAdjust.x);
+    color.rgb *= exp2(uGrade.x * 1.5) * vec3(1.0 + 0.23 * uGrade.y, 1.0, 1.0 - 0.25 * uGrade.y);
+    float tone = dot(color.rgb, uLuma);
+    float grade = 0.23 * uGrade.z * smoothstep(0.30, 1.0, tone)
+        + 0.20 * uGrade.w * (1.0 - smoothstep(0.0, 0.55, tone));
+    color.rgb = max(vec3(0.0), color.rgb + grade);
     vec4 rgb = vec4(color.rgb, 1.0);
     color.rgb = max(vec3(0.0), vec3(dot(rgb, uFilterR), dot(rgb, uFilterG), dot(rgb, uFilterB)));
     if (uVignette > 0.0) {
@@ -318,6 +325,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatUniform("uBlur", current.blur)
                 program.setFloatUniform("uVignette", current.vignette)
                 program.setFloatsUniform("uAdjust", floatArrayOf(current.brightness * 0.5f, current.contrast, current.saturation))
+                program.setFloatsUniform("uGrade", floatArrayOf(current.value(EditChannel.Exposure), current.value(EditChannel.Warmth),
+                    current.value(EditChannel.Highlights), current.value(EditChannel.ShadowLift)))
                 program.setFloatsUniform("uFilterR", current.filter.red)
                 program.setFloatsUniform("uFilterG", current.filter.green)
                 program.setFloatsUniform("uFilterB", current.filter.blue)

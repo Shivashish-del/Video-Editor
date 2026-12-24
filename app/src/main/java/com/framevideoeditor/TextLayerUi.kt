@@ -1,0 +1,131 @@
+package com.framevideoeditor
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun KeyframeRhombus(color: Color) {
+    Canvas(Modifier.size(24.dp).semantics { contentDescription = "Keyframes" }) {
+        val inset = 3.dp.toPx()
+        val outline = Path().apply {
+            moveTo(size.width / 2, inset)
+            lineTo(size.width - inset, size.height / 2)
+            lineTo(size.width / 2, size.height - inset)
+            lineTo(inset, size.height / 2)
+            close()
+        }
+        drawPath(outline, color, style = Stroke(2.dp.toPx()))
+    }
+}
+
+@Composable
+internal fun PreviewTextInput(
+    text: String, onChange: (String) -> Unit, onDone: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(
+        value = text, onValueChange = onChange, singleLine = true,
+        textStyle = MaterialTheme.typography.titleMedium.copy(color = Color.White, textAlign = TextAlign.Center),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = modifier.fillMaxWidth(.82f).focusRequester(focus).semantics { contentDescription = "Video text" },
+        decorationBox = { input ->
+            Surface(color = Color(0xDC101419), shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    if (text.isEmpty()) Text("Type here", color = colors.onSurfaceVariant, style = MaterialTheme.typography.titleMedium)
+                    input()
+                }
+            }
+        }
+    )
+}
+
+@Composable
+internal fun PreviewTextLayer(
+    layer: TimedTextLayer, pose: EffectKeyframe, rig: LayerRig, width: Dp, height: Dp,
+    selected: Boolean, modifier: Modifier = Modifier, onSelect: () -> Unit,
+    onDragStart: () -> Unit, onDrag: (Float, Float) -> Unit
+) {
+    val select by rememberUpdatedState(onSelect)
+    val start by rememberUpdatedState(onDragStart)
+    val move by rememberUpdatedState(onDrag)
+    Text(layer.text, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+        modifier = modifier.offset(x = width * ((pose.x + rig.x) / 2f), y = -height * ((pose.y + rig.y) / 2f))
+            .widthIn(max = width * .88f)
+            .graphicsLayer {
+                val scale = pose.scale / (1f - rig.depth.coerceIn(-.8f, .8f) * .65f)
+                scaleX = scale
+                scaleY = scale
+                rotationX = rig.tiltX
+                rotationY = rig.tiltY
+                rotationZ = -(pose.rotation + rig.rotation)
+                alpha = pose.opacity
+            }
+            .background(if (selected) Color(0xBB183438) else Color(0x66000000), RoundedCornerShape(4.dp))
+            .clickable { select() }
+            .pointerInput(layer.id, width, height) {
+                detectDragGestures(onDragStart = { start() }) { change, delta ->
+                    change.consume()
+                    move(delta.x * 2f / width.toPx().coerceAtLeast(1f), -delta.y * 2f / height.toPx().coerceAtLeast(1f))
+                }
+            }
+            .padding(horizontal = 6.dp, vertical = 3.dp))
+}
+
+@Composable
+internal fun TextTimelineStrip(layer: TimedTextLayer, startMs: Long, endMs: Long, selected: Boolean, onSelect: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
+        val span = endMs - startMs
+        if (span <= 0) return@BoxWithConstraints
+        val visible = layer.within(startMs, endMs) ?: return@BoxWithConstraints
+        val left = maxWidth * ((visible.startMs - startMs).toFloat() / span)
+        val width = (maxWidth * ((visible.endMs - visible.startMs).toFloat() / span)).coerceAtLeast(70.dp).coerceAtMost(maxWidth)
+        Surface(onClick = onSelect, modifier = Modifier.offset(x = left.coerceAtMost(maxWidth - width)).width(width).fillMaxHeight(),
+            color = if (selected) Color(0xFF705331) else Color(0xFF473621), contentColor = Color(0xFFFFD7A0),
+            shape = RoundedCornerShape(6.dp)) {
+            Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Text(layer.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}

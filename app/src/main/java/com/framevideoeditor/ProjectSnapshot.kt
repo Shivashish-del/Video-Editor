@@ -33,6 +33,14 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 })
                 put("volume", clip.volume.toDouble())
                 put("followsNull", clip.followsNull)
+                put("textLayers", JSONArray().apply {
+                    clip.textLayers.forEach { layer ->
+                        put(JSONObject().put("id", layer.id).put("text", layer.text)
+                            .put("startMs", layer.startMs).put("endMs", layer.endMs)
+                            .put("x", layer.x.toDouble()).put("y", layer.y.toDouble())
+                            .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson()))
+                    }
+                })
                 clip.musicGain?.let { put("musicGain", it.toDouble()) }
                 if (clip.chroma != ChromaKey()) {
                     put("chroma", JSONObject().put("enabled", clip.chroma.enabled).put("color", clip.chroma.color.name)
@@ -145,6 +153,11 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             layerCurves = objects("layerCurves") { getInt("layer") to getJSONObject("curves").readCurves() }.toMap(),
             volume = optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
             followsNull = optBoolean("followsNull"),
+            textLayers = objects("textLayers") {
+                TimedTextLayer(getString("id"), getString("text"), getLong("startMs"), getLong("endMs"),
+                    optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat(),
+                    optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"))
+            }.filter { it.text.isNotBlank() && it.endMs > it.startMs },
             musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
             chroma = optJSONObject("chroma")?.let { data ->
                 ChromaKey(
