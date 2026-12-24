@@ -41,6 +41,11 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson()))
                     }
                 })
+                clip.videoOverlay?.let { layer ->
+                    put("videoOverlay", JSONObject().put("uri", layer.uri.toString()).put("durationMs", layer.durationMs)
+                        .put("aspect", layer.aspect.toDouble()).put("startMs", layer.startMs)
+                        .put("sourceStartMs", layer.sourceStartMs).put("x", layer.x.toDouble()).put("y", layer.y.toDouble()))
+                }
                 clip.musicGain?.let { put("musicGain", it.toDouble()) }
                 if (clip.chroma != ChromaKey()) {
                     put("chroma", JSONObject().put("enabled", clip.chroma.enabled).put("color", clip.chroma.color.name)
@@ -158,6 +163,11 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat(),
                     optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"))
             }.filter { it.text.isNotBlank() && it.endMs > it.startMs },
+            videoOverlay = optJSONObject("videoOverlay")?.let { layer ->
+                VideoOverlayLayer(Uri.parse(layer.getString("uri")), layer.getLong("durationMs"),
+                    layer.getDouble("aspect").toFloat(), layer.getLong("startMs"), layer.optLong("sourceStartMs"),
+                    layer.optDouble("x", .5).toFloat(), layer.optDouble("y", .5).toFloat())
+            }?.takeIf { it.durationMs > 0 && it.aspect.isFinite() && it.aspect > 0 },
             musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
             chroma = optJSONObject("chroma")?.let { data ->
                 ChromaKey(

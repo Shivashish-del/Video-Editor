@@ -100,7 +100,8 @@ internal data class Clip(
     val backgroundRemoval: BackgroundRemoval = BackgroundRemoval(),
     val mask: ClipMask = ClipMask(),
     val followsNull: Boolean = false,
-    val textLayers: List<TimedTextLayer> = emptyList()
+    val textLayers: List<TimedTextLayer> = emptyList(),
+    val videoOverlay: VideoOverlayLayer? = null
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -140,6 +141,16 @@ private fun Clip.playbackOffsetUs(fromMs: Long): Long =
     androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
         exportSpeedProvider(), fromMs.coerceIn(0, length()) * 1_000L
     )
+
+@UnstableApi
+private fun Clip.overlayTimeUs(sourceMs: Long): Long =
+    if (sourceMs < startMs) ((sourceMs - startMs) * 1_000 / speedAt(0f).toDouble()).toLong()
+    else playbackOffsetUs(sourceMs - startMs)
+
+@UnstableApi
+private fun Clip.videoOverlayWindow(): VideoOverlayWindow? = videoOverlay?.let {
+    overlayWindow(it.startMs, it.sourceStartMs, it.durationMs, startMs, endMs, ::overlayTimeUs)
+}
 
 internal data class EditorSnapshot(
     val clips: List<Clip>,
@@ -181,9 +192,9 @@ internal data class EditorSnapshot(
 )
 
 @Composable
-private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, onClick: () -> Unit) {
+private fun TimelineClipCard(clip: Clip, index: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val thumbnail = rememberClipFrame(clip.uri, clip.startMs)
-    Surface(onClick = onClick, modifier = Modifier.width(136.dp).height(66.dp),
+    Surface(onClick = onClick, modifier = modifier.width(136.dp).height(66.dp),
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
         shape = RoundedCornerShape(6.dp),
         border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
@@ -215,6 +226,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val haptics = LocalHapticFeedback.current
     var clips by remember { mutableStateOf(listOf<Clip>()) }
     var selected by remember { mutableIntStateOf(0) }
+    var activeTool by remember { mutableStateOf("Media") }
+    var joinPreviewEnd by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var musicUri by remember { mutableStateOf<Uri?>(null) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -518,8 +531,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
 
-    fun loadClip(index: Int, fromMs: Long? = null, autoplay: Boolean = false) {
+    fun loadClip(index: Int, fromMs: Long? = null, autoplay: Boolean = false, continueJoinPreview: Boolean = false) {
         val clip = clips.getOrNull(index) ?: return
+        if (!continueJoinPreview) joinPreviewEnd = null
         previewError = null
         selected = index
         durationMs = 0L
@@ -536,10 +550,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val clip = activeClip ?: return@LaunchedEffect
         // Follow the project sequence during playback, including an explicitly trimmed clip end.
         while (true) {
-            if (player.playWhenReady && (player.playbackState == Player.STATE_ENDED ||
+            val previewEnd = joinPreviewEnd
+            if (previewEnd != null && selected == previewEnd.first && player.playWhenReady &&
+                (player.currentPosition >= previewEnd.second || player.playbackState == Player.STATE_ENDED)) {
+                player.pause()
+                positionMs = player.currentPosition.coerceAtMost(clip.endMs)
+                joinPreviewEnd = null
+            } else if (player.playWhenReady && (player.playbackState == Player.STATE_ENDED ||
                     (player.isPlaying && clip.endMs > clip.startMs && player.currentPosition >= clip.endMs))) {
                 if (selected < clips.lastIndex) {
-                    loadClip(selected + 1, autoplay = true)
+                    loadClip(selected + 1, autoplay = true, continueJoinPreview = true)
                     break
                 } else {
                     player.pause()
@@ -568,6 +588,45 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     var mediaPicker by remember { mutableStateOf<String?>(null) }
+    var overlayLoading by remember { mutableStateOf(false) }
+    var overlayError by remember { mutableStateOf<String?>(null) }
+    val overlayScope = rememberCoroutineScope()
+
+    fun editVideoOverlay(edit: (VideoOverlayLayer?) -> VideoOverlayLayer?) {
+        val clip = clips.getOrNull(selected) ?: return
+        clips = clips.toMutableList().also { it[selected] = clip.copy(videoOverlay = edit(clip.videoOverlay)) }
+    }
+
+    fun addVideoOverlay(uri: Uri) {
+        val clip = clips.getOrNull(selected) ?: return
+        val index = selected
+        val insertionPoint = positionMs
+        overlayLoading = true
+        overlayError = null
+        player.pause()
+        overlayScope.launch {
+            try {
+                val media = withContext(Dispatchers.IO) { readVideoOverlay(context, uri) }
+                if (media == null) {
+                    overlayError = "This video couldn’t be opened as an overlay."
+                    return@launch
+                }
+                // The editor may have moved on while the file was being read.
+                val target = clips.getOrNull(index)
+                if (selected != index || target?.uri != clip.uri || target.startMs != clip.startMs || activeTool != "Overlay") return@launch
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                val at = if (target.endMs > target.startMs && insertionPoint >= target.endMs) {
+                    (target.endMs - media.durationMs).coerceAtLeast(target.startMs)
+                } else insertionPoint.coerceAtLeast(target.startMs)
+                rememberEdit()
+                editVideoOverlay { VideoOverlayLayer(uri, media.durationMs, media.aspect, at) }
+                positionMs = at
+                player.seekTo(at)
+            } finally {
+                overlayLoading = false
+            }
+        }
+    }
     fun addVideos(uris: List<Uri>) {
         if (uris.isNotEmpty()) {
             uris.forEach { uri ->
@@ -628,7 +687,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             clip.copy(endMs = positionMs, join = TransitionJoin(),
                 textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) }),
             clip.copy(startMs = positionMs, endMs = end,
-                textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) })
+                textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
+                videoOverlay = clip.videoOverlay?.let { layer ->
+                    val shiftedSource = layer.sourceStartMs +
+                        ((clip.overlayTimeUs(positionMs) - clip.overlayTimeUs(layer.startMs)).coerceAtLeast(0L) / 1_000L)
+                    if (shiftedSource >= layer.durationMs) null
+                    else layer.copy(startMs = maxOf(positionMs, layer.startMs), sourceStartMs = shiftedSource)
+                })
         )
         rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
@@ -637,11 +702,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     fun moveClip(from: Int, to: Int) {
-        if (to !in clips.indices) return
+        if (from !in clips.indices || to !in clips.indices || from == to) return
         rememberEdit()
         clips = clips.toMutableList().also { val item = it.removeAt(from); it.add(to, item) }
-        selected = to
         loadClip(to)
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
     fun exportProject(bitrate: Int, fps: Int?, codec: String) {
@@ -654,6 +719,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val projectClips = clips.mapIndexed { index, clip ->
             if (index == selected) clip.copy(startMs = startMs, endMs = endMs.takeIf { it > 0L } ?: durationMs)
             else clip
+        }
+        val hasOverlays = projectClips.any { it.videoOverlayWindow() != null }
+        if (hasOverlays && projectClips.any { it.length() == 0L }) {
+            exportError = "A clip is still loading. Try exporting again when its duration appears."
+            return
+        }
+        val mixedCanvasAspect = if (hasOverlays) canvasRatio.aspect ?: sourceAspect else null
+        var projectTimeUs = 0L
+        val exportOverlays = buildList {
+            projectClips.forEach { clip ->
+                val layer = clip.videoOverlay
+                val window = clip.videoOverlayWindow()
+                if (layer != null && window != null) add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window))
+                projectTimeUs += clip.playbackOffsetUs(clip.length())
+            }
         }
         val finalClips = projectClips.map { clip ->
             val mediaBuilder = MediaItem.Builder().setUri(clip.uri)
@@ -701,7 +781,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     parentAt = { timeUs -> rigAt(timeUs, clip.followsNull).videoTransform() }
                 })
             }
-            canvasRatio.aspect?.let { aspect ->
+            (mixedCanvasAspect ?: canvasRatio.aspect)?.let { aspect ->
                 effects.add(Presentation.createForAspectRatio(aspect, Presentation.LAYOUT_SCALE_TO_FIT))
             }
             effects.add(Presentation.createForHeight(exportResolution))
@@ -714,7 +794,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     clipMaskAt = { timeUs -> clip.mask.at(exportCurves, timeUs / 1_000L) }
                 })
             }
-            fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
+            if (!hasOverlays) fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
             val windows = projectClips.transitionWindows(index) { offset ->
                 androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(speedProvider, offset * 1_000)
             }
@@ -783,7 +863,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             builder.setEffects(Effects(audio, effects)).build()
         }
         val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
-        val sequences = mutableListOf(videoSequence)
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        if (mixedCanvasAspect != null) {
+            // Media3 composites its primary (first video) sequence above the other inputs.
+            sequences.add(overlaySequence(exportOverlays, projectTimeUs, mixedCanvasAspect, exportResolution))
+        }
+        sequences.add(videoSequence)
         musicUri?.let { uri ->
             val gainAt = musicGainSchedule(musicSections, musicVolume)
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
@@ -791,7 +876,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 .build()
             sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)).buildUpon().setIsLooping(true).build())
         }
-        val composition = androidx.media3.transformer.Composition.Builder(sequences).build()
+        val composition = androidx.media3.transformer.Composition.Builder(sequences).apply {
+            if (mixedCanvasAspect != null) {
+                setVideoCompositorSettings(overlayCompositor(exportOverlays))
+                fps?.let { setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())))) }
+                setHdrMode(androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+            }
+        }.build()
         exporting = true
         exportProgress = 0f
         val output = File(context.cacheDir, "frame_export_${System.currentTimeMillis()}.mp4")
@@ -850,7 +941,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         handler.post(pollProgress)
     }
 
-    var activeTool by remember { mutableStateOf("Media") }
     data class TextDraft(val clipIndex: Int, val uri: Uri, val layer: TimedTextLayer, val legacy: Boolean = false)
     var textDraft by remember { mutableStateOf<TextDraft?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1238,9 +1328,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             })
     }
     mediaPicker?.let { kind ->
-        MediaPickerScreen(imagesOnly = kind == "image", onDismiss = { mediaPicker = null }) { uris ->
+        MediaPickerScreen(imagesOnly = kind == "image", single = kind == "overlay", onDismiss = { mediaPicker = null }) { uris ->
             mediaPicker = null
-            if (kind == "image") addStickers(uris) else addVideos(uris)
+            when (kind) {
+                "image" -> addStickers(uris)
+                "overlay" -> uris.firstOrNull()?.let(::addVideoOverlay)
+                else -> addVideos(uris)
+            }
         }
     }
     var fullScreenPreview by remember { mutableStateOf(false) }
@@ -1251,7 +1345,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         "Advanced transform" -> "Transform"
         "Null group" -> "Null"
         "Aspect Ratio", "Background" -> "Canvas"
-        "Overlay" -> "Stickers"
         "Voiceover", "Audio volume", "Clip volume" -> "Audio"
         else -> activeTool
     }
@@ -1346,6 +1439,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 })
             }
         }
+        "Overlay" -> listOf(
+            EditorTool(if (activeClip?.videoOverlay == null) "Add video" else "Replace video", Icons.Default.VideoLibrary) {
+                if (!overlayLoading) mediaPicker = "overlay"
+            },
+            EditorTool("Images", Icons.Default.AddPhotoAlternate) { activeTool = "Stickers" },
+            EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
+        )
         "Stickers" -> listOf(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" }) +
             stickerUris.indices.map { index ->
                 EditorTool("Image ${index + 1}", Icons.Default.Image, index == selectedStickerIndex) {
@@ -1449,10 +1549,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 if (canvasRatio != ratio) { rememberEdit(); canvasRatio = ratio }
             }
         }
-        "Transitions" -> ClipTransition.entries.map { transition ->
-            val selectedJoin = clips.getOrNull(joinIndex.coerceAtMost(clips.lastIndex - 1))?.join
-            EditorTool(transition.label, Icons.Default.SwapHoriz, selectedJoin?.type == transition) { changeJoinType(transition) }
-        }
+        "Transitions" -> listOf(EditorTool("Done", Icons.Default.Check) {
+            if (joinPreviewEnd != null) player.pause()
+            joinPreviewEnd = null
+            activeTool = "Media"
+        })
         "Null" -> buildList {
             if (activeTool == "Null group") {
                 add(EditorTool("Transform", Icons.Default.OpenWith) { activeTool = "Null" })
@@ -1476,7 +1577,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 add(EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" })
                 add(EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" })
                 add(EditorTool("Canvas", Icons.Default.AspectRatio) { activeTool = "Canvas" })
-                add(EditorTool("Overlay", Icons.Default.AddPhotoAlternate) { activeTool = "Stickers" })
+                add(EditorTool("Overlay", Icons.Default.Layers) { activeTool = "Overlay" })
                 if (clips.size >= 2) add(EditorTool("Transitions", Icons.Default.SwapHoriz) {
                     joinIndex = selected.coerceAtMost(clips.lastIndex - 1)
                     activeTool = "Transitions"
@@ -1570,6 +1671,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                             drawLine(guideColor, corner(index), corner((index + 1) % 4), 1.dp.toPx())
                                         }
                                     }
+                                }
+                            }
+                            activeClip.videoOverlay?.let { layer ->
+                                val window = activeClip.videoOverlayWindow()
+                                val timeUs = activeClip.overlayTimeUs(positionMs)
+                                if (window != null && timeUs in window.offsetUs until (window.offsetUs + window.durationUs)) {
+                                    VideoOverlayPreview(layer, (window.sourceUs + timeUs - window.offsetUs) / 1_000L,
+                                        playing, !fullScreenPreview && activeTool == "Overlay",
+                                        onDragStart = { player.pause(); rememberEdit() },
+                                        onMove = { x, y -> editVideoOverlay { it?.copy(
+                                            x = (it.x + x).coerceIn(-.78f, .78f), y = (it.y + y).coerceIn(-.78f, .78f)) } },
+                                        onError = { overlayError = "Preview couldn’t play this video overlay." })
                                 }
                             }
                             stickerUris.forEachIndexed { layerIndex, stickerUri ->
@@ -1791,6 +1904,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     showAddTrack = false
                                     openOrCreateNull()
                                 })
+                            DropdownMenuItem(text = { Text("Video overlay") }, leadingIcon = { Icon(Icons.Default.Layers, null) },
+                                enabled = activeClip != null, onClick = {
+                                    showAddTrack = false
+                                    activeTool = "Overlay"
+                                    mediaPicker = "overlay"
+                                })
                             DropdownMenuItem(text = { Text("Image overlay") }, leadingIcon = { Icon(Icons.Default.Image, null) },
                                 enabled = activeClip != null, onClick = {
                                     showAddTrack = false
@@ -1830,9 +1949,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     nullLane()
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val clipScroll = rememberScrollState()
+                        val dragModifier = rememberClipDrag(clips, clipScroll, ::moveClip)
+                        Row(Modifier.weight(1f).horizontalScroll(clipScroll), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             clips.forEachIndexed { index, clip ->
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected, onClick = {
+                                TimelineClipCard(clip = clip, index = index, selected = index == selected, modifier = dragModifier(index), onClick = {
                                     if (index != selected) loadClip(index)
                                     activeTool = "Edit"
                                 })
@@ -1840,7 +1961,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     FilledTonalIconButton(onClick = {
                                         joinIndex = index
                                         activeTool = "Transitions"
-                                    }) {
+                                    }, modifier = Modifier.size(48.dp)) {
                                         val tint = if (clip.join.type == ClipTransition.Cut) Color.White else MaterialTheme.colorScheme.primary
                                         Icon(Icons.Default.SwapHoriz, "Join ${index + 1} to ${index + 2}, ${clip.join.type.label}", tint = tint)
                                     }
@@ -1878,7 +1999,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     Text("Image ${index + 1}", color = Color(0xFFD5C4FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp))
                                 }
                             }
-                            if (stickerUris.isEmpty()) Text("＋ Add overlay", color = Color(0xFF8E83AD), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 7.dp))
+                            val layer = activeClip?.videoOverlay
+                            if (layer == null) TextButton(enabled = activeClip != null && !overlayLoading, onClick = {
+                                activeTool = "Overlay"
+                                mediaPicker = "overlay"
+                            }) { Text("+ Add video overlay") }
+                            else FilterChip(activeTool == "Overlay", onClick = {
+                                activeTool = "Overlay"
+                                player.pause()
+                                positionMs = layer.startMs.coerceIn(startMs, maxOf(startMs, endMs - 1))
+                                player.seekTo(positionMs)
+                            }, label = { Text("Video overlay") }, leadingIcon = {
+                                val frame = rememberClipFrame(layer.uri, layer.sourceStartMs)
+                                if (frame != null) Image(frame, null, Modifier.size(24.dp), contentScale = ContentScale.Crop)
+                                else Icon(Icons.Default.Videocam, null, Modifier.size(18.dp))
+                            })
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1912,7 +2047,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -2057,28 +2192,22 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         val index = joinIndex.coerceIn(0, clips.lastIndex - 1)
                         val left = clips[index]
                         val right = clips[index + 1]
-                        fun updateJoin(join: TransitionJoin) {
-                            clips = clips.toMutableList().also { it[index] = it[index].copy(join = join) }
-                        }
-                        Text("Clip ${index + 1} → Clip ${index + 2}", style = MaterialTheme.typography.titleMedium)
-                        Text(left.join.type.label, style = MaterialTheme.typography.bodySmall)
-                        val half = left.join.halfDuration(left, right)
-                        if (left.join.type != ClipTransition.Cut) {
-                            var adjustingDuration by remember(index) { mutableStateOf(false) }
-                            Text("Duration · ${half * 2} ms", style = MaterialTheme.typography.labelLarge)
-                            Slider(
-                                value = left.join.durationMs.toFloat(),
-                                onValueChange = { value ->
-                                    if (!adjustingDuration) { rememberEdit(); adjustingDuration = true }
-                                    updateJoin(left.join.copy(durationMs = value.roundToInt().toLong()))
-                                },
-                                onValueChangeFinished = { adjustingDuration = false },
-                                valueRange = 200f..2000f
-                            )
-                        }
-                        OutlinedButton(enabled = left.length() > 0 && right.length() > 0, onClick = {
+                        val playable = left.length() > 0 && right.length() > 0
+                        fun previewJoin(type: ClipTransition) {
+                            if (!playable) return
+                            val half = left.join.copy(type = type).halfDuration(left, right)
                             loadClip(index, (left.endMs - half - 300).coerceAtLeast(left.startMs), autoplay = true)
-                        }) { Text("Preview join") }
+                            joinPreviewEnd = (index + 1) to (right.startMs + half + 350).coerceAtMost(right.endMs)
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Clip ${index + 1} → Clip ${index + 2}", Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium)
+                            TextButton(enabled = playable, onClick = { previewJoin(left.join.type) }) { Text("Preview join") }
+                        }
+                        TransitionGallery(left, right) { type ->
+                            changeJoinType(type)
+                            previewJoin(type)
+                        }
                     } else Text("Add a second clip to edit a transition.")
                     "Text" -> {
                         selectedTextLayer?.let { layer ->
@@ -2095,6 +2224,20 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     updateTextLayer(layer.id) { it.copy(endMs = positionMs) }
                                 }) { Text("End here") }
                             }
+                        }
+                    }
+                    "Overlay" -> {
+                        val layer = activeClip?.videoOverlay
+                        if (overlayLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        overlayError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        if (layer == null) Text("Add a video overlay at the playhead.")
+                        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Drag the overlay on the preview to move it.", Modifier.weight(1f))
+                            IconButton(onClick = {
+                                rememberEdit()
+                                editVideoOverlay { null }
+                                overlayError = null
+                            }) { Icon(Icons.Default.DeleteOutline, "Remove video overlay") }
                         }
                     }
                     "Stickers" -> {
@@ -2376,7 +2519,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     if (activeTool != "Media" && textDraft == null) {
-                        if (durationMs > 0 && activeClip != null && activeTool != "Trim") {
+                        if (durationMs > 0 && activeClip != null && activeTool != "Trim" && activeTool != "Transitions") {
                             ThinEditorSlider(
                                 label = "Clip playhead",
                                 value = positionMs.coerceIn(0, durationMs).toFloat(),

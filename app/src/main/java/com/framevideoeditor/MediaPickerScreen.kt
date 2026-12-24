@@ -54,6 +54,7 @@ private fun stockItems(context: android.content.Context, imagesOnly: Boolean): L
 internal fun MediaPickerScreen(
     imagesOnly: Boolean,
     onDismiss: () -> Unit,
+    single: Boolean = false,
     onAdd: (List<Uri>) -> Unit
 ) {
     val context = LocalContext.current
@@ -66,6 +67,9 @@ internal fun MediaPickerScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         media = ArrayList((media + files).distinct())
         selected = ArrayList((selected + files).distinct())
+    }
+    val singlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file != null) onAdd(listOf(file))
     }
     val stock by produceState<List<StockItem>?>(null, imagesOnly) {
         value = withContext(Dispatchers.IO) { stockItems(context, imagesOnly) }
@@ -80,7 +84,7 @@ internal fun MediaPickerScreen(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (imagesOnly) "Add image layers" else "Import clips", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(if (imagesOnly) "Add image layers" else if (single) "Add video overlay" else "Import clips", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close media picker") }
             }
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
@@ -119,7 +123,7 @@ internal fun MediaPickerScreen(
                             }
                         }
                         Card(onClick = {
-                            selected = ArrayList(if (order < 0) selected + uri else selected.filterNot { it == uri })
+                            selected = ArrayList(if (order < 0) { if (single) listOf(uri) else selected + uri } else selected.filterNot { it == uri })
                         }) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
                                 bitmap?.let { Image(it.asImageBitmap(), "Media preview", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -141,7 +145,7 @@ internal fun MediaPickerScreen(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(onClick = { picker.launch(arrayOf(mime)) }) { Text("Browse device") }
+                OutlinedButton(onClick = { if (single) singlePicker.launch(arrayOf(mime)) else picker.launch(arrayOf(mime)) }) { Text("Browse device") }
                 Button(onClick = { onAdd(selected.toList()) }, enabled = selected.isNotEmpty()) { Text("Add (${selected.size})") }
             }
         }

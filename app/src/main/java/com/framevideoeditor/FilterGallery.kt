@@ -84,14 +84,15 @@ internal fun <T> GalleryGrid(items: List<T>, item: @Composable (T, Modifier) -> 
 
 @Composable
 internal fun GalleryCard(label: String, frame: ImageBitmap?, active: Boolean, modifier: Modifier = Modifier,
-                         value: String? = null, tint: ColorFilter? = null, onClick: () -> Unit) {
+                         value: String? = null, tint: ColorFilter? = null, preview: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp),
         color = if (active) Color(0xFF173639) else colors.surfaceVariant,
         border = BorderStroke(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant)) {
         Column {
             Box(Modifier.fillMaxWidth().height(66.dp).background(colors.surface), contentAlignment = Alignment.Center) {
-                if (frame == null) Icon(Icons.Default.Filter, null, tint = colors.onSurfaceVariant)
+                if (preview != null) preview()
+                else if (frame == null) Icon(Icons.Default.Filter, null, tint = colors.onSurfaceVariant)
                 else Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = tint)
                 if (active) Icon(Icons.Default.CheckCircle, "Selected", tint = colors.primary,
                     modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp))
@@ -101,7 +102,7 @@ internal fun GalleryCard(label: String, frame: ImageBitmap?, active: Boolean, mo
             }
             Text(label, Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 color = if (active) colors.primary else Color.White,
-                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                style = MaterialTheme.typography.labelMedium, maxLines = if (preview == null) 1 else 2)
         }
     }
 }
