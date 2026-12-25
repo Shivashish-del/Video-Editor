@@ -65,6 +65,9 @@ internal fun ShapePreview(
     onMove: (String, Float, Float) -> Unit
 ) {
     val shapeFrames = layers.filter { it.visibleAt(timeMs) }.map { RenderedShape(it, it.at(timeMs)) }
+    val images = rememberFillBitmaps(layers.mapNotNull { layer ->
+        layer.fill?.takeIf { it.mode == FillMode.Image }?.imageUri
+    }.toSet())
     val frames by rememberUpdatedState(shapeFrames)
     val select by rememberUpdatedState(onSelect)
     val begin by rememberUpdatedState(onDragBegin)
@@ -86,7 +89,7 @@ internal fun ShapePreview(
         }
     } else Modifier
     Canvas(Modifier.fillMaxSize().clipToBounds().then(gestures)) {
-        drawContext.canvas.nativeCanvas.paintClippedShapes(shapeFrames, size.width, size.height)
+        drawContext.canvas.nativeCanvas.paintClippedShapes(shapeFrames, size.width, size.height, images)
         if (editable) shapeFrames.firstOrNull { it.layer.id == selectedId }?.pose?.let { pose ->
             val center = Offset((pose.x + 1f) * size.width / 2f, (1f - pose.y) * size.height / 2f)
             val side = size.minDimension * pose.size

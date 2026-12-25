@@ -1,6 +1,7 @@
 package com.framevideoeditor
 
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -38,6 +39,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -76,7 +78,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
 internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
-    val followsNull: Boolean = false)
+    val followsNull: Boolean = false, val fill: LayerFill? = null)
 
 private fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
 
@@ -774,6 +776,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             mediaBuilder.build()
         }
         val musicSections = mutableListOf<AudioSection>()
+        val fillBitmaps = mutableMapOf<Uri, Bitmap?>()
+        fun fillBitmap(uri: Uri): Bitmap? = fillBitmaps.getOrPut(uri) { readFillBitmap(context, uri) }
         val videoItems = finalClips.mapIndexed { index, media ->
             val clip = projectClips[index]
             val speedProvider = clip.exportSpeedProvider()
@@ -832,24 +836,60 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             stickerUris.forEachIndexed { layerIndex, stickerUri ->
                 val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
                 try {
-                    val bitmap = context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
-                    if (bitmap != null) {
-                        val curve = mapCurves(clip.layerCurves[layerIndex].orEmpty())
-                        visualOverlays.add(object : BitmapOverlay() {
-                            override fun getBitmap(presentationTimeUs: Long) = bitmap
-                            override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
-                                rigAt(presentationTimeUs, transform.followsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
-                            override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
-                                val layer = transform.at(curve, presentationTimeUs / 1_000L)
-                                val rig = rigAt(presentationTimeUs, transform.followsNull)
-                                val scale = (0.38f * layer.scale * perspectiveScale(rig.depth)).coerceIn(.08f, .9f)
-                                return androidx.media3.effect.StaticOverlaySettings.Builder()
-                                    .setBackgroundFrameAnchor((layer.x + rig.x).coerceIn(-.9f, .9f), (layer.y + rig.y).coerceIn(-.9f, .9f))
-                                    .setScale(scale, scale).setRotationDegrees(layer.rotation + rig.rotation)
-                                    .setAlphaScale(layer.opacity).build()
+                    val fill = transform.fill
+                    if (fill?.mode == FillMode.None) return@forEachIndexed
+                    val bitmap = if (fill == null) {
+                        context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
+                    } else null
+                    if (fill == null && bitmap == null) return@forEachIndexed
+                    val fillImage = fill?.takeIf { it.mode == FillMode.Image }?.let { fillBitmap(it.imageUri ?: stickerUri) }
+                    val curve = mapCurves(clip.layerCurves[layerIndex].orEmpty())
+                    visualOverlays.add(object : BitmapOverlay() {
+                        private var styledBitmap: Bitmap? = null
+                        private var side = 1
+                        private var baseScale = IMAGE_LAYER_FRACTION
+
+                        override fun configure(size: androidx.media3.common.util.Size) {
+                            super.configure(size)
+                            if (fill != null) {
+                                val target = minOf(size.width, size.height) * IMAGE_LAYER_FRACTION
+                                side = target.roundToInt().coerceIn(1, 768)
+                                baseScale = target / side
+                                styledBitmap?.recycle()
+                                styledBitmap = null
                             }
-                        })
-                    }
+                        }
+
+                        override fun getBitmap(presentationTimeUs: Long): Bitmap =
+                            bitmap ?: styledBitmap ?: Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                                .also { raster ->
+                                    checkNotNull(fill)
+                                    android.graphics.Canvas(raster).paintFillRectangle(fill, fillImage, side.toFloat(), side.toFloat())
+                                    styledBitmap = raster
+                                }
+
+                        override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
+                            rigAt(presentationTimeUs, transform.followsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
+
+                        override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
+                            val layer = transform.at(curve, presentationTimeUs / 1_000L)
+                            val rig = rigAt(presentationTimeUs, transform.followsNull)
+                            val scale = if (fill == null) {
+                                (baseScale * layer.scale * perspectiveScale(rig.depth)).coerceIn(.08f, .9f)
+                            } else baseScale * layer.scale * perspectiveScale(rig.depth)
+                            return androidx.media3.effect.StaticOverlaySettings.Builder()
+                                .setBackgroundFrameAnchor((layer.x + rig.x).coerceIn(-.9f, .9f), (layer.y + rig.y).coerceIn(-.9f, .9f))
+                                .setScale(scale, scale).setRotationDegrees(layer.rotation + rig.rotation)
+                                .setAlphaScale(layer.opacity).build()
+                        }
+
+                        override fun release() {
+                            super.release()
+                            styledBitmap?.recycle()
+                            styledBitmap = null
+                            bitmap?.recycle()
+                        }
+                    })
                 } catch (_: Exception) { }
             }
             if (overlayText.isNotBlank()) {
@@ -888,7 +928,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             val shapes = clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.map { shape ->
                 ExportShape(shape.copy(curves = mapCurves(shape.curves)), outputTime(shape.startMs), outputTime(shape.endMs))
             }
-            if (shapes.isNotEmpty()) visualOverlays.add(ShapesOverlay(shapes))
+            if (shapes.isNotEmpty()) {
+                val images = shapes.mapNotNull { it.layer.fill?.takeIf { fill -> fill.mode == FillMode.Image }?.imageUri }
+                    .distinct().mapNotNull { uri -> fillBitmap(uri)?.let { uri to it } }.toMap()
+                visualOverlays.add(ShapesOverlay(shapes, images))
+            }
             clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
             if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
@@ -1048,8 +1092,46 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         updateEditorClip { clip -> clip.copy(shapes = clip.shapes.map { if (it.id == id) edit(it) else it }) }
     }
 
+    val defaultImageFill = LayerFill(mode = FillMode.Image, imageFit = ImageFillFit.Fit)
+    fun setShapeFill(id: String, new: LayerFill) {
+        val shape = clips.getOrNull(selected)?.shapes?.firstOrNull { it.id == id } ?: return
+        if (shape.appearance == new) return
+        rememberEdit()
+        updateShape(id) {
+            it.copy(fill = new, color = if (new.mode == FillMode.Solid) new.color else it.color)
+        }
+    }
+    fun setImageFill(index: Int, new: LayerFill) {
+        if (index !in stickerUris.indices) return
+        val previous = stickerTransforms.getOrNull(index) ?: StickerTransform()
+        if ((previous.fill ?: defaultImageFill) == new) return
+        rememberEdit()
+        stickerTransforms = stickerTransforms.toMutableList().also {
+            while (it.size <= index) it.add(StickerTransform())
+            it[index] = previous.copy(fill = new)
+        }
+    }
+
+    data class FillImageTarget(val index: Int, val shapeId: String? = null, val imageUri: Uri? = null)
+    var fillImageTarget by remember { mutableStateOf<FillImageTarget?>(null) }
+    val fillImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = fillImageTarget
+        fillImageTarget = null
+        if (uri != null && target != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (target.shapeId != null && selected == target.index) {
+                clips.getOrNull(target.index)?.shapes?.firstOrNull { it.id == target.shapeId }?.let {
+                    setShapeFill(it.id, it.appearance.copy(mode = FillMode.Image, imageUri = uri))
+                }
+            } else if (target.shapeId == null && stickerUris.getOrNull(target.index) == target.imageUri) {
+                val fill = stickerTransforms.getOrNull(target.index)?.fill ?: defaultImageFill
+                setImageFill(target.index, fill.copy(mode = FillMode.Image, imageUri = uri))
+            }
+        }
+    }
+
     fun selectShape(shape: ShapeLayer) {
-        activeTool = "Shapes"
+        if (activeTool != "Shape Fill") activeTool = "Shapes"
         selectedShapeId = shape.id
         player.pause()
         if (!shape.visibleAt(positionMs) || positionMs !in startMs until endMs) {
@@ -1519,8 +1601,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         "Voiceover", "Audio volume", "Clip volume" -> "Audio"
         else -> activeTool
     }
+    fun closeCurrentTool() {
+        if (textDraft != null) finishTextEdit(false)
+        else activeTool = when (activeTool) {
+            "Shape Fill" -> "Shapes"
+            "Image Fill" -> "Stickers"
+            else -> "Media"
+        }
+    }
     androidx.activity.compose.BackHandler(activeTool != "Media" && mediaPicker == null && !fullScreenPreview && !showExport) {
-        if (textDraft != null) finishTextEdit(false) else activeTool = "Media"
+        closeCurrentTool()
     }
     fun changeJoinType(type: ClipTransition) {
         val index = joinIndex.coerceAtMost(clips.lastIndex - 1)
@@ -1639,6 +1729,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
         )
         "Stickers" -> listOf(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" }) +
+            listOfNotNull(if (selectedStickerIndex in stickerUris.indices)
+                EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Image Fill" } else null) +
             stickerUris.indices.map { index ->
                 EditorTool("Image ${index + 1}", Icons.Default.Image, index == selectedStickerIndex) {
                     selectedStickerIndex = index
@@ -1782,6 +1874,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 player.pause()
                 showShapePicker = true
             })
+            if (selectedShape != null) add(EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Shape Fill" })
             if (selectedShape != null) add(EditorTool("Delete shape", Icons.Default.DeleteOutline) {
                 rememberEdit()
                 updateEditorClip { clip -> clip.copy(shapes = clip.shapes.filterNot { it.id == selectedShape.id }) }
@@ -1789,6 +1882,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             })
             add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
         }
+        "Shape Fill", "Image Fill" -> listOf(EditorTool("Done", Icons.Default.Check) { closeCurrentTool() })
         "Draw" -> listOf(
             EditorTool("Freehand", Icons.Default.Brush, drawMode == DrawMode.Freehand) { drawMode = DrawMode.Freehand },
             EditorTool("Vector", Icons.Default.Polyline, drawMode == DrawMode.Vector) { drawMode = DrawMode.Vector },
@@ -1864,7 +1958,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
                 EditorToolbar(toolGroup, toolItems, if (activeTool == "Media") null else {
-                    { if (textDraft != null) finishTextEdit(false) else activeTool = "Media" }
+                    ::closeCurrentTool
                 })
             }
         }
@@ -1932,32 +2026,35 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 val transform = (stickerTransforms.getOrNull(layerIndex) ?: StickerTransform())
                                     .at(activeClip.layerCurves[layerIndex].orEmpty(), positionMs)
                                 val layerRig = previewRig.forMember(transform.followsNull)
-                                val stickerBitmap = remember(stickerUri) {
-                                    try {
-                                        context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
-                                    } catch (_: Exception) { null }
-                                }
-                                if (stickerBitmap != null) {
-                                    Image(
-                                        bitmap = stickerBitmap,
-                                        contentDescription = "Image layer",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(112.dp)
-                                            .graphicsLayer {
-                                                val depthScale = transform.scale * perspectiveScale(layerRig.depth)
-                                                cameraDistance = 8f * density
-                                                rotationX = layerRig.tiltX
-                                                rotationY = layerRig.tiltY
-                                                scaleX = depthScale
-                                                scaleY = depthScale
-                                                rotationZ = -(transform.rotation + layerRig.rotation)
-                                                alpha = transform.opacity
-                                                translationX = (transform.x + layerRig.x) * maxWidth.toPx() / 2f
-                                                translationY = -(transform.y + layerRig.y) * maxHeight.toPx() / 2f
-                                            }
-                                    )
+                                val fill = transform.fill
+                                val layerModifier = Modifier.align(Alignment.Center)
+                                    .size(if (fill == null) 112.dp else minOf(maxWidth, maxHeight) * IMAGE_LAYER_FRACTION)
+                                    .graphicsLayer {
+                                        val depthScale = transform.scale * perspectiveScale(layerRig.depth)
+                                        cameraDistance = 8f * density
+                                        rotationX = layerRig.tiltX
+                                        rotationY = layerRig.tiltY
+                                        scaleX = depthScale
+                                        scaleY = depthScale
+                                        rotationZ = -(transform.rotation + layerRig.rotation)
+                                        alpha = transform.opacity
+                                        translationX = (transform.x + layerRig.x) * maxWidth.toPx() / 2f
+                                        translationY = -(transform.y + layerRig.y) * maxHeight.toPx() / 2f
+                                    }
+                                if (fill == null) {
+                                    val stickerBitmap = remember(stickerUri) {
+                                        runCatching {
+                                            context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                                        }.getOrNull()
+                                    }
+                                    if (stickerBitmap != null) Image(stickerBitmap, "Image layer", layerModifier, contentScale = ContentScale.Fit)
+                                } else if (fill.mode != FillMode.None) {
+                                    val fillUri = (fill.imageUri ?: stickerUri).takeIf { fill.mode == FillMode.Image }
+                                    val sources = rememberFillBitmaps(setOfNotNull(fillUri))
+                                    Canvas(layerModifier) {
+                                        drawContext.canvas.nativeCanvas.paintFillRectangle(fill, fillUri?.let(sources::get),
+                                            size.width, size.height)
+                                    }
                                 }
                             }
                             if (overlayText.isNotBlank() && textDraft?.legacy != true) {
@@ -2036,7 +2133,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             if (activeClip.shapes.isNotEmpty() && positionMs in startMs until endMs) {
                                 ShapePreview(activeClip.shapes, positionMs, selectedShape?.id,
-                                    editable = activeTool == "Shapes" && !fullScreenPreview,
+                                    editable = activeTool in setOf("Shapes", "Shape Fill") && !fullScreenPreview,
                                     onSelect = ::selectShape, onDragBegin = ::rememberEdit,
                                     onMove = { id, x, y -> updateShape(id) { it.movedBy(x, y, positionMs) } })
                             }
@@ -2354,7 +2451,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw", "Shapes")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw", "Shapes", "Shape Fill", "Image Fill")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -2413,20 +2510,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 FilterChip(!selectedShape.filled, { rememberEdit(); updateShape(selectedShape.id) { it.copy(filled = !it.filled) } },
                                     enabled = !selectedShape.kind.open, label = { Text("Outline") })
                             }
-                            Row {
-                                listOf("White" to 0xFFFFFFFF, "Cyan" to 0xFF35D8E6, "Yellow" to 0xFFFFD55C,
-                                    "Pink" to 0xFFFF659A, "Black" to 0xFF151820).forEach { (label, color) ->
-                                    IconButton(onClick = {
-                                        if (selectedShape.color != color.toInt()) {
-                                            rememberEdit()
-                                            updateShape(selectedShape.id) { it.copy(color = color.toInt()) }
-                                        }
-                                    }) {
-                                        Icon(if (selectedShape.color == color.toInt()) Icons.Default.CheckCircle else Icons.Default.Circle,
-                                            label, tint = Color(color))
-                                    }
-                                }
-                            }
+                            TextButton(onClick = { activeTool = "Shape Fill" }) { Text("Color & Fill") }
                             ControlTiles(EditChannel.entries.filter { it.shape }.map { channel ->
                                 val icon = when (channel) {
                                     EditChannel.ShapeX -> Icons.Default.SwapHoriz
@@ -2451,6 +2535,20 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 }
                             }
                         }
+                    }
+                    "Shape Fill" -> selectedShape?.let { shape ->
+                        ColorFillPanel(shape.appearance, hasOriginalImage = false,
+                            onChange = { setShapeFill(shape.id, it) }, onPick = {
+                                fillImageTarget = FillImageTarget(selected, shapeId = shape.id)
+                                fillImagePicker.launch(arrayOf("image/*"))
+                            })
+                    }
+                    "Image Fill" -> stickerUris.getOrNull(selectedStickerIndex)?.let { sticker ->
+                        ColorFillPanel(selectedSticker.fill ?: defaultImageFill, hasOriginalImage = true,
+                            onChange = { setImageFill(selectedStickerIndex, it) }, onPick = {
+                                fillImageTarget = FillImageTarget(selectedStickerIndex, imageUri = sticker)
+                                fillImagePicker.launch(arrayOf("image/*"))
+                            })
                     }
                     "Draw" -> {
                         Text(if (drawMode == DrawMode.Freehand) "Draw on the preview" else "Tap to add points. Drag a point to move it.",
@@ -2712,7 +2810,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 replaceCurves(layerChannel) { emptyMap() }
                                 stickerTransforms = stickerTransforms.toMutableList().also {
                                     while (it.size <= selectedStickerIndex) it.add(StickerTransform())
-                                    it[selectedStickerIndex] = StickerTransform(followsNull = selectedSticker.followsNull)
+                                    it[selectedStickerIndex] = StickerTransform(followsNull = selectedSticker.followsNull, fill = selectedSticker.fill)
                                 }
                             }) { Text("Reset selected layer") }
                         }
@@ -2968,7 +3066,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             key(toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     if (activeTool !in setOf("Media", "Edit") && textDraft == null) {
-                        if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More", "Draw")) {
+                        if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More", "Draw", "Shape Fill", "Image Fill")) {
                             ThinEditorSlider(
                                 label = "Clip playhead",
                                 value = positionMs.coerceIn(0, durationMs).toFloat(),

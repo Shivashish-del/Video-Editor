@@ -47,6 +47,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             .put("startMs", layer.startMs).put("endMs", layer.endMs)
                             .put("color", layer.color).put("filled", layer.filled).put("curves", layer.curves.toCurveJson()).apply {
                                 EditChannel.entries.filter { it.shape }.forEach { put(it.name, layer.pose.value(it).toDouble()) }
+                                layer.fill?.let { put("fill", it.toFillJson()) }
                             })
                     }
                 })
@@ -111,7 +112,9 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
         stickerTransforms.forEach {
             put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble()).put("opacity", it.opacity.toDouble())
-                .put("followsNull", it.followsNull))
+                .put("followsNull", it.followsNull).apply {
+                    it.fill?.let { fill -> put("fill", fill.toFillJson()) }
+                })
         }
     })
     put("effectKeyframes", JSONArray().apply {
@@ -197,7 +200,8 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 }
                 ShapeLayer(getString("id"), kind, getLong("startMs"), getLong("endMs"),
                     optInt("color", -1), optBoolean("filled", !kind.open), pose,
-                    optJSONObject("curves")?.readCurves().orEmpty().filterKeys { it.shape })
+                    optJSONObject("curves")?.readCurves().orEmpty().filterKeys { it.shape },
+                    optJSONObject("fill")?.readLayerFill(FillMode.Solid))
             }.filter { it.endMs > it.startMs },
             camera = optJSONObject("camera")?.let { data ->
                 EditChannel.entries.filter { it.camera }.fold(CameraPose()) { camera, channel ->
@@ -256,7 +260,8 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
     stickerTransforms = objects("stickerTransforms") {
         StickerTransform(getDouble("x").toFloat(), getDouble("y").toFloat(), getDouble("scale").toFloat(),
             getDouble("rotation").toFloat(), optDouble("opacity", 1.0).toFloat(),
-            optBoolean("followsNull", this@editorSnapshot.optBoolean("nullCreated")))
+            optBoolean("followsNull", this@editorSnapshot.optBoolean("nullCreated")),
+            optJSONObject("fill")?.readLayerFill(FillMode.Image))
     },
     effectKeyframes = objects("effectKeyframes") {
         EffectKeyframe(getDouble("progress").toFloat(), getDouble("x").toFloat(), getDouble("y").toFloat(),
@@ -327,4 +332,23 @@ private fun JSONObject.readCurves(): EditCurves = buildMap {
 private fun <T> JSONObject.objects(key: String, decode: JSONObject.() -> T): List<T> {
     val array = optJSONArray(key) ?: return emptyList()
     return List(array.length()) { array.getJSONObject(it).decode() }
+}
+
+
+private fun LayerFill.toFillJson(): JSONObject = JSONObject()
+    .put("mode", mode.name).put("color", color).put("end", gradientEnd)
+    .put("angle", angle.toDouble()).put("fit", imageFit.name).apply {
+        imageUri?.let { put("uri", it.toString()) }
+    }
+
+private fun JSONObject.readLayerFill(defaultMode: FillMode): LayerFill {
+    val angle = optDouble("angle", 0.0).toFloat()
+    return LayerFill(
+        mode = FillMode.entries.firstOrNull { it.name == optString("mode") } ?: defaultMode,
+        color = optInt("color", -1),
+        gradientEnd = optInt("end", 0xFF35D8E6.toInt()),
+        angle = angle.takeIf { it.isFinite() }?.coerceIn(0f, 360f) ?: 0f,
+        imageUri = optString("uri").takeIf(String::isNotBlank)?.let(Uri::parse),
+        imageFit = ImageFillFit.entries.firstOrNull { it.name == optString("fit") } ?: ImageFillFit.Fill
+    )
 }

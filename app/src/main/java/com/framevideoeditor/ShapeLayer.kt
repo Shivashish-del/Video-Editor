@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.net.Uri
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -53,8 +54,11 @@ internal data class ShapeLayer(
     val color: Int = -1,
     val filled: Boolean = true,
     val pose: ShapePose = ShapePose(),
-    val curves: EditCurves = emptyMap()
+    val curves: EditCurves = emptyMap(),
+    val fill: LayerFill? = null
 ) {
+    val appearance: LayerFill get() = fill ?: LayerFill(color = color)
+
     fun visibleAt(timeMs: Long): Boolean = timeMs in startMs until endMs
 
     fun within(clipStart: Long, clipEnd: Long): ShapeLayer? {
@@ -146,29 +150,40 @@ internal data class RenderedShape(val layer: ShapeLayer, val pose: ShapePose)
 
 internal fun Canvas.paintShape(kind: ShapeKind, x: Float, y: Float, size: Float, rotation: Float,
                                color: Int, opacity: Float, filled: Boolean) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
-        alpha = (Color.alpha(color) * opacity).roundToInt().coerceIn(0, 255)
-        style = if (filled && !kind.open) Paint.Style.FILL else Paint.Style.STROKE
-        strokeWidth = if (kind == ShapeKind.Arc) .077f else .057f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    val layer = save()
+    renderShape(kind, x, y, size, rotation, LayerFill(color = color), null, opacity, filled)
+}
+
+private fun Canvas.renderShape(
+    kind: ShapeKind, x: Float, y: Float, size: Float, rotation: Float, appearance: LayerFill,
+    image: Bitmap?, opacity: Float, filled: Boolean
+) {
+    if (size <= 0f || opacity <= 0f || appearance.mode == FillMode.None) return
+    val depth = save()
     translate(x, y)
     rotate(rotation)
     scale(size, size)
-    drawPath(shapePaths.getValue(kind), paint)
-    restoreToCount(layer)
+    paintWithFill(appearance, image, RectF(-.5f, -.5f, .5f, .5f), opacity) { paint ->
+        paint.style = if (filled && !kind.open) Paint.Style.FILL else Paint.Style.STROKE
+        paint.strokeWidth = if (kind == ShapeKind.Arc) .077f else .057f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        drawPath(shapePaths.getValue(kind), paint)
+    }
+    restoreToCount(depth)
 }
 
-internal fun Canvas.paintClippedShapes(shapes: List<RenderedShape>, width: Float, height: Float) {
+internal fun Canvas.paintClippedShapes(shapes: List<RenderedShape>, width: Float, height: Float, images: Map<Uri, Bitmap>) {
     val depth = save()
     clipRect(0f, 0f, width, height)
     val shortSide = minOf(width, height)
     for ((shape, pose) in shapes) {
-        paintShape(shape.kind, (pose.x + 1f) * width / 2f, (1f - pose.y) * height / 2f,
-            pose.size * shortSide, pose.rotation, shape.color, pose.opacity, shape.filled)
+        val appearance = shape.appearance
+        val paintFill = if (appearance.mode == FillMode.None && !shape.filled && !shape.kind.open) {
+            LayerFill(color = shape.color)
+        } else appearance
+        renderShape(shape.kind, (pose.x + 1f) * width / 2f, (1f - pose.y) * height / 2f,
+            pose.size * shortSide, pose.rotation, paintFill, paintFill.imageUri?.let(images::get),
+            pose.opacity, shape.filled)
     }
     restoreToCount(depth)
 }
@@ -176,7 +191,7 @@ internal fun Canvas.paintClippedShapes(shapes: List<RenderedShape>, width: Float
 internal data class ExportShape(val layer: ShapeLayer, val startUs: Long, val endUs: Long)
 
 @UnstableApi
-internal class ShapesOverlay(private val shapes: List<ExportShape>) : BitmapOverlay() {
+internal class ShapesOverlay(private val shapes: List<ExportShape>, private val images: Map<Uri, Bitmap>) : BitmapOverlay() {
     private var bitmap: Bitmap? = null
     private var canvas: Canvas? = null
     private var empty: Bitmap? = null
@@ -212,7 +227,7 @@ internal class ShapesOverlay(private val shapes: List<ExportShape>) : BitmapOver
         }
         if (visible != rendered) {
             raster.eraseColor(Color.TRANSPARENT)
-            canvas?.paintClippedShapes(visible, width.toFloat(), height.toFloat())
+            canvas?.paintClippedShapes(visible, width.toFloat(), height.toFloat(), images)
             rendered = visible
         }
         return raster
