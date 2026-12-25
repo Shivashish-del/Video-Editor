@@ -55,7 +55,8 @@ internal data class ShapeLayer(
     val filled: Boolean = true,
     val pose: ShapePose = ShapePose(),
     val curves: EditCurves = emptyMap(),
-    val fill: LayerFill? = null
+    val fill: LayerFill? = null,
+    val blend: LayerBlend = LayerBlend.Normal
 ) {
     val appearance: LayerFill get() = fill ?: LayerFill(color = color)
 
@@ -153,7 +154,7 @@ internal fun Canvas.paintShape(kind: ShapeKind, x: Float, y: Float, size: Float,
     renderShape(kind, x, y, size, rotation, LayerFill(color = color), null, opacity, filled)
 }
 
-private fun Canvas.renderShape(
+internal fun Canvas.renderShape(
     kind: ShapeKind, x: Float, y: Float, size: Float, rotation: Float, appearance: LayerFill,
     image: Bitmap?, opacity: Float, filled: Boolean
 ) {

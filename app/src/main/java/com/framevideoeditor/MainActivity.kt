@@ -78,7 +78,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
 internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
-    val followsNull: Boolean = false, val fill: LayerFill? = null)
+    val followsNull: Boolean = false, val fill: LayerFill? = null, val blend: LayerBlend = LayerBlend.Normal)
 
 private fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
 
@@ -346,6 +346,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewTransform = remember { VideoTransformEffect() }
     val previewCamera = remember { CameraObjectEffect() }
     val previewTransitions = remember { TransitionRenderer() }
+    val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             setVideoEffects(listOf(previewTransform, previewCamera, previewFinish) + previewTransitions.effects)
@@ -421,13 +422,46 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val videoLook = clipLook.at(clipCurves, positionMs)
     val clipTransform = activeClip?.transform ?: VideoTransform()
     val clipFollowsNull = nullCreated && activeClip?.followsNull == true
-    val previewEffects = remember(rotationDegrees, previewTransform, previewCamera, previewFinish, previewTransitions) {
+    val useBlendPreview = activeClip != null && (activeClip.shapes.any { it.blend != LayerBlend.Normal } ||
+        stickerTransforms.take(stickerUris.size).any { it.blend != LayerBlend.Normal })
+    val previewArt = if (useBlendPreview) {
+        val artworks = activeClip?.shapes.orEmpty().map { it.blendArtwork() } +
+            stickerUris.mapIndexed { index, uri ->
+                (stickerTransforms.getOrNull(index) ?: StickerTransform()).blendArtwork(uri)
+            }
+        rememberBlendRasters(artworks.toSet())
+    } else emptyMap()
+    val blendedLayers = remember(useBlendPreview, previewArt, activeClip, stickerUris, stickerTransforms, nullCreated, baseRig) {
+        if (!useBlendPreview || activeClip == null) emptyList()
+        else buildList {
+            stickerUris.forEachIndexed { index, uri ->
+                val model = stickerTransforms.getOrNull(index) ?: StickerTransform()
+                previewArt[model.blendArtwork(uri)]?.let { bitmap ->
+                    add(imageBlendSource(model, bitmap, activeClip.layerCurves[index].orEmpty()) { ms ->
+                        if (nullCreated && model.followsNull) baseRig.at(clipCurves, ms) else LayerRig.Identity
+                    })
+                }
+            }
+            activeClip.shapes.forEach { shape ->
+                previewArt[shape.blendArtwork()]?.let { bitmap ->
+                    add(shapeBlendSource(shape, bitmap, shape.startMs * 1_000, shape.endMs * 1_000))
+                }
+            }
+        }
+    }
+    SideEffect { previewBlend.sources = blendedLayers }
+    val previewEffects = remember(rotationDegrees, previewTransform, previewCamera, previewFinish, previewTransitions,
+        previewBlend, useBlendPreview, canvasRatio) {
         buildList<androidx.media3.common.Effect> {
             if (rotationDegrees != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             add(previewTransform)
             add(previewCamera)
             add(previewFinish)
             addAll(previewTransitions.effects)
+            if (useBlendPreview) {
+                canvasRatio.aspect?.let { add(Presentation.createForAspectRatio(it, Presentation.LAYOUT_SCALE_TO_FIT)) }
+                add(previewBlend)
+            }
         }
     }
     LaunchedEffect(previewEffects) { player.setVideoEffects(previewEffects) }
@@ -458,7 +492,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
-        if (clipFollowsNull) baseRig else null))
+        if (clipFollowsNull) baseRig else null, blendedLayers))
     LaunchedEffect(player) {
         snapshotFlow { previewEdit.value }.conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
@@ -778,6 +812,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val musicSections = mutableListOf<AudioSection>()
         val fillBitmaps = mutableMapOf<Uri, Bitmap?>()
         fun fillBitmap(uri: Uri): Bitmap? = fillBitmaps.getOrPut(uri) { readFillBitmap(context, uri) }
+        val blendRasters = mutableMapOf<BlendArtwork, Bitmap?>()
+        fun blendRaster(art: BlendArtwork): Bitmap? = blendRasters.getOrPut(art) {
+            art.raster(art.fill.imageUri?.takeIf { art.fill.mode == FillMode.Image }?.let(::fillBitmap))
+        }
         val videoItems = finalClips.mapIndexed { index, media ->
             val clip = projectClips[index]
             val speedProvider = clip.exportSpeedProvider()
@@ -833,7 +871,31 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
             if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows).effects)
             val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
-            stickerUris.forEachIndexed { layerIndex, stickerUri ->
+            val useBlend = clip.shapes.any { it.blend != LayerBlend.Normal } ||
+                stickerTransforms.take(stickerUris.size).any { it.blend != LayerBlend.Normal }
+            fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
+                speedProvider, (timeMs - clip.startMs) * 1_000L
+            )
+            if (useBlend) {
+                val layers = buildList {
+                    stickerUris.forEachIndexed { index, uri ->
+                        val model = stickerTransforms.getOrNull(index) ?: StickerTransform()
+                        blendRaster(model.blendArtwork(uri))?.let { bitmap ->
+                            add(imageBlendSource(model, bitmap, mapCurves(clip.layerCurves[index].orEmpty())) { timeMs ->
+                                rigAt(timeMs * 1_000, model.followsNull)
+                            })
+                        }
+                    }
+                    clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { shape ->
+                        blendRaster(shape.blendArtwork())?.let { bitmap ->
+                            add(shapeBlendSource(shape.copy(curves = mapCurves(shape.curves)), bitmap,
+                                outputTime(shape.startMs), outputTime(shape.endMs)))
+                        }
+                    }
+                }
+                if (layers.isNotEmpty()) effects.add(BlendLayerEffect().apply { sources = layers })
+            }
+            if (!useBlend) stickerUris.forEachIndexed { layerIndex, stickerUri ->
                 val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
                 try {
                     val fill = transform.fill
@@ -916,9 +978,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
                 visualOverlays.add(textOverlay)
             }
-            fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
-                speedProvider, (timeMs - clip.startMs) * 1_000L
-            )
             clip.textLayers.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { layer ->
                 visualOverlays.add(layer.copy(curves = mapCurves(layer.curves)).asOverlay(
                     outputTime(layer.startMs), outputTime(layer.endMs)
@@ -928,7 +987,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             val shapes = clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.map { shape ->
                 ExportShape(shape.copy(curves = mapCurves(shape.curves)), outputTime(shape.startMs), outputTime(shape.endMs))
             }
-            if (shapes.isNotEmpty()) {
+            if (!useBlend && shapes.isNotEmpty()) {
                 val images = shapes.mapNotNull { it.layer.fill?.takeIf { fill -> fill.mode == FillMode.Image }?.imageUri }
                     .distinct().mapNotNull { uri -> fillBitmap(uri)?.let { uri to it } }.toMap()
                 visualOverlays.add(ShapesOverlay(shapes, images))
@@ -1131,7 +1190,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     fun selectShape(shape: ShapeLayer) {
-        if (activeTool != "Shape Fill") activeTool = "Shapes"
+        if (activeTool !in setOf("Shape Fill", "Shape Blend")) activeTool = "Shapes"
         selectedShapeId = shape.id
         player.pause()
         if (!shape.visibleAt(positionMs) || positionMs !in startMs until endMs) {
@@ -1604,8 +1663,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun closeCurrentTool() {
         if (textDraft != null) finishTextEdit(false)
         else activeTool = when (activeTool) {
-            "Shape Fill" -> "Shapes"
-            "Image Fill" -> "Stickers"
+            "Shape Fill", "Shape Blend" -> "Shapes"
+            "Image Fill", "Image Blend" -> "Stickers"
             else -> "Media"
         }
     }
@@ -1730,7 +1789,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         )
         "Stickers" -> listOf(EditorTool("Add image", Icons.Default.AddPhotoAlternate) { mediaPicker = "image" }) +
             listOfNotNull(if (selectedStickerIndex in stickerUris.indices)
-                EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Image Fill" } else null) +
+                EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Image Fill" } else null,
+                if (selectedStickerIndex in stickerUris.indices)
+                    EditorTool("Opacity", Icons.Default.Opacity) { activeTool = "Image Blend" } else null) +
             stickerUris.indices.map { index ->
                 EditorTool("Image ${index + 1}", Icons.Default.Image, index == selectedStickerIndex) {
                     selectedStickerIndex = index
@@ -1874,7 +1935,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 player.pause()
                 showShapePicker = true
             })
-            if (selectedShape != null) add(EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Shape Fill" })
+            if (selectedShape != null) {
+                add(EditorTool("Color & Fill", Icons.Default.FormatColorFill) { activeTool = "Shape Fill" })
+                add(EditorTool("Opacity", Icons.Default.Opacity) { activeTool = "Shape Blend" })
+            }
             if (selectedShape != null) add(EditorTool("Delete shape", Icons.Default.DeleteOutline) {
                 rememberEdit()
                 updateEditorClip { clip -> clip.copy(shapes = clip.shapes.filterNot { it.id == selectedShape.id }) }
@@ -1882,7 +1946,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             })
             add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
         }
-        "Shape Fill", "Image Fill" -> listOf(EditorTool("Done", Icons.Default.Check) { closeCurrentTool() })
+        "Shape Fill", "Image Fill", "Shape Blend", "Image Blend" -> listOf(EditorTool("Done", Icons.Default.Check) { closeCurrentTool() })
         "Draw" -> listOf(
             EditorTool("Freehand", Icons.Default.Brush, drawMode == DrawMode.Freehand) { drawMode = DrawMode.Freehand },
             EditorTool("Vector", Icons.Default.Polyline, drawMode == DrawMode.Vector) { drawMode = DrawMode.Vector },
@@ -2022,7 +2086,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         onError = { overlayError = "Preview couldn’t play this video overlay." })
                                 }
                             }
-                            stickerUris.forEachIndexed { layerIndex, stickerUri ->
+                            if (!useBlendPreview) stickerUris.forEachIndexed { layerIndex, stickerUri ->
                                 val transform = (stickerTransforms.getOrNull(layerIndex) ?: StickerTransform())
                                     .at(activeClip.layerCurves[layerIndex].orEmpty(), positionMs)
                                 val layerRig = previewRig.forMember(transform.followsNull)
@@ -2133,8 +2197,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             if (activeClip.shapes.isNotEmpty() && positionMs in startMs until endMs) {
                                 ShapePreview(activeClip.shapes, positionMs, selectedShape?.id,
-                                    editable = activeTool in setOf("Shapes", "Shape Fill") && !fullScreenPreview,
-                                    onSelect = ::selectShape, onDragBegin = ::rememberEdit,
+                                    editable = activeTool in setOf("Shapes", "Shape Fill", "Shape Blend") && !fullScreenPreview,
+                                    paintArtwork = !useBlendPreview, onSelect = ::selectShape, onDragBegin = ::rememberEdit,
                                     onMove = { id, x, y -> updateShape(id) { it.movedBy(x, y, positionMs) } })
                             }
                             activeCaption?.let { cue ->
@@ -2185,9 +2249,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeTool == "Keyframes") activeTool = "Media"
                     else {
                         if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
-                        if (activeTool == "Shapes" && selectedShape != null) {
+                        if (activeTool in setOf("Shapes", "Shape Blend") && selectedShape != null) {
                             keyframeGroup = "Shape"
-                            keyframeChannel = shapeChannel
+                            keyframeChannel = if (activeTool == "Shape Blend") EditChannel.ShapeOpacity else shapeChannel
+                        }
+                        if (activeTool == "Image Blend" && selectedStickerIndex in stickerUris.indices) {
+                            keyframeGroup = "Layers"
+                            keyframeChannel = EditChannel.LayerOpacity
                         }
                         if (activeTool == "Camera" && activeClip?.camera != null) {
                             keyframeGroup = "Camera"
@@ -2451,7 +2519,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw", "Shapes", "Shape Fill", "Image Fill")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw", "Shapes", "Shape Fill", "Image Fill", "Shape Blend", "Image Blend")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -2519,7 +2587,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     EditChannel.ShapeRotation -> Icons.Default.RotateRight
                                     else -> Icons.Default.Opacity
                                 }
-                                ControlTile(channel.label, icon, selected = shapeChannel == channel) { shapeChannel = channel }
+                                ControlTile(channel.label, icon, selected = shapeChannel == channel) {
+                                    if (channel == EditChannel.ShapeOpacity) activeTool = "Shape Blend"
+                                    else shapeChannel = channel
+                                }
                             }, compact = true)
                             AnimatedValue(shapeChannel)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2532,6 +2603,29 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     positionMs <= endMs && positionMs != selectedShape.endMs,
                                     onClick = { rememberEdit(); updateShape(selectedShape.id) { it.copy(endMs = positionMs) } }) {
                                     Text("End here")
+                                }
+                            }
+                        }
+                    }
+                    "Shape Blend" -> selectedShape?.let { shape ->
+                        Text("Blending & Opacity", style = MaterialTheme.typography.titleMedium)
+                        AnimatedValue(EditChannel.ShapeOpacity)
+                        BlendModeOptions(shape.blend) { mode ->
+                            if (mode != shape.blend) {
+                                rememberEdit()
+                                updateShape(shape.id) { it.copy(blend = mode) }
+                            }
+                        }
+                    }
+                    "Image Blend" -> if (selectedStickerIndex in stickerUris.indices) {
+                        Text("Blending & Opacity", style = MaterialTheme.typography.titleMedium)
+                        AnimatedValue(EditChannel.LayerOpacity)
+                        BlendModeOptions(selectedSticker.blend) { mode ->
+                            if (mode != selectedSticker.blend) {
+                                rememberEdit()
+                                stickerTransforms = stickerTransforms.toMutableList().also {
+                                    while (it.size <= selectedStickerIndex) it.add(StickerTransform())
+                                    it[selectedStickerIndex] = selectedSticker.copy(blend = mode)
                                 }
                             }
                         }
@@ -2802,7 +2896,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                         if (stickerUris.isNotEmpty()) {
                             ControlTiles(EditChannel.entries.filter { it.layer }.map { channel ->
-                                ControlTile(channel.label.removePrefix("Layer "), Icons.Default.Image, selected = layerChannel == channel) { layerChannel = channel }
+                                ControlTile(channel.label.removePrefix("Layer "), Icons.Default.Image, selected = layerChannel == channel) {
+                                    if (channel == EditChannel.LayerOpacity) activeTool = "Image Blend"
+                                    else layerChannel = channel
+                                }
                             })
                             AnimatedValue(layerChannel)
                             TextButton(onClick = {
@@ -2810,7 +2907,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 replaceCurves(layerChannel) { emptyMap() }
                                 stickerTransforms = stickerTransforms.toMutableList().also {
                                     while (it.size <= selectedStickerIndex) it.add(StickerTransform())
-                                    it[selectedStickerIndex] = StickerTransform(followsNull = selectedSticker.followsNull, fill = selectedSticker.fill)
+                                    it[selectedStickerIndex] = StickerTransform(followsNull = selectedSticker.followsNull, fill = selectedSticker.fill, blend = selectedSticker.blend)
                                 }
                             }) { Text("Reset selected layer") }
                         }

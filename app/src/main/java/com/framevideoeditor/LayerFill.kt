@@ -123,3 +123,19 @@ internal fun Canvas.paintFillRectangle(fill: LayerFill, bitmap: Bitmap?, width: 
     val bounds = RectF(0f, 0f, width, height)
     paintWithFill(fill, bitmap, bounds) { drawRect(bounds, it) }
 }
+
+@Composable
+internal fun rememberBlendRasters(artworks: Set<BlendArtwork>): Map<BlendArtwork, Bitmap> {
+    val context = LocalContext.current
+    return produceState<Map<BlendArtwork, Bitmap>>(emptyMap(), artworks) {
+        val missing = artworks - value.keys
+        val created = withContext(Dispatchers.IO) {
+            val images = missing.mapNotNull { it.fill.takeIf { fill -> fill.mode == FillMode.Image }?.imageUri }
+                .distinct().associateWith { readFillBitmap(context, it) }
+            missing.mapNotNull { art ->
+                art.raster(art.fill.imageUri?.let(images::get))?.let { art to it }
+            }.toMap()
+        }
+        value = value.filterKeys { it in artworks } + created
+    }.value
+}

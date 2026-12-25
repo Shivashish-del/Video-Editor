@@ -45,7 +45,8 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     clip.shapes.forEach { layer ->
                         put(JSONObject().put("id", layer.id).put("kind", layer.kind.name)
                             .put("startMs", layer.startMs).put("endMs", layer.endMs)
-                            .put("color", layer.color).put("filled", layer.filled).put("curves", layer.curves.toCurveJson()).apply {
+                            .put("color", layer.color).put("filled", layer.filled).put("curves", layer.curves.toCurveJson())
+                            .put("blend", layer.blend.name).apply {
                                 EditChannel.entries.filter { it.shape }.forEach { put(it.name, layer.pose.value(it).toDouble()) }
                                 layer.fill?.let { put("fill", it.toFillJson()) }
                             })
@@ -112,7 +113,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
         stickerTransforms.forEach {
             put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble()).put("opacity", it.opacity.toDouble())
-                .put("followsNull", it.followsNull).apply {
+                .put("followsNull", it.followsNull).put("blend", it.blend.name).apply {
                     it.fill?.let { fill -> put("fill", fill.toFillJson()) }
                 })
         }
@@ -201,7 +202,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 ShapeLayer(getString("id"), kind, getLong("startMs"), getLong("endMs"),
                     optInt("color", -1), optBoolean("filled", !kind.open), pose,
                     optJSONObject("curves")?.readCurves().orEmpty().filterKeys { it.shape },
-                    optJSONObject("fill")?.readLayerFill(FillMode.Solid))
+                    optJSONObject("fill")?.readLayerFill(FillMode.Solid), LayerBlend.fromSaved(optString("blend")))
             }.filter { it.endMs > it.startMs },
             camera = optJSONObject("camera")?.let { data ->
                 EditChannel.entries.filter { it.camera }.fold(CameraPose()) { camera, channel ->
@@ -261,7 +262,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
         StickerTransform(getDouble("x").toFloat(), getDouble("y").toFloat(), getDouble("scale").toFloat(),
             getDouble("rotation").toFloat(), optDouble("opacity", 1.0).toFloat(),
             optBoolean("followsNull", this@editorSnapshot.optBoolean("nullCreated")),
-            optJSONObject("fill")?.readLayerFill(FillMode.Image))
+            optJSONObject("fill")?.readLayerFill(FillMode.Image), LayerBlend.fromSaved(optString("blend")))
     },
     effectKeyframes = objects("effectKeyframes") {
         EffectKeyframe(getDouble("progress").toFloat(), getDouble("x").toFloat(), getDouble("y").toFloat(),
