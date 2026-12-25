@@ -84,7 +84,8 @@ internal fun <T> GalleryGrid(items: List<T>, item: @Composable (T, Modifier) -> 
 
 @Composable
 internal fun GalleryCard(label: String, frame: ImageBitmap?, active: Boolean, modifier: Modifier = Modifier,
-                         value: String? = null, tint: ColorFilter? = null, preview: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+                         value: String? = null, tint: ColorFilter? = null, preview: (@Composable () -> Unit)? = null,
+                         labelLines: Int = if (preview == null) 1 else 2, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp),
         color = if (active) Color(0xFF173639) else colors.surfaceVariant,
@@ -102,7 +103,8 @@ internal fun GalleryCard(label: String, frame: ImageBitmap?, active: Boolean, mo
             }
             Text(label, Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 color = if (active) colors.primary else Color.White,
-                style = MaterialTheme.typography.labelMedium, maxLines = if (preview == null) 1 else 2)
+                style = MaterialTheme.typography.labelMedium, minLines = labelLines, maxLines = labelLines,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }

@@ -5,8 +5,31 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun addedCatalogEffectsAreReachableFromTheirReferenceSections() {
+        val additions = catalogVideoEffects + catalogDrawingEffects
+        assertEquals(67, additions.size)
+        assertEquals(64, catalogVideoEffects.size)
+        val sections = listOf(EffectGalleryFilter.ColorLight, EffectGalleryFilter.DrawingEdge,
+            EffectGalleryFilter.Blur, EffectGalleryFilter.Distort)
+        check(additions.all { effect -> sections.any { it.includes(effect) } })
+        check(EffectGalleryFilter.Blur.includes(FinishEffect.Mosaic))
+        check(EffectGalleryFilter.DrawingEdge.includes(FinishEffect.Glow))
+        check(EffectGalleryFilter.ColorLight.includes(FinishEffect.RgbSplit))
+    }
+
+    @Test fun drawingFinishUsesKeyframedProgressAndKeepsOtherStrokeControls() {
+        val base = VideoLook().withValue(EditChannel.StrokeTaper, .35f)
+        val curves = emptyMap<EditChannel, List<EditKeyframe>>()
+            .withKey(EditChannel.DrawingProgress, 1_000, .8f, 0L, 0f)
+        assertEquals(1f, base.drawingFinish().progress, .001f)
+        assertEquals(0f, base.at(curves, 0).drawingFinish(progressKeyed = true).progress, .001f)
+        val middle = base.at(curves, 500).drawingFinish(progressKeyed = true)
+        assertEquals(.4f, middle.progress, .001f)
+        assertEquals(.35f, middle.taper, .001f)
+    }
+
     @Test fun everyGalleryEffectHasItsOwnSavedAnimationChannel() {
-        assertEquals(45, FinishEffect.entries.size)
+        assertEquals(112, FinishEffect.entries.size)
         val registered = EditChannel.entries.filter { it.effect != null }.mapNotNull { it.effect }
         assertEquals(FinishEffect.entries, registered)
         FinishEffect.entries.forEach { effect ->
@@ -32,7 +55,7 @@ class EditorAnimationTest {
     @Test fun blurGroupHasIndependentAnimatedStrengths() {
         val blur = FinishEffect.entries.filter { it.category == EffectCategory.Blur }
         assertEquals(listOf(FinishEffect.Blur, FinishEffect.GaussianBlur, FinishEffect.DirectionalBlur,
-            FinishEffect.ZoomBlur, FinishEffect.SpinBlur, FinishEffect.TiltShift), blur)
+            FinishEffect.ZoomBlur, FinishEffect.SpinBlur, FinishEffect.TiltShift), blur.take(6))
         val curves = emptyMap<EditChannel, List<EditKeyframe>>()
             .withKey(EditChannel.GaussianBlur, 1_000, .8f, 0, 0f)
             .withKey(EditChannel.SpinBlur, 1_000, .4f, 0, 0f)

@@ -342,14 +342,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             it[selected] = it[selected].copy(curves = it[selected].curves.filterKeys { channel -> !channel.text })
         }
     }
-    val previewFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L) }
+    val standardFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L) }
+    val catalogFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L, catalogEnabled = true) }
     val previewTransform = remember { VideoTransformEffect() }
     val previewCamera = remember { CameraObjectEffect() }
     val previewTransitions = remember { TransitionRenderer() }
     val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
-            setVideoEffects(listOf(previewTransform, previewCamera, previewFinish) + previewTransitions.effects)
+            setVideoEffects(listOf(previewTransform, previewCamera, standardFinish) + previewTransitions.effects)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     previewError = "Preview couldn’t play this clip (${error.errorCodeName})."
@@ -420,6 +421,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val clipMask = activeClip?.mask ?: ClipMask()
     val clipCurves = activeClip?.curves.orEmpty()
     val videoLook = clipLook.at(clipCurves, positionMs)
+    val previewFinish = if (usesEffectCatalog(clipLook, clipCurves)) catalogFinish else standardFinish
     val clipTransform = activeClip?.transform ?: VideoTransform()
     val clipFollowsNull = nullCreated && activeClip?.followsNull == true
     val useBlendPreview = activeClip != null && (activeClip.shapes.any { it.blend != LayerBlend.Normal } ||
@@ -858,7 +860,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             effects.add(Presentation.createForHeight(exportResolution))
             val baseLook = clip.look ?: projectLook
             if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled || clip.mask.enabled) {
-                effects.add(FinishEffects(baseLook).apply {
+                effects.add(FinishEffects(baseLook, catalogEnabled = usesEffectCatalog(baseLook, exportCurves)).apply {
                     lookAt = { timeUs -> baseLook.at(exportCurves, timeUs / 1_000L) }
                     keyAt = { timeUs -> clip.chroma.at(exportCurves, timeUs / 1_000L) }
                     removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, timeUs / 1_000L) }
@@ -983,7 +985,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     outputTime(layer.startMs), outputTime(layer.endMs)
                 ) { timeUs -> rigAt(timeUs, layer.followsNull) })
             }
-            if (clip.drawings.isNotEmpty()) visualOverlays.add(DrawingOverlay(clip.drawings))
+            if (clip.drawings.isNotEmpty()) visualOverlays.add(DrawingOverlay(clip.drawings) { timeUs ->
+                baseLook.at(exportCurves, timeUs / 1_000).drawingFinish(EditChannel.DrawingProgress in exportCurves)
+            })
             val shapes = clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.map { shape ->
                 ExportShape(shape.copy(curves = mapCurves(shape.curves)), outputTime(shape.startMs), outputTime(shape.endMs))
             }
@@ -2188,8 +2192,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             val isDrawing = activeTool == "Draw" && !fullScreenPreview && activeClip.drawings.size < 128
                             if (activeClip.drawings.isNotEmpty() || isDrawing) {
+                                val finish = if (compareEffects) DrawingFinish()
+                                else videoLook.drawingFinish(EditChannel.DrawingProgress in clipCurves)
                                 DrawingLayer(activeClip.drawings, drawMode.takeIf { isDrawing }, draftPath.takeIf { isDrawing },
-                                    onVectorPoint = { if (vectorNodes.size < 128) vectorNodes = vectorNodes + it },
+                                    finish = finish, onVectorPoint = { if (vectorNodes.size < 128) vectorNodes = vectorNodes + it },
                                     onMoveVectorPoint = { index, point ->
                                         if (index in vectorNodes.indices) vectorNodes = vectorNodes.toMutableList().also { it[index] = point }
                                     },
@@ -2689,9 +2695,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 val channel = EditChannel.valueOf(effect.name)
                                 clipLook.value(channel) > 0f || channel in clipCurves
                             }
-                            else -> FinishEffect.entries.filter { it.category == effectFilter.category }
+                            else -> FinishEffect.entries.filter(effectFilter::includes)
                         }
-                        selectedEffect?.takeIf { it in visible }?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
+                        selectedEffect?.takeIf { it in visible }?.let { effect ->
+                            if (effect in catalogDrawingEffects && activeClip?.drawings.isNullOrEmpty()) {
+                                Text("Draw a path in More → Draw to use this effect.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            AnimatedValue(EditChannel.valueOf(effect.name), "${effect.label} strength")
+                        }
                         if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
                         else EffectsGallery(activeClip, selectedEffect, visible, ::effectStrength) { effect ->
                             selectedEffect = effect

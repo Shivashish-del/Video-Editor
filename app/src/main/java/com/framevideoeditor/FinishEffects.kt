@@ -10,7 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 
-internal enum class EffectCategory { Blur, Color, Light, Texture, Distort }
+internal enum class EffectCategory { Blur, Color, Light, Texture, Distort, DrawingEdge }
 
 internal enum class FinishEffect(val label: String, val description: String, val category: EffectCategory) {
     Blur("Blur", "Soften the video.", EffectCategory.Blur),
@@ -26,7 +26,7 @@ internal enum class FinishEffect(val label: String, val description: String, val
     Scanlines("Scanlines", "Add a retro screen texture.", EffectCategory.Texture),
     Matte("Matte fade", "Lift shadows with a faded finish.", EffectCategory.Color),
     Sharpen("Sharpen", "Bring out fine edges.", EffectCategory.Texture),
-    Halftone("Halftone", "Turn tones into printed dots.", EffectCategory.Texture),
+    Halftone("Halftone Dots", "Turn tones into printed dots.", EffectCategory.Texture),
     Thermal("Thermal", "Map brightness to heat colors.", EffectCategory.Color),
     LightLeak("Light Leak", "Add a warm flare along the edge.", EffectCategory.Light),
     Duotone("Duotone", "Blend cool shadows with peach highlights.", EffectCategory.Color),
@@ -55,9 +55,76 @@ internal enum class FinishEffect(val label: String, val description: String, val
     CrtScreen("CRT Screen", "Add colored phosphor and scan rows.", EffectCategory.Texture),
     PaperTexture("Paper Texture", "Overlay subtle paper fibers.", EffectCategory.Texture),
     Crosshatch("Crosshatch", "Shade dark areas with crossed ink lines.", EffectCategory.Texture),
-    RippleRings("Ripple Rings", "Send circular ripples across the frame.", EffectCategory.Distort),
+    RippleRings("Circular Ripple", "Send circular ripples across the frame.", EffectCategory.Distort),
     Twirl("Twirl", "Twist the center while easing toward the edges.", EffectCategory.Distort),
-    TileRepeat("Tile Repeat", "Repeat mirrored copies in a grid.", EffectCategory.Distort)
+    TileRepeat("Tile Repeat", "Repeat mirrored copies in a grid.", EffectCategory.Distort),
+    BrightnessContrast("Brightness / Contrast", "Brighten and strengthen midtone contrast.", EffectCategory.Color),
+    BumpMap("Bump Map", "Light an embossed surface from the clip’s tonal detail.", EffectCategory.Color),
+    ColorBalance("Color Balance", "Tint shadows cool and shift highlights warmer.", EffectCategory.Color),
+    ColorTemperature("Color Temperature", "Warm the white balance.", EffectCategory.Color),
+    ColorTune("Color Tune", "Tighten the tone curve and enrich muted colors.", EffectCategory.Color),
+    Colorize("Colorize", "Render the frame in a single hue.", EffectCategory.Color),
+    ExposureGamma("Exposure / Gamma", "Raise exposure and shift midtone gamma.", EffectCategory.Color),
+    FourColorGradient("Four-color Gradient", "Blend four corner colors across the frame.", EffectCategory.Color),
+    GradientMap("Gradient Map", "Remap luma to a continuous color gradient.", EffectCategory.Color),
+    GradientOverlay("Gradient Overlay", "Tint one side of the image with a soft gradient.", EffectCategory.Color),
+    HighlightsShadows("Highlights and Shadows", "Lift shadows and soften highlights.", EffectCategory.Color),
+    HotColor("Hot Color", "Heat up saturated areas and highlights.", EffectCategory.Color),
+    Invert("Invert", "Invert all RGB channels.", EffectCategory.Color),
+    PaletteMap("Palette Map", "Map brightness to distinct palette colors.", EffectCategory.Color),
+    ReplaceColor("Replace Color", "Map greens to violet while keeping their brightness.", EffectCategory.Color),
+    SaturationVibrance("Saturation / Vibrance", "Strengthen muted colors more than vivid ones.", EffectCategory.Color),
+    SolidColor("Solid Color", "Cover the clip with a solid cyan tint.", EffectCategory.Color),
+    SpectralMap("Spectral Map", "Map brightness across a rainbow.", EffectCategory.Color),
+    DarkGlow("Dark Glow", "Spread a dark halo from low tones.", EffectCategory.Light),
+    LightGlow("Light Glow", "Spread warm light from the brightest parts.", EffectCategory.Light),
+    LongShadow("Long Shadow", "Cast a long diagonal shadow along bright edges.", EffectCategory.Light),
+    RadialShadow("Radial Shadow", "Cast shadow outward from the center.", EffectCategory.Light),
+    Rays("Rays", "Spread bright rays out from a central source.", EffectCategory.Light),
+    SoftGlow("Soft Glow", "Blend in a soft, diffuse highlight bloom.", EffectCategory.Light),
+    CmykHalftoneDots("CMYK Halftone Dots", "Screen colors in rotated printing dots.", EffectCategory.DrawingEdge),
+    ContourGradient("Contour Gradient", "Trace detail with colored contour bands.", EffectCategory.DrawingEdge),
+    ContourLines("Contour Lines", "Draw thin lines between brightness levels.", EffectCategory.DrawingEdge),
+    DrawingProgress("Drawing Progress", "Reveal saved drawing paths along their length.", EffectCategory.DrawingEdge),
+    EdgeGlow("Edge Glow", "Brighten the outline of high-contrast details.", EffectCategory.DrawingEdge),
+    ElectricEdges("Electric Edges", "Run flickering highlights along edges.", EffectCategory.DrawingEdge),
+    FindEdges("Find Edges", "Isolate outlines against a light background.", EffectCategory.DrawingEdge),
+    GlowScan("Glow Scan", "Move a glowing band across edges.", EffectCategory.DrawingEdge),
+    HalftoneLines("Halftone Lines", "Screen brightness in diagonal ink lines.", EffectCategory.DrawingEdge),
+    InnerGlow("Inner Glow", "Light the inner side of brighter edges.", EffectCategory.DrawingEdge),
+    RoughenEdges("Roughen Edges", "Disturb high-contrast edge detail.", EffectCategory.DrawingEdge),
+    SmoothBevel("Smooth Bevel", "Give edges a smooth raised relief.", EffectCategory.DrawingEdge),
+    SmoothEdges("Smooth Edges", "Soften detail near strong edges.", EffectCategory.DrawingEdge),
+    StrokeColor("Stroke Color", "Tint saved drawing strokes cyan.", EffectCategory.DrawingEdge),
+    StrokeTaper("Stroke Taper", "Narrow the end of saved drawing strokes.", EffectCategory.DrawingEdge),
+    BoxBlur("Box Blur", "Average a uniform square neighborhood.", EffectCategory.Blur),
+    ChromaticZoomBlur("Chromatic Zoom Blur", "Spread RGB channels at different zoom distances.", EffectCategory.Blur),
+    InnerBlur("Inner Blur", "Soften the center and keep the edges sharper.", EffectCategory.Blur),
+    LensBlur("Lens Blur", "Soften with a circular aperture.", EffectCategory.Blur),
+    LinearStreaks("Linear Streaks", "Draw highlight streaks across a diagonal.", EffectCategory.Blur),
+    MaskBlur("Mask Blur", "Blur the inside of a soft circular mask.", EffectCategory.Blur),
+    MotionBlur("Motion Blur", "Simulate a trailing shutter with weighted directional samples.", EffectCategory.Blur),
+    SpinStreaks("Spin Streaks", "Draw highlight arcs around the center.", EffectCategory.Blur),
+    StreakStrips("Streak Strips", "Drag alternating horizontal bands.", EffectCategory.Blur),
+    UnsharpMask("Unsharp Mask", "Bring out details by subtracting a softened copy.", EffectCategory.Blur),
+    WarpBlur("Warp Blur", "Soften the clip along a curved flow.", EffectCategory.Blur),
+    ZoomStreaks("Zoom Streaks", "Draw radial streaks from bright details.", EffectCategory.Blur),
+    SphereReorient("360° Reorient Sphere", "Turn an equirectangular panorama on its sphere.", EffectCategory.Distort),
+    SphereViewer("360° Viewer", "Project an equirectangular frame into a rectilinear view.", EffectCategory.Distort),
+    Bend("Bend", "Curve the frame along the horizontal axis.", EffectCategory.Distort),
+    Curl("Curl", "Roll one side into a curl.", EffectCategory.Distort),
+    DisplacementMap("Displacement Map", "Displace the image using its own luma differences.", EffectCategory.Distort),
+    FractalWarp("Fractal Warp", "Distort the frame with several scales of moving noise.", EffectCategory.Distort),
+    Glass("Glass", "Refract detail through a small-scale glass pattern.", EffectCategory.Distort),
+    HexagonTileRotate("Hexagon Tile Rotate", "Rotate the image within hexagonal cells.", EffectCategory.Distort),
+    HexagonTileShift("Hexagon Tile Shift", "Shift alternating hexagonal cells.", EffectCategory.Distort),
+    HexagonTiling("Hexagon Tiling", "Repeat the clip inside a hexagonal pattern.", EffectCategory.Distort),
+    InnerPinchBulge("Inner Pinch/Bulge", "Distort detail in a small central region.", EffectCategory.Distort),
+    MirrorDistortion("Mirror", "Reflect one half of the frame across the center.", EffectCategory.Distort),
+    OminoGlass("Omino Glass", "Refract the center through a round glass lens.", EffectCategory.Distort),
+    PinchBulge("Pinch/Bulge", "Bulge or pinch detail around the frame center.", EffectCategory.Distort),
+    Pixelate("Pixelate", "Pixelate the inside of a circular region.", EffectCategory.Distort),
+    PolarCoordinates("Polar Coordinates", "Wrap the rectangular frame around a polar center.", EffectCategory.Distort)
 }
 
 internal enum class VideoFilter(
@@ -141,6 +208,7 @@ uniform vec4 uFilterR;
 uniform vec4 uFilterG;
 uniform vec4 uFilterB;
 uniform vec3 uLuma;
+// CATALOG_UNIFORMS
 varying vec2 vTexCoord;
 
 vec3 highlights(vec2 uv) {
@@ -308,6 +376,8 @@ vec3 textureStyles(vec3 color, vec2 uv, float shortSide) {
     return color;
 }
 
+// CATALOG_FUNCTIONS
+
 void main() {
     vec2 uv = vTexCoord;
     float shortSide = min(uSize.x, uSize.y);
@@ -355,6 +425,7 @@ void main() {
         float radius = min(1.0, dot(point, point) * 0.5);
         uv = 0.5 + 0.5 * point * (1.0 - 0.65 * uCreative.z * (1.0 - radius));
     }
+    // CATALOG_WARP
     vec4 color = texture2D(uFrame, uv);
     if (uBlur > 0.0) {
         vec2 stepSize = shortSide / uSize * (0.001 + 0.017 * uBlur);
@@ -501,6 +572,7 @@ void main() {
         float edge = smoothstep(0.025, 0.19, length(vec2(gx, gy)));
         color.rgb = mix(color.rgb, vec3(0.012, 0.018, 0.026), uCreative.w * edge);
     }
+    // CATALOG_FINISH
     if (uKeySettings.x > 0.0 || uRemoval.x > 0.0) {
         float keep;
         if (uRemoval.x > 0.0) {
@@ -549,7 +621,8 @@ void main() {
 
 // The player updates one immutable look across threads. Export gets its own snapshot.
 @UnstableApi
-internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val previewMaskIntervalUs: Long = 0L) : GlEffect {
+internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val previewMaskIntervalUs: Long = 0L,
+                             private val catalogEnabled: Boolean = false) : GlEffect {
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
     @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
     @Volatile var removalAt: (Long) -> BackgroundRemoval = { BackgroundRemoval() }
@@ -567,7 +640,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
         private val personMask = PersonMask(previewMaskIntervalUs)
         private var inputWidth = 0
         private var inputHeight = 0
-        private val program = GlProgram(FRAME_VERTEX_SHADER, FINISH_FRAGMENT_SHADER).apply {
+        private val program = GlProgram(FRAME_VERTEX_SHADER, if (catalogEnabled) FINISH_FRAGMENT_SHADER.withEffectCatalog() else FINISH_FRAGMENT_SHADER).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
             setFloatsUniform(
                 "uLuma",
@@ -639,6 +712,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uAdjust", floatArrayOf(current.brightness * 0.5f, current.contrast, current.saturation))
                 program.setFloatsUniform("uGrade", floatArrayOf(current.value(EditChannel.Exposure), current.value(EditChannel.Warmth),
                     current.value(EditChannel.Highlights), current.value(EditChannel.ShadowLift)))
+                if (catalogEnabled) program.bindCatalogEffects(values)
                 program.setFloatsUniform("uTonal", floatArrayOf(current.value(EditChannel.Tint), current.value(EditChannel.Midtones),
                     current.value(EditChannel.Whites), current.value(EditChannel.Blacks)))
                 program.setFloatUniform("uVibrance", current.value(EditChannel.Vibrance))

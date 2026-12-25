@@ -23,10 +23,19 @@ import kotlin.math.roundToInt
 
 internal const val EFFECT_SAMPLE_STRENGTH = .55f
 
-internal enum class EffectGalleryFilter(val label: String, val category: EffectCategory? = null) {
-    All("All effects"), Blur("Blur", EffectCategory.Blur), Applied("Applied"),
-    Color("Color", EffectCategory.Color), Light("Light", EffectCategory.Light),
-    Texture("Texture", EffectCategory.Texture), Distort("Distort", EffectCategory.Distort)
+internal enum class EffectGalleryFilter(val label: String) {
+    All("All effects"), Blur("Blur"), Applied("Applied"), ColorLight("Color & Light"),
+    DrawingEdge("Drawing & Edge"), Texture("Texture"), Distort("Distortion / Warp");
+
+    fun includes(effect: FinishEffect): Boolean = when (this) {
+        All -> true
+        Applied -> false
+        Blur -> effect.category == EffectCategory.Blur || effect in listOf(FinishEffect.Mosaic, FinishEffect.Sharpen)
+        ColorLight -> effect.category in listOf(EffectCategory.Color, EffectCategory.Light) || effect == FinishEffect.RgbSplit
+        DrawingEdge -> effect.category == EffectCategory.DrawingEdge || effect in listOf(FinishEffect.Glow, FinishEffect.Halftone)
+        Texture -> effect.category == EffectCategory.Texture
+        Distort -> effect.category == EffectCategory.Distort
+    }
 }
 
 @Composable
@@ -47,7 +56,7 @@ internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, effects: List<
     GalleryGrid(effects) { effect, modifier ->
         val amount = strength(effect)
         GalleryCard(effect.label, previews[effect] ?: sample, selected == effect, modifier,
-            value = if (amount > 0f) "${(amount * 100).roundToInt()}%" else null) { onSelect(effect) }
+            value = if (amount > 0f) "${(amount * 100).roundToInt()}%" else null, labelLines = 2) { onSelect(effect) }
     }
 }
 
@@ -86,7 +95,7 @@ private fun renderEffectPreviews(
         output = GlUtil.createTexture(width, height, false)
         framebuffer = GlUtil.createFboForTexture(output)
         GlUtil.focusFramebufferUsingCurrentContext(framebuffer, width, height)
-        val finish = FinishEffects()
+        val finish = FinishEffects(catalogEnabled = effects.any { it in catalogVideoEffects })
         val shader = finish.toGlShaderProgram(context, false)
         program = shader
         shader.configure(width, height)
@@ -104,7 +113,15 @@ private fun renderEffectPreviews(
                 pixels[i] = 0xff000000.toInt() or (toDisplay[pixel and 255] shl 16) or
                     (toDisplay[(pixel ushr 8) and 255] shl 8) or toDisplay[(pixel ushr 16) and 255]
             }
-            Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+            val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+            if (effect in catalogDrawingEffects) {
+                val samplePath = DrawPath(listOf(
+                    DrawPoint(.16f, .29f), DrawPoint(.36f, .67f), DrawPoint(.56f, .31f),
+                    DrawPoint(.76f, .71f), DrawPoint(.89f, .49f)
+                ), 0xFFFFAA55.toInt(), .067f)
+                android.graphics.Canvas(bitmap).paintDrawPaths(listOf(samplePath), width.toFloat(), height.toFloat(), look.drawingFinish())
+            }
+            bitmap.asImageBitmap()
         }
     } finally {
         runCatching { program?.release() }
