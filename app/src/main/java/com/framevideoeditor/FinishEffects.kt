@@ -10,37 +10,54 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 
-internal enum class FinishEffect(val label: String, val description: String, val isBlur: Boolean = false) {
-    Blur("Blur", "Soften the video.", isBlur = true),
-    Vignette("Vignette", "Darken the edges."),
-    Glow("Glow", "Spread light from bright areas."),
-    Shadows("Deep Shadows", "Darken lowlights while keeping highlights bright."),
-    RgbSplit("RGB Split", "Separate red and blue along edges."),
-    Mosaic("Mosaic", "Group pixels into square blocks."),
-    Grain("Film grain", "Add film texture."),
-    Posterize("Posterize", "Reduce colors to flat bands."),
-    Glitch("Glitch", "Shift horizontal bands."),
-    Neon("Neon edges", "Light up high-contrast edges."),
-    Scanlines("Scanlines", "Add a retro screen texture."),
-    Matte("Matte fade", "Lift shadows with a faded finish."),
-    Sharpen("Sharpen", "Bring out fine edges."),
-    Halftone("Halftone", "Turn tones into printed dots."),
-    Thermal("Thermal", "Map brightness to heat colors."),
-    LightLeak("Light Leak", "Add a warm flare along the edge."),
-    Duotone("Duotone", "Blend cool shadows with peach highlights."),
-    Fisheye("Fisheye", "Bow the image around the center."),
-    InkOutline("Ink Outline", "Trace high-contrast edges in dark ink."),
-    WaveDistortion("Wave Distortion", "Ripple the frame in moving bands."),
-    PrismMirror("Prism Mirror", "Fold the image across two mirror axes."),
-    PixelStretch("Pixel Stretch", "Pull bands of color sideways."),
-    GaussianBlur("Gaussian Blur", "Soften detail evenly with Gaussian-weighted blur.", isBlur = true),
-    DirectionalBlur("Directional Blur", "Smear detail along a diagonal.", isBlur = true),
-    ZoomBlur("Zoom Blur", "Stretch detail outward from the center.", isBlur = true),
-    SpinBlur("Spin Blur", "Smear detail in an arc around the center.", isBlur = true),
-    TurbulentDisplace("Turbulent Displace", "Bend the frame with moving waves."),
-    TiltShift("Tilt Shift", "Keep a horizontal band in focus and soften the rest.", isBlur = true),
-    Kaleidoscope("Kaleidoscope", "Reflect the frame into six repeating wedges."),
-    Dither("Dither", "Create patterned color steps.")
+internal enum class EffectCategory { Blur, Color, Light, Texture, Distort }
+
+internal enum class FinishEffect(val label: String, val description: String, val category: EffectCategory) {
+    Blur("Blur", "Soften the video.", EffectCategory.Blur),
+    Vignette("Vignette", "Darken the edges.", EffectCategory.Light),
+    Glow("Glow", "Spread light from bright areas.", EffectCategory.Light),
+    Shadows("Deep Shadows", "Darken lowlights while keeping highlights bright.", EffectCategory.Color),
+    RgbSplit("RGB Split", "Separate red and blue along edges.", EffectCategory.Distort),
+    Mosaic("Mosaic", "Group pixels into square blocks.", EffectCategory.Texture),
+    Grain("Film grain", "Add film texture.", EffectCategory.Texture),
+    Posterize("Posterize", "Reduce colors to flat bands.", EffectCategory.Color),
+    Glitch("Glitch", "Shift horizontal bands.", EffectCategory.Distort),
+    Neon("Neon edges", "Light up high-contrast edges.", EffectCategory.Light),
+    Scanlines("Scanlines", "Add a retro screen texture.", EffectCategory.Texture),
+    Matte("Matte fade", "Lift shadows with a faded finish.", EffectCategory.Color),
+    Sharpen("Sharpen", "Bring out fine edges.", EffectCategory.Texture),
+    Halftone("Halftone", "Turn tones into printed dots.", EffectCategory.Texture),
+    Thermal("Thermal", "Map brightness to heat colors.", EffectCategory.Color),
+    LightLeak("Light Leak", "Add a warm flare along the edge.", EffectCategory.Light),
+    Duotone("Duotone", "Blend cool shadows with peach highlights.", EffectCategory.Color),
+    Fisheye("Fisheye", "Bow the image around the center.", EffectCategory.Distort),
+    InkOutline("Ink Outline", "Trace high-contrast edges in dark ink.", EffectCategory.Texture),
+    WaveDistortion("Wave Distortion", "Ripple the frame in moving bands.", EffectCategory.Distort),
+    PrismMirror("Prism Mirror", "Fold the image across two mirror axes.", EffectCategory.Distort),
+    PixelStretch("Pixel Stretch", "Pull bands of color sideways.", EffectCategory.Distort),
+    GaussianBlur("Gaussian Blur", "Soften detail evenly with Gaussian-weighted blur.", EffectCategory.Blur),
+    DirectionalBlur("Directional Blur", "Smear detail along a diagonal.", EffectCategory.Blur),
+    ZoomBlur("Zoom Blur", "Stretch detail outward from the center.", EffectCategory.Blur),
+    SpinBlur("Spin Blur", "Smear detail in an arc around the center.", EffectCategory.Blur),
+    TurbulentDisplace("Turbulent Displace", "Bend the frame with moving waves.", EffectCategory.Distort),
+    TiltShift("Tilt Shift", "Keep a horizontal band in focus and soften the rest.", EffectCategory.Blur),
+    Kaleidoscope("Kaleidoscope", "Reflect the frame into six repeating wedges.", EffectCategory.Distort),
+    Dither("Dither", "Create patterned color steps.", EffectCategory.Texture),
+    Solarize("Solarize", "Invert bright tones for a film-negative edge.", EffectCategory.Color),
+    Threshold("Threshold", "Separate light and dark areas into two tones.", EffectCategory.Color),
+    HueShift("Hue Shift", "Rotate colors around the color wheel.", EffectCategory.Color),
+    CrossProcess("Cross Process", "Give shadows a cool cast and warm the highlights.", EffectCategory.Color),
+    ChannelSwap("Channel Swap", "Exchange the red and blue channels.", EffectCategory.Color),
+    LightRays("Light Rays", "Pull streaks from bright areas toward a light source.", EffectCategory.Light),
+    Spotlight("Spotlight", "Light the center and darken the surrounding frame.", EffectCategory.Light),
+    PrismaticHalo("Prismatic Halo", "Add a colored ring of light around the frame.", EffectCategory.Light),
+    Emboss("Emboss", "Raise fine edges into a relief pattern.", EffectCategory.Texture),
+    CrtScreen("CRT Screen", "Add colored phosphor and scan rows.", EffectCategory.Texture),
+    PaperTexture("Paper Texture", "Overlay subtle paper fibers.", EffectCategory.Texture),
+    Crosshatch("Crosshatch", "Shade dark areas with crossed ink lines.", EffectCategory.Texture),
+    RippleRings("Ripple Rings", "Send circular ripples across the frame.", EffectCategory.Distort),
+    Twirl("Twirl", "Twist the center while easing toward the edges.", EffectCategory.Distort),
+    TileRepeat("Tile Repeat", "Repeat mirrored copies in a grid.", EffectCategory.Distort)
 }
 
 internal enum class VideoFilter(
@@ -103,6 +120,10 @@ uniform vec4 uCreative;
 uniform vec4 uWarp;
 uniform vec4 uBlurs;
 uniform vec3 uStylized;
+uniform vec4 uColorStyles;
+uniform vec4 uLightStyles;
+uniform vec4 uTextureStyles;
+uniform vec3 uDistortStyles;
 uniform float uTime;
 uniform vec3 uKeyColor;
 uniform vec3 uKeySettings;
@@ -182,6 +203,111 @@ float ditherCell(vec2 cell) {
     return 2.0 * cell.x + 3.0 * cell.y - 4.0 * cell.x * cell.y;
 }
 
+vec2 distortStyles(vec2 uv, vec2 scale) {
+    if (uDistortStyles.x > 0.0) {
+        vec2 centered = (uv - 0.5) / scale;
+        float radius = length(centered);
+        float wave = sin(radius * 43.0 - uTime * 5.0);
+        uv += centered * (wave * 0.038 * uDistortStyles.x / max(radius, 0.07)) * scale;
+    }
+    if (uDistortStyles.y > 0.0) {
+        vec2 point = (uv - 0.5) / scale;
+        float falloff = 1.0 - smoothstep(0.1, 0.76, length(point));
+        float angle = 5.0 * falloff * uDistortStyles.y;
+        float c = cos(angle);
+        float s = sin(angle);
+        uv = 0.5 + vec2(point.x * c - point.y * s, point.x * s + point.y * c) * scale;
+    }
+    if (uDistortStyles.z > 0.0) {
+        vec2 mirrored = 1.0 - abs(mod(uv * 3.0, 2.0) - 1.0);
+        uv = mix(uv, mirrored, uDistortStyles.z);
+    }
+    return uv;
+}
+
+vec3 colorStyles(vec3 color) {
+    if (uColorStyles.x > 0.0) {
+        vec3 bounded = clamp(color, 0.0, 1.0);
+        vec3 solarized = mix(bounded, 1.0 - bounded, smoothstep(vec3(0.53), vec3(0.58), bounded));
+        color = mix(color, solarized, uColorStyles.x);
+    }
+    if (uColorStyles.y > 0.0) {
+        float tone = dot(color, uLuma);
+        color = mix(color, vec3(smoothstep(0.42, 0.46, tone)), uColorStyles.y);
+    }
+    if (uColorStyles.z > 0.0) {
+        const vec3 axis = vec3(0.57735027);
+        float angle = 2.0943951 * uColorStyles.z;
+        float c = cos(angle);
+        float s = sin(angle);
+        color = max(color * c + cross(axis, color) * s + axis * dot(axis, color) * (1.0 - c), 0.0);
+    }
+    if (uColorStyles.w > 0.0) {
+        vec3 bounded = clamp(color, 0.0, 1.0);
+        vec3 processed = vec3(
+            smoothstep(0.12, 0.93, bounded.r),
+            smoothstep(0.0, 0.86, bounded.g) * 0.93 + 0.04,
+            0.14 + bounded.b * 0.66
+        );
+        color = mix(color, processed, uColorStyles.w);
+    }
+    return mix(color, color.bgr, uLightStyles.w);
+}
+
+vec3 lightStyles(vec3 color, vec2 uv, vec2 scale) {
+    if (uLightStyles.x > 0.0) {
+        vec2 ray = (vec2(0.72, 0.65) - uv) * 0.36;
+        vec3 glow = vec3(0.0);
+        for (int i = 1; i <= 6; i++) {
+            glow += highlights(uv + ray * (float(i) / 6.0)) * (7.0 - float(i));
+        }
+        color += glow * (0.035 * uLightStyles.x);
+    }
+    if (uLightStyles.y > 0.0) {
+        float radius = length((vTexCoord - 0.5) / scale);
+        float beam = 1.0 - smoothstep(0.08, 0.60, radius);
+        color *= mix(1.0, 0.34 + 1.01 * beam, uLightStyles.y);
+    }
+    if (uLightStyles.z > 0.0) {
+        vec2 point = (vTexCoord - 0.5) / scale;
+        float radius = length(point);
+        vec3 band = 1.0 - smoothstep(vec3(0.015), vec3(0.10), abs(vec3(radius) - vec3(0.31, 0.36, 0.42)));
+        color += band * (0.32 * uLightStyles.z);
+    }
+    return color;
+}
+
+vec3 textureStyles(vec3 color, vec2 uv, float shortSide) {
+    if (uTextureStyles.x > 0.0) {
+        vec2 stride = vec2(0.006, 0.006) * shortSide / uSize;
+        float relief = dot(texture2D(uFrame, uv + stride).rgb - texture2D(uFrame, uv - stride).rgb, uLuma);
+        color = mix(color, vec3(clamp(0.46 + 1.7 * relief, 0.0, 1.0)), uTextureStyles.x);
+    }
+    if (uTextureStyles.y > 0.0) {
+        vec2 cells = floor(vTexCoord * uSize / max(1.0, shortSide / 360.0));
+        float phosphorIndex = mod(cells.x, 3.0);
+        vec3 phosphor = 1.0 - step(vec3(0.1), abs(vec3(phosphorIndex) - vec3(0.0, 1.0, 2.0)));
+        float scan = mix(0.62, 1.0, mod(cells.y, 2.0));
+        color *= mix(vec3(1.0), (0.60 + 0.50 * phosphor) * scan, uTextureStyles.y);
+    }
+    if (uTextureStyles.z > 0.0) {
+        vec2 fiber = mod(floor(vTexCoord * uSize / shortSide * vec2(245.0, 370.0)), 173.0);
+        float grain = fract(sin(dot(fiber, vec2(12.3, 78.2))) * 2048.0);
+        vec3 paper = color * vec3(0.96, 0.90, 0.78) + (grain - 0.42) * 0.18;
+        color = mix(color, max(paper, 0.0), uTextureStyles.z);
+    }
+    if (uTextureStyles.w > 0.0) {
+        float tone = dot(color, uLuma);
+        vec2 cell = vTexCoord * uSize / shortSide * 79.0;
+        float descending = step(0.71, fract(cell.x + cell.y)) * (1.0 - smoothstep(0.40, 0.66, tone));
+        float ascending = step(0.68, fract(cell.x - cell.y)) * (1.0 - smoothstep(0.13, 0.36, tone));
+        vec3 paper = mix(vec3(0.23, 0.20, 0.17), vec3(0.97, 0.90, 0.77), clamp(tone * 1.2 + 0.23, 0.0, 1.0));
+        vec3 ink = paper * (1.0 - 0.78 * max(descending, ascending));
+        color = mix(color, ink, uTextureStyles.w);
+    }
+    return color;
+}
+
 void main() {
     vec2 uv = vTexCoord;
     float shortSide = min(uSize.x, uSize.y);
@@ -219,6 +345,7 @@ void main() {
             uv = mix(uv, wedgeUv, uStylized.y);
         }
     }
+    if (any(greaterThan(uDistortStyles, vec3(0.0)))) uv = distortStyles(uv, shortSide / uSize);
     if (uMosaic > 0.0) {
         float cell = max(1.0, shortSide * uMosaic * 0.065);
         uv = (floor(uv * uSize / cell) + 0.5) * cell / uSize;
@@ -294,6 +421,9 @@ void main() {
     color.rgb = max(vec3(0.0), mix(vec3(luma), color.rgb, max(0.0, 1.0 + vibrance)));
     vec4 rgb = vec4(color.rgb, 1.0);
     color.rgb = max(vec3(0.0), vec3(dot(rgb, uFilterR), dot(rgb, uFilterG), dot(rgb, uFilterB)));
+    if (any(greaterThan(uColorStyles, vec4(0.0))) || uLightStyles.w > 0.0) color.rgb = colorStyles(color.rgb);
+    if (any(greaterThan(uLightStyles.xyz, vec3(0.0)))) color.rgb = lightStyles(color.rgb, uv, frameScale);
+    if (any(greaterThan(uTextureStyles, vec4(0.0)))) color.rgb = textureStyles(color.rgb, uv, shortSide);
     if (uVignette > 0.0) {
         float distanceFromCenter = length((vTexCoord - 0.5) * 1.4142);
         color.rgb *= 1.0 - 0.9 * uVignette * smoothstep(0.28, 1.0, distanceFromCenter);
@@ -485,6 +615,14 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uBlurs", floatArrayOf(values[FinishEffect.GaussianBlur] ?: 0f,
                     values[FinishEffect.DirectionalBlur] ?: 0f, values[FinishEffect.ZoomBlur] ?: 0f,
                     values[FinishEffect.SpinBlur] ?: 0f))
+                program.setFloatsUniform("uColorStyles", floatArrayOf(values[FinishEffect.Solarize] ?: 0f,
+                    values[FinishEffect.Threshold] ?: 0f, values[FinishEffect.HueShift] ?: 0f, values[FinishEffect.CrossProcess] ?: 0f))
+                program.setFloatsUniform("uLightStyles", floatArrayOf(values[FinishEffect.LightRays] ?: 0f,
+                    values[FinishEffect.Spotlight] ?: 0f, values[FinishEffect.PrismaticHalo] ?: 0f, values[FinishEffect.ChannelSwap] ?: 0f))
+                program.setFloatsUniform("uTextureStyles", floatArrayOf(values[FinishEffect.Emboss] ?: 0f,
+                    values[FinishEffect.CrtScreen] ?: 0f, values[FinishEffect.PaperTexture] ?: 0f, values[FinishEffect.Crosshatch] ?: 0f))
+                program.setFloatsUniform("uDistortStyles", floatArrayOf(values[FinishEffect.RippleRings] ?: 0f,
+                    values[FinishEffect.Twirl] ?: 0f, values[FinishEffect.TileRepeat] ?: 0f))
                 program.setFloatsUniform("uStylized", floatArrayOf(values[FinishEffect.TiltShift] ?: 0f,
                     values[FinishEffect.Kaleidoscope] ?: 0f, values[FinishEffect.Dither] ?: 0f))
                 program.setFloatsUniform("uCreative", floatArrayOf(values[FinishEffect.LightLeak] ?: 0f,

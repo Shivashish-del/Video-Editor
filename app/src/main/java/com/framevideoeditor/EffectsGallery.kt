@@ -23,8 +23,10 @@ import kotlin.math.roundToInt
 
 internal const val EFFECT_SAMPLE_STRENGTH = .55f
 
-internal enum class EffectGalleryFilter(val label: String) {
-    All("All effects"), Blur("Blur"), Applied("Applied")
+internal enum class EffectGalleryFilter(val label: String, val category: EffectCategory? = null) {
+    All("All effects"), Blur("Blur", EffectCategory.Blur), Applied("Applied"),
+    Color("Color", EffectCategory.Color), Light("Light", EffectCategory.Light),
+    Texture("Texture", EffectCategory.Texture), Distort("Distort", EffectCategory.Distort)
 }
 
 @Composable

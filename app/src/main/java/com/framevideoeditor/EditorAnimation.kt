@@ -43,6 +43,21 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     TiltShift("Tilt Shift", 0f..1f, 0f),
     Kaleidoscope("Kaleidoscope", 0f..1f, 0f),
     Dither("Dither", 0f..1f, 0f),
+    Solarize("Solarize", 0f..1f, 0f),
+    Threshold("Threshold", 0f..1f, 0f),
+    HueShift("Hue Shift", 0f..1f, 0f),
+    CrossProcess("Cross Process", 0f..1f, 0f),
+    ChannelSwap("Channel Swap", 0f..1f, 0f),
+    LightRays("Light Rays", 0f..1f, 0f),
+    Spotlight("Spotlight", 0f..1f, 0f),
+    PrismaticHalo("Prismatic Halo", 0f..1f, 0f),
+    Emboss("Emboss", 0f..1f, 0f),
+    CrtScreen("CRT Screen", 0f..1f, 0f),
+    PaperTexture("Paper Texture", 0f..1f, 0f),
+    Crosshatch("Crosshatch", 0f..1f, 0f),
+    RippleRings("Ripple Rings", 0f..1f, 0f),
+    Twirl("Twirl", 0f..1f, 0f),
+    TileRepeat("Tile Repeat", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -88,7 +103,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..Dither
+    val picture: Boolean get() = this in Brightness..TileRepeat
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather

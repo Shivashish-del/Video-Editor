@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EditorAnimationTest {
+    @Test fun everyGalleryEffectHasItsOwnSavedAnimationChannel() {
+        assertEquals(45, FinishEffect.entries.size)
+        val registered = EditChannel.entries.filter { it.effect != null }.mapNotNull { it.effect }
+        assertEquals(FinishEffect.entries, registered)
+        FinishEffect.entries.forEach { effect ->
+            val channel = EditChannel.valueOf(effect.name)
+            check(channel.picture)
+            val static = VideoLook().withValue(channel, .65f)
+            assertEquals(.65f, static.value(channel), .001f)
+            val curves = emptyMap<EditChannel, List<EditKeyframe>>().withKey(channel, 1_000, .8f, 0, 0f)
+            assertEquals(.4f, static.at(curves, 500).value(channel), .001f)
+        }
+    }
+
     @Test fun comparingEffectsLeavesColorAndFiltersInPlace() {
         val look = VideoLook(brightness = .2f, filter = VideoFilter.Amber)
             .withValue(EditChannel.GaussianBlur, .8f).withValue(EditChannel.Dither, .5f)
@@ -16,7 +30,7 @@ class EditorAnimationTest {
     }
 
     @Test fun blurGroupHasIndependentAnimatedStrengths() {
-        val blur = FinishEffect.entries.filter { it.isBlur }
+        val blur = FinishEffect.entries.filter { it.category == EffectCategory.Blur }
         assertEquals(listOf(FinishEffect.Blur, FinishEffect.GaussianBlur, FinishEffect.DirectionalBlur,
             FinishEffect.ZoomBlur, FinishEffect.SpinBlur, FinishEffect.TiltShift), blur)
         val curves = emptyMap<EditChannel, List<EditKeyframe>>()

@@ -2335,18 +2335,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         ControlTile(it.label, it.icon, selected = it.selected, onSelect = it.onClick)
                     }, compact = true)
                     "Effects" -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             EffectGalleryFilter.entries.forEach { filter ->
                                 FilterChip(effectFilter == filter, { effectFilter = filter }, label = { Text(filter.label) })
                             }
                         }
                         val visible = when (effectFilter) {
                             EffectGalleryFilter.All -> FinishEffect.entries
-                            EffectGalleryFilter.Blur -> FinishEffect.entries.filter { it.isBlur }
                             EffectGalleryFilter.Applied -> FinishEffect.entries.filter { effect ->
                                 val channel = EditChannel.valueOf(effect.name)
                                 clipLook.value(channel) > 0f || channel in clipCurves
                             }
+                            else -> FinishEffect.entries.filter { it.category == effectFilter.category }
                         }
                         selectedEffect?.takeIf { it in visible }?.let { AnimatedValue(EditChannel.valueOf(it.name), "${it.label} strength") }
                         if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
