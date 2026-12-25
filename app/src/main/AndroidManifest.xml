@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:allowBackup="false"
-        android:label="Frame Video Editor"
+        android:label="LightCut"
+        android:icon="@drawable/ic_lightcut_launcher"
+        android:roundIcon="@drawable/ic_lightcut_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
         <activity
