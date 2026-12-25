@@ -294,6 +294,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val activeClip = clips.getOrNull(selected)
     val selectedTextLayer = activeClip?.textLayers?.firstOrNull { it.id == selectedTextId }
+    val effectTextLayers = activeClip?.textLayers.orEmpty().filter { it.startMs < endMs && it.endMs > startMs }
+    val effectTextLayer = selectedTextLayer?.takeIf { it in effectTextLayers } ?: effectTextLayers.lastOrNull()
     val activeCaption = activeClip?.captions?.firstOrNull {
         positionMs >= startMs && positionMs < endMs && positionMs >= it.startMs && positionMs < it.endMs
     }
@@ -422,13 +424,27 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val videoLook = clipLook.at(clipCurves, positionMs)
     val catalogEnabled = usesEffectCatalog(clipLook, clipCurves)
     val motionCatalog = motionCatalogGroups(clipLook, clipCurves)
-    val previewFinish = remember(catalogEnabled, motionCatalog) {
-        if (catalogEnabled || motionCatalog.isNotEmpty()) FinishEffects(previewMaskIntervalUs = 85_000L,
-            catalogEnabled = catalogEnabled, motionCatalog = motionCatalog)
+    val outputCatalog = outputCatalogGroups(clipLook, clipCurves)
+    val temporalEnabled = usesTemporalEffects(clipLook, clipCurves)
+    val previewTemporal = remember(activeClip?.uri, activeClip?.startMs, activeClip?.endMs) { TemporalCatalogEffect() }
+    val previewFinish = remember(catalogEnabled, motionCatalog, outputCatalog) {
+        if (catalogEnabled || motionCatalog.isNotEmpty() || outputCatalog.isNotEmpty()) FinishEffects(
+            previewMaskIntervalUs = 85_000L, catalogEnabled = catalogEnabled, motionCatalog = motionCatalog,
+            outputCatalog = outputCatalog)
         else standardFinish
     }
     val previewSpeed = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
         activeClip?.exportSpeedProvider()
+    }
+    val previewStartUs = (activeClip?.startMs ?: 0L) * 1_000L
+    fun previewOffsetUs(sourceTimeUs: Long): Long {
+        val offset = (sourceTimeUs - previewStartUs).coerceAtLeast(0L)
+        return previewSpeed?.let {
+            androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(it, offset)
+        } ?: offset
+    }
+    val previewEffectDuration = remember(previewSpeed, activeClip?.endMs) {
+        previewOffsetUs((activeClip?.endMs ?: 0L) * 1_000L) / 1_000_000f
     }
     val clipTransform = activeClip?.transform ?: VideoTransform()
     val clipFollowsNull = nullCreated && activeClip?.followsNull == true
@@ -461,12 +477,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     SideEffect { previewBlend.sources = blendedLayers }
     val previewEffects = remember(rotationDegrees, previewTransform, previewCamera, previewFinish, previewTransitions,
-        previewBlend, useBlendPreview, canvasRatio) {
+        previewBlend, useBlendPreview, canvasRatio, previewTemporal, temporalEnabled) {
         buildList<androidx.media3.common.Effect> {
             if (rotationDegrees != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             add(previewTransform)
             add(previewCamera)
             add(previewFinish)
+            if (temporalEnabled) add(previewTemporal)
             addAll(previewTransitions.effects)
             if (useBlendPreview) {
                 canvasRatio.aspect?.let { add(Presentation.createForAspectRatio(it, Presentation.LAYOUT_SCALE_TO_FIT)) }
@@ -491,14 +508,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         previewFinish.keyAt = { timeUs -> clipChroma.at(clipCurves, timeUs / 1_000L) }
-        val clipStartUs = (activeClip?.startMs ?: 0L) * 1_000L
-        previewFinish.effectClockAt = { timeUs ->
-            val offset = (timeUs - clipStartUs).coerceAtLeast(0L)
-            val elapsed = previewSpeed?.let {
-                androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(it, offset)
-            } ?: offset
-            elapsed / 1_000_000f
+        previewFinish.effectClockAt = { timeUs -> previewOffsetUs(timeUs) / 1_000_000f }
+        previewFinish.effectDurationSeconds = previewEffectDuration
+        previewTemporal.finishAt = { timeUs ->
+            if (bypassEffects) TemporalFinish()
+            else clipLook.temporalFinish(clipCurves, timeUs / 1_000L)
         }
+        previewTemporal.clockAt = { timeUs -> previewOffsetUs(timeUs) }
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
         previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
         previewFinish.maskSource = activeClip?.uri?.toString().orEmpty()
@@ -877,11 +893,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             val baseLook = clip.look ?: projectLook
             if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled || clip.mask.enabled) {
                 effects.add(FinishEffects(baseLook, catalogEnabled = usesEffectCatalog(baseLook, exportCurves),
-                    motionCatalog = motionCatalogGroups(baseLook, exportCurves)).apply {
+                    motionCatalog = motionCatalogGroups(baseLook, exportCurves),
+                    outputCatalog = outputCatalogGroups(baseLook, exportCurves)).apply {
+                    effectDurationSeconds = outputLength / 1_000f
                     lookAt = { timeUs -> baseLook.at(exportCurves, timeUs / 1_000L) }
                     keyAt = { timeUs -> clip.chroma.at(exportCurves, timeUs / 1_000L) }
                     removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, timeUs / 1_000L) }
                     clipMaskAt = { timeUs -> clip.mask.at(exportCurves, timeUs / 1_000L) }
+                })
+            }
+            if (usesTemporalEffects(baseLook, exportCurves)) {
+                effects.add(TemporalCatalogEffect().apply {
+                    finishAt = { timeUs -> baseLook.temporalFinish(exportCurves, timeUs / 1_000L) }
                 })
             }
             if (!hasOverlays) fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
@@ -1360,6 +1383,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         when {
             channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
             channel.shape -> selectedShape?.curves.orEmpty()
+            channel.textEffect -> effectTextLayer?.curves.orEmpty()
             channel.text && selectedTextLayer != null -> selectedTextLayer.curves
             else -> clip?.curves.orEmpty()
         }
@@ -1383,6 +1407,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             selectedShape?.let { layer -> updateShape(layer.id) { it.copy(curves = update(it.curves)) } }
             return
         }
+        if (channel.textEffect) {
+            effectTextLayer?.let { layer -> updateTextLayer(layer.id) { it.copy(curves = update(it.curves)) } }
+            return
+        }
         if (channel.text && selectedTextLayer != null) {
             updateTextLayer(selectedTextLayer.id) { it.copy(curves = update(it.curves)) }
             return
@@ -1396,6 +1424,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     fun baseChannelValue(channel: EditChannel, clip: Clip?): Float {
         if (channel.shape) return selectedShape?.pose?.value(channel) ?: channel.neutral
+        if (channel.textEffect) return effectTextLayer?.textEffectValue(channel) ?: 0f
         if (channel.text && selectedTextLayer != null) return selectedTextLayer.baseValue(channel)
         val initialText = if (effectKeyframes.isEmpty()) EffectKeyframe(0f, overlayX, overlayY, 1f, 0f) else interpolateEffect(effectKeyframes, 0f)
         return when (channel) {
@@ -1439,11 +1468,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else -> curvesFor(activeClip, channel).value(channel, positionMs, baseChannelValue(channel, activeClip))
     }
     fun graphStart(channel: EditChannel): Long = when {
+        channel.textEffect -> maxOf(startMs, effectTextLayer?.startMs ?: endMs)
         channel.text -> maxOf(startMs, selectedTextLayer?.startMs ?: startMs)
         channel.shape -> maxOf(startMs, selectedShape?.startMs ?: startMs)
         else -> startMs
     }
     fun graphEnd(channel: EditChannel): Long = when {
+        channel.textEffect -> minOf(endMs, effectTextLayer?.endMs ?: startMs)
         channel.text -> minOf(endMs, selectedTextLayer?.endMs ?: endMs)
         channel.shape -> minOf(endMs, selectedShape?.endMs ?: endMs)
         else -> endMs
@@ -1466,6 +1497,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (channel.effect != null) compareEffects = false
         if (channel in curvesFor(clip, channel) || channel.text) {
             saveChannelKey(channel, value)
+            return
+        }
+        if (channel.textEffect) {
+            val effect = requireNotNull(channel.effect)
+            effectTextLayer?.let { layer -> updateTextLayer(layer.id) { it.withTextEffect(effect, value) } }
             return
         }
         if (channel.layer) {
@@ -1583,8 +1619,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         activeTool = "Media"
     }
     var addCaptionRequested by remember { mutableStateOf(false) }
-    fun effectStrength(effect: FinishEffect): Float = channelValue(EditChannel.valueOf(effect.name))
-    fun setEffectStrength(effect: FinishEffect, value: Float) = changeChannel(EditChannel.valueOf(effect.name), value)
+    fun effectStrength(effect: FinishEffect): Float =
+        if (effect == FinishEffect.ParentingHelper) 0f else channelValue(EditChannel.valueOf(effect.name))
+    fun effectApplied(effect: FinishEffect): Boolean {
+        if (effect == FinishEffect.ParentingHelper) return false
+        val channel = EditChannel.valueOf(effect.name)
+        return baseChannelValue(channel, activeClip) > 0f || channel in curvesFor(activeClip, channel)
+    }
+    fun selectEffectText(layer: TimedTextLayer) {
+        selectedTextId = layer.id
+        if (!layer.visibleAt(positionMs)) {
+            player.pause()
+            positionMs = maxOf(startMs, layer.startMs)
+            player.seekTo(positionMs)
+        }
+    }
     var subtitleStatus by remember { mutableStateOf<String?>(null) }
     var subtitleBusy by remember { mutableStateOf(false) }
     var subtitleProgress by remember { mutableFloatStateOf(0f) }
@@ -1704,8 +1753,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (selectedShape != null) put("Shape", EditChannel.entries.filter { it.shape })
         if (activeClip?.camera != null) put("Camera", EditChannel.entries.filter { it.camera })
         put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
-        put("Effects", EditChannel.entries.filter { it.effect != null })
-        if (overlayText.isNotBlank() || selectedTextLayer != null) put("Text", EditChannel.entries.filter { it.text })
+        put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
+        val textChannels = EditChannel.entries.filter {
+            (it.text && (overlayText.isNotBlank() || selectedTextLayer != null)) ||
+                (it.textEffect && effectTextLayer != null)
+        }
+        if (textChannels.isNotEmpty()) put("Text", textChannels)
         if (stickerUris.isNotEmpty()) put("Layers", EditChannel.entries.filter { it.layer })
         put("Audio", listOf(EditChannel.ClipVolume) + if (musicUri != null) listOf(EditChannel.MusicVolume) else emptyList())
         if (nullCreated) put("Null", EditChannel.entries.filter { it in EditChannel.NullX..EditChannel.NullRotation })
@@ -1831,10 +1884,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
         )
         "Effects" -> buildList {
-            val applied = FinishEffect.entries.filter { effect ->
-                val channel = EditChannel.valueOf(effect.name)
-                clipLook.value(channel) > 0f || channel in clipCurves
-            }
+            val applied = FinishEffect.entries.filter(::effectApplied)
             if (applied.isNotEmpty()) {
                 add(EditorTool(if (compareEffects) "Show effects" else "Compare", Icons.Default.Compare, compareEffects) {
                     compareEffects = !compareEffects
@@ -1845,8 +1895,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     val channel = EditChannel.valueOf(effect.name)
                     rememberEdit()
                     compareEffects = false
-                    changeLook { it.withValue(channel, 0f) }
-                    replaceCurves(channel) { it - channel }
+                    if (channel.textEffect) {
+                        effectTextLayer?.let { layer ->
+                            updateTextLayer(layer.id) { it.withTextEffect(effect, 0f).copy(curves = it.curves - channel) }
+                        }
+                    } else {
+                        changeLook { it.withValue(channel, 0f) }
+                        replaceCurves(channel) { it - channel }
+                    }
                     selectedEffect = null
                 })
             }
@@ -1857,7 +1913,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     compareEffects = false
                     changeLook { it.withoutEffects() }
                     clips = clips.mapIndexed { index, clip ->
-                        if (linkClips || index == selected) clip.copy(curves = clip.curves.filterKeys { it.effect == null }) else clip
+                        if (linkClips || index == selected) clip.copy(
+                            curves = clip.curves.filterKeys { it.effect == null },
+                            textLayers = clip.textLayers.map { layer ->
+                                layer.copy(textEffectsStrength = emptyMap(), curves = layer.curves.filterKeys { !it.textEffect })
+                            }
+                        ) else clip
                     }
                     selectedEffect = null
                 })
@@ -2177,8 +2238,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             activeClip.textLayers.filter { it.visibleAt(positionMs) && textDraft?.layer?.id != it.id }.forEach { layer ->
                                 key(layer.id) {
-                                    PreviewTextLayer(layer, layer.poseAt(positionMs), previewRig.forMember(layer.followsNull), maxWidth, maxHeight,
-                                        selected = !fullScreenPreview && layer.id == selectedTextId,
+                                    val frame = if (previewSpeed != null && layer.hasTextEffects && !compareEffects) {
+                                        val beginUs = previewOffsetUs(maxOf(layer.startMs, startMs) * 1_000L)
+                                        val endUs = previewOffsetUs(minOf(layer.endMs, endMs) * 1_000L)
+                                        layer.textEffectFrame(positionMs, (previewOffsetUs(positionMs * 1_000L) - beginUs) / 1_000,
+                                            (endUs - beginUs) / 1_000)
+                                    } else layer.textEffectFrame(positionMs, bypass = compareEffects)
+                                    PreviewTextLayer(layer, frame.pose, previewRig.forMember(layer.followsNull), maxWidth, maxHeight,
+                                        selected = !fullScreenPreview && layer.id == selectedTextId, label = frame.label,
                                         modifier = Modifier.align(Alignment.Center), onSelect = {
                                             if (!fullScreenPreview && textDraft == null) beginTextEdit(layer)
                                         }, onDragStart = {
@@ -2272,6 +2339,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeTool == "Keyframes") activeTool = "Media"
                     else {
                         if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
+                        if (activeTool == "Effects") selectedEffect?.takeUnless { it == FinishEffect.ParentingHelper }?.let { effect ->
+                            val channel = EditChannel.valueOf(effect.name)
+                            if (!channel.textEffect || effectTextLayer != null) {
+                                keyframeGroup = if (channel.textEffect) "Text" else "Effects"
+                                keyframeChannel = channel
+                            }
+                        }
                         if (activeTool in setOf("Shapes", "Shape Blend") && selectedShape != null) {
                             keyframeGroup = "Shape"
                             keyframeChannel = if (activeTool == "Shape Blend") EditChannel.ShapeOpacity else shapeChannel
@@ -2708,23 +2782,55 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                         val visible = when (effectFilter) {
                             EffectGalleryFilter.All -> FinishEffect.entries
-                            EffectGalleryFilter.Applied -> FinishEffect.entries.filter { effect ->
-                                val channel = EditChannel.valueOf(effect.name)
-                                clipLook.value(channel) > 0f || channel in clipCurves
-                            }
+                            EffectGalleryFilter.Applied -> FinishEffect.entries.filter(::effectApplied)
                             else -> FinishEffect.entries.filter(effectFilter::includes)
                         }
+                        if (effectTextLayers.size > 1 && (effectFilter == EffectGalleryFilter.Text || selectedEffect in textEffects)) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                effectTextLayers.forEach { layer ->
+                                    FilterChip(layer.id == effectTextLayer?.id, { selectEffectText(layer) },
+                                        label = { Text(layer.text.lineSequence().first().take(24)) })
+                                }
+                            }
+                        }
                         selectedEffect?.takeIf { it in visible }?.let { effect ->
+                            if (effect in textEffects) Text(effect.description, style = MaterialTheme.typography.bodySmall)
                             if (effect in catalogDrawingEffects && activeClip?.drawings.isNullOrEmpty()) {
                                 Text("Draw a path in More → Draw to use this effect.", style = MaterialTheme.typography.bodySmall)
                             }
-                            AnimatedValue(EditChannel.valueOf(effect.name), "${effect.label} strength")
+                            if (effect !in textEffects || effectTextLayer != null) {
+                                AnimatedValue(EditChannel.valueOf(effect.name), "${effect.label} strength")
+                            }
                         }
                         if (visible.isEmpty()) Text("No effects applied to this clip.", style = MaterialTheme.typography.bodySmall)
                         else EffectsGallery(activeClip, selectedEffect, visible, ::effectStrength) { effect ->
+                            if (activeClip == null) return@EffectsGallery
+                            if (effect == FinishEffect.ParentingHelper) {
+                                openOrCreateNull()
+                                if (nullCreated) activeTool = "Null group"
+                                return@EffectsGallery
+                            }
                             selectedEffect = effect
                             compareEffects = false
-                            if (effectStrength(effect) == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
+                            if (effect in textEffects) {
+                                val layer = effectTextLayer
+                                if (layer == null) {
+                                    val created = newTextLayer(java.util.UUID.randomUUID().toString(), positionMs, startMs, endMs)
+                                        ?.copy(text = effect.sampleText())?.withTextEffect(effect, EFFECT_SAMPLE_STRENGTH)
+                                        ?: return@EffectsGallery
+                                    rememberEdit()
+                                    updateEditorClip { it.copy(textLayers = it.textLayers + created) }
+                                    selectEffectText(created)
+                                } else {
+                                    selectEffectText(layer)
+                                    if (!effectApplied(effect)) {
+                                        rememberEdit()
+                                        changeChannel(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
+                                    }
+                                }
+                                return@EffectsGallery
+                            }
+                            if (!effectApplied(effect)) {
                                 rememberEdit()
                                 if (effect.category == EffectCategory.Model) {
                                     changeLook { look -> look.copy(strengths = look.strengths.filterKeys {
@@ -2735,7 +2841,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                             it.effect?.category != EffectCategory.Model
                                         }) else clip
                                     }
-                                } else setEffectStrength(effect, EFFECT_SAMPLE_STRENGTH)
+                                } else changeChannel(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
                             }
                         }
                     }

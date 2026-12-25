@@ -29,10 +29,11 @@ class EditorAnimationTest {
     }
 
     @Test fun everyGalleryEffectHasItsOwnSavedAnimationChannel() {
-        assertEquals(180, FinishEffect.entries.size)
+        assertEquals(201, FinishEffect.entries.size)
+        val animatableEffects = FinishEffect.entries.filterNot { it == FinishEffect.ParentingHelper }
         val registered = EditChannel.entries.filter { it.effect != null }.mapNotNull { it.effect }
-        assertEquals(FinishEffect.entries, registered)
-        FinishEffect.entries.forEach { effect ->
+        assertEquals(animatableEffects, registered)
+        animatableEffects.forEach { effect ->
             val channel = EditChannel.valueOf(effect.name)
             check(channel.picture)
             val static = VideoLook().withValue(channel, .65f)

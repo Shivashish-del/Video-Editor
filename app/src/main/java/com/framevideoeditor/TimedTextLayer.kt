@@ -17,7 +17,8 @@ internal data class TimedTextLayer(
     val x: Float = 0f,
     val y: Float = 0f,
     val curves: EditCurves = emptyMap(),
-    val followsNull: Boolean = false
+    val followsNull: Boolean = false,
+    val textEffectsStrength: Map<FinishEffect, Float> = emptyMap()
 ) {
     fun visibleAt(timeMs: Long): Boolean = timeMs in startMs until endMs
 
@@ -53,21 +54,33 @@ internal fun newTextLayer(id: String, playhead: Long, clipStart: Long, clipEnd: 
 
 @UnstableApi
 internal fun TimedTextLayer.asOverlay(startUs: Long, endUs: Long, rigAt: (Long) -> LayerRig): TextOverlay {
-    val label = SpannableString(text).apply {
+    fun labelFor(value: String) = SpannableString(value.ifEmpty { " " }).apply {
         setSpan(ForegroundColorSpan(Color.WHITE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
-    val hidden = SpannableString(" ")
+    val hidden = labelFor(" ")
+    var lastText = text
+    var lastLabel = labelFor(text)
+    fun frame(timeUs: Long) = textEffectFrame(timeUs / 1_000, (timeUs - startUs) / 1_000, (endUs - startUs) / 1_000)
     val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     return object : TextOverlay() {
-        override fun getText(presentationTimeUs: Long): SpannableString =
-            if (presentationTimeUs in startUs until endUs) label else hidden
+        override fun getText(presentationTimeUs: Long): SpannableString {
+            if (presentationTimeUs !in startUs until endUs) return hidden
+            val rendered = frame(presentationTimeUs).label
+            if (rendered != lastText) {
+                lastText = rendered
+                lastLabel = labelFor(rendered)
+            }
+            return lastLabel
+        }
 
         override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
             rigAt(presentationTimeUs).vertexTransform(super.getVertexTransformation(presentationTimeUs))
 
         override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
             if (presentationTimeUs !in startUs until endUs) return hiddenSettings
-            val key = poseAt(presentationTimeUs / 1_000)
+            val appearance = frame(presentationTimeUs)
+            if (appearance.label.isEmpty()) return hiddenSettings
+            val key = appearance.pose
             val rig = rigAt(presentationTimeUs)
             val scale = (key.scale / (1f - rig.depth.coerceIn(-.8f, .8f) * .65f)).coerceIn(.2f, 2.8f)
             return StaticOverlaySettings.Builder()

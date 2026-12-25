@@ -2,6 +2,9 @@ package com.framevideoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.opengl.EGL14
 import android.opengl.EGLContext
 import android.opengl.EGLSurface
@@ -26,7 +29,8 @@ internal const val EFFECT_SAMPLE_STRENGTH = .55f
 internal enum class EffectGalleryFilter(val label: String) {
     All("All effects"), Blur("Blur"), Applied("Applied"), ColorLight("Color & Light"),
     DrawingEdge("Drawing & Edge"), Texture("Texture"), Distort("Distortion / Warp"),
-    Procedural("Procedural"), Motion("Move / Transform"), Repeat("Repeat"), Matte("Matte / Mask / Key"), Model("3D");
+    Procedural("Procedural"), Motion("Move / Transform"), Repeat("Repeat"), Matte("Matte / Mask / Key"), Model("3D"),
+    Text("Text"), Visibility("Opacity / Visibility"), Other("Other");
 
     fun includes(effect: FinishEffect): Boolean = when (this) {
         All -> true
@@ -41,6 +45,9 @@ internal enum class EffectGalleryFilter(val label: String) {
         Repeat -> effect.category == EffectCategory.Repeat
         Matte -> effect.category == EffectCategory.Matte || effect == FinishEffect.Vignette
         Model -> effect.category == EffectCategory.Model
+        Text -> effect.category == EffectCategory.Text
+        Visibility -> effect.category == EffectCategory.Visibility
+        Other -> effect.category == EffectCategory.Other
     }
 }
 
@@ -102,14 +109,17 @@ private fun renderEffectPreviews(
         framebuffer = GlUtil.createFboForTexture(output)
         GlUtil.focusFramebufferUsingCurrentContext(framebuffer, width, height)
         val finish = FinishEffects(catalogEnabled = effects.any { it in catalogVideoEffects },
-            motionCatalog = effects.motionCatalogGroups())
+            motionCatalog = effects.motionCatalogGroups(), outputCatalog = effects.outputCatalogGroups())
         val shader = finish.toGlShaderProgram(context, false)
         program = shader
         shader.configure(width, height)
         val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         return effects.associateWith { effect ->
-            val look = VideoLook().withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
+            val usesLabel = effect in textEffects || effect in temporalEffects || effect == FinishEffect.ParentingHelper
+            val look = if (usesLabel) VideoLook()
+                else VideoLook().withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)
             finish.lookAt = { look }
+            finish.effectClockAt = { if (effect == FinishEffect.FadeInOut) .18f else 1.2f }
             shader.drawFrame(input, 1_200_000)
             buffer.clear()
             GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
@@ -127,6 +137,31 @@ private fun renderEffectPreviews(
                     DrawPoint(.76f, .71f), DrawPoint(.89f, .49f)
                 ), 0xFFFFAA55.toInt(), .067f)
                 android.graphics.Canvas(bitmap).paintDrawPaths(listOf(samplePath), width.toFloat(), height.toFloat(), look.drawingFinish())
+            }
+            if (usesLabel) {
+                val layer = TimedTextLayer("sample", effect.sampleText(), 0, 3_000)
+                    .withTextEffect(effect, EFFECT_SAMPLE_STRENGTH)
+                val frame = layer.textEffectFrame(1_850)
+                val label = when (effect) {
+                    FinishEffect.ParentingHelper -> "Null"
+                    FinishEffect.EchoKeyframes -> "Echo"
+                    FinishEffect.TimeQuantization -> "Hold"
+                    FinishEffect.TextRandomizer -> layer.copy(text = "TEXT 8391").textEffectFrame(450).label
+                    else -> frame.label
+                }
+                val canvas = Canvas(bitmap)
+                val x = width / 2f
+                val y = height / 2f
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textAlign = Paint.Align.CENTER
+                    textSize = minOf(width, height) * .2f
+                    color = android.graphics.Color.WHITE
+                    typeface = Typeface.DEFAULT_BOLD
+                    setShadowLayer(4f, 0f, 1f, android.graphics.Color.BLACK)
+                }
+                paint.textSize *= minOf(1f, .86f * width / paint.measureText(label).coerceAtLeast(1f))
+                canvas.rotate(-frame.pose.rotation, x, y)
+                canvas.drawText(label, x, y - (paint.ascent() + paint.descent()) / 2f, paint)
             }
             bitmap.asImageBitmap()
         }

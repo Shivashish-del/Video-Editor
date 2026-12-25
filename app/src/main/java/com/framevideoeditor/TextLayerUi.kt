@@ -83,13 +83,14 @@ internal fun PreviewTextInput(
 @Composable
 internal fun PreviewTextLayer(
     layer: TimedTextLayer, pose: EffectKeyframe, rig: LayerRig, width: Dp, height: Dp,
-    selected: Boolean, modifier: Modifier = Modifier, onSelect: () -> Unit,
+    selected: Boolean, modifier: Modifier = Modifier, label: String = layer.text, onSelect: () -> Unit,
     onDragStart: () -> Unit, onDrag: (Float, Float) -> Unit
 ) {
     val select by rememberUpdatedState(onSelect)
     val start by rememberUpdatedState(onDragStart)
     val move by rememberUpdatedState(onDrag)
-    Text(layer.text, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+    if (label.isEmpty() && !selected) return
+    Text(label.ifEmpty { " " }, color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
         modifier = modifier.offset(x = width * ((pose.x + rig.x) / 2f), y = -height * ((pose.y + rig.y) / 2f))
             .widthIn(max = width * .88f)
             .graphicsLayer {

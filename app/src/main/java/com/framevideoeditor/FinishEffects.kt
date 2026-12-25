@@ -10,7 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 
-internal enum class EffectCategory { Blur, Color, Light, Texture, Distort, DrawingEdge, Procedural, Motion, Repeat, Matte, Model }
+internal enum class EffectCategory { Blur, Color, Light, Texture, Distort, DrawingEdge, Procedural, Motion, Repeat, Matte, Model, Text, Visibility, Other }
 
 internal enum class FinishEffect(val label: String, val description: String, val category: EffectCategory) {
     Blur("Blur", "Soften the video.", EffectCategory.Blur),
@@ -192,7 +192,28 @@ internal enum class FinishEffect(val label: String, val description: String, val
     StarPrism("Star Prism", "Extrude a star-shaped face.", EffectCategory.Model),
     ThreeAxisCross("Three-axis Cross", "Map footage onto three intersecting bars.", EffectCategory.Model),
     ModelTorus("Torus", "Wrap footage around a rounded torus.", EffectCategory.Model),
-    Tunnel("Tunnel", "Map footage along the inside of a receding tunnel.", EffectCategory.Model)
+    Tunnel("Tunnel", "Map footage along the inside of a receding tunnel.", EffectCategory.Model),
+    CountUpDown("Count Up/Down", "Animate a counter. Enter a range such as 100 → 0 in the text layer.", EffectCategory.Text),
+    TextProgress("Text Progress", "Reveal the text one character at a time.", EffectCategory.Text),
+    TextRandomizer("Text Randomizer", "Shuffle letters and digits before settling on the text.", EffectCategory.Text),
+    TextSpacing("Text Spacing", "Spread letters and digits across the line.", EffectCategory.Text),
+    TextTransform("Text Transform", "Animate the text position, size, and angle.", EffectCategory.Text),
+    Timecode("Timecode", "Display elapsed time from the start of the text layer.", EffectCategory.Text),
+    Blink("Blink", "Switch the clip visibility on and off slowly.", EffectCategory.Visibility),
+    BlockDissolve("Block Dissolve", "Dissolve the image in square blocks.", EffectCategory.Visibility),
+    Dissolve("Dissolve", "Dissolve the image in small grains.", EffectCategory.Visibility),
+    FadeInOut("Fade In/Out", "Fade the image at both ends of its clip.", EffectCategory.Visibility),
+    Feather("Feather", "Soften the image’s outer edges.", EffectCategory.Visibility),
+    Flicker("Flicker", "Vary the clip visibility at uneven intervals.", EffectCategory.Visibility),
+    PulseOpacity("Pulse Opacity", "Pulse smoothly between opacity levels.", EffectCategory.Visibility),
+    ChannelRemapHsv("Channel Remap (HSV)", "Apply a preset mapping of hue, saturation, and value.", EffectCategory.Other),
+    ChannelRemapRgb("Channel Remap (RGB)", "Cycle the red, green, and blue channels.", EffectCategory.Other),
+    CopyBackground("Copy Background", "Fill transparent areas from the source clip.", EffectCategory.Other),
+    EchoKeyframes("Echo Keyframes", "Blend recent frames into a motion trail.", EffectCategory.Other),
+    FillBehind("Fill Behind", "Place the clip over a blurred copy of the source.", EffectCategory.Other),
+    MagnifyBackground("Magnify Background", "Magnify the source through a round lens.", EffectCategory.Other),
+    ParentingHelper("Parenting Helper", "Open the Null grouping controls.", EffectCategory.Other),
+    TimeQuantization("Time Quantization", "Hold each frame for a set interval.", EffectCategory.Other)
 }
 
 internal enum class VideoFilter(
@@ -278,6 +299,7 @@ uniform vec4 uFilterB;
 uniform vec3 uLuma;
 // CATALOG_UNIFORMS
 // MOTION_UNIFORMS
+// OUTPUT_UNIFORMS
 varying vec2 vTexCoord;
 
 vec3 highlights(vec2 uv) {
@@ -447,6 +469,7 @@ vec3 textureStyles(vec3 color, vec2 uv, float shortSide) {
 
 // CATALOG_FUNCTIONS
 // MOTION_FUNCTIONS
+// OUTPUT_FUNCTIONS
 
 void main() {
     vec2 uv = vTexCoord;
@@ -689,6 +712,7 @@ void main() {
         color.rgb *= mix(inside, 1.0 - inside, uMaskStyle.z);
     }
     // MOTION_MATTE
+    // OUTPUT_APPLY
     gl_FragColor = color;
 }
 """
@@ -697,7 +721,9 @@ void main() {
 @UnstableApi
 internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val previewMaskIntervalUs: Long = 0L,
                              private val catalogEnabled: Boolean = false,
-                             private val motionCatalog: Set<EffectCategory> = emptySet()) : GlEffect {
+                             private val motionCatalog: Set<EffectCategory> = emptySet(),
+                             private val outputCatalog: Set<EffectCategory> = emptySet()) : GlEffect {
+    @Volatile var effectDurationSeconds: Float = 2f
     @Volatile var effectClockAt: (Long) -> Float = { it / 1_000_000f }
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
     @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
@@ -717,7 +743,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
         private var inputWidth = 0
         private var inputHeight = 0
         private val program = GlProgram(FRAME_VERTEX_SHADER, (if (catalogEnabled) FINISH_FRAGMENT_SHADER.withEffectCatalog() else FINISH_FRAGMENT_SHADER)
-            .withMotionCatalog(motionCatalog)).apply {
+            .withMotionCatalog(motionCatalog).withOutputCatalog(outputCatalog)).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
             setFloatsUniform(
                 "uLuma",
@@ -790,7 +816,11 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uGrade", floatArrayOf(current.value(EditChannel.Exposure), current.value(EditChannel.Warmth),
                     current.value(EditChannel.Highlights), current.value(EditChannel.ShadowLift)))
                 if (catalogEnabled) program.bindCatalogEffects(values)
-                if (motionCatalog.isNotEmpty()) program.bindMotionCatalog(motionCatalog, values, effectClockAt(presentationTimeUs))
+                if (motionCatalog.isNotEmpty() || outputCatalog.isNotEmpty()) {
+                    val seconds = effectClockAt(presentationTimeUs)
+                    if (motionCatalog.isNotEmpty()) program.bindMotionCatalog(motionCatalog, values, seconds)
+                    if (outputCatalog.isNotEmpty()) program.bindOutputCatalog(outputCatalog, current, seconds, effectDurationSeconds)
+                }
                 program.setFloatsUniform("uTonal", floatArrayOf(current.value(EditChannel.Tint), current.value(EditChannel.Midtones),
                     current.value(EditChannel.Whites), current.value(EditChannel.Blacks)))
                 program.setFloatUniform("uVibrance", current.value(EditChannel.Vibrance))

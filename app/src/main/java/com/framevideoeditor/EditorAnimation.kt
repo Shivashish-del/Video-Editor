@@ -193,6 +193,26 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     ThreeAxisCross("Three-axis Cross", 0f..1f, 0f),
     ModelTorus("Torus", 0f..1f, 0f),
     Tunnel("Tunnel", 0f..1f, 0f),
+    CountUpDown("Count Up/Down", 0f..1f, 0f),
+    TextProgress("Text Progress", 0f..1f, 0f),
+    TextRandomizer("Text Randomizer", 0f..1f, 0f),
+    TextSpacing("Text Spacing", 0f..1f, 0f),
+    TextTransform("Text Transform", 0f..1f, 0f),
+    Timecode("Timecode", 0f..1f, 0f),
+    Blink("Blink", 0f..1f, 0f),
+    BlockDissolve("Block Dissolve", 0f..1f, 0f),
+    Dissolve("Dissolve", 0f..1f, 0f),
+    FadeInOut("Fade In/Out", 0f..1f, 0f),
+    Feather("Feather", 0f..1f, 0f),
+    Flicker("Flicker", 0f..1f, 0f),
+    PulseOpacity("Pulse Opacity", 0f..1f, 0f),
+    ChannelRemapHsv("Channel Remap (HSV)", 0f..1f, 0f),
+    ChannelRemapRgb("Channel Remap (RGB)", 0f..1f, 0f),
+    CopyBackground("Copy Background", 0f..1f, 0f),
+    EchoKeyframes("Echo Keyframes", 0f..1f, 0f),
+    FillBehind("Fill Behind", 0f..1f, 0f),
+    MagnifyBackground("Magnify Background", 0f..1f, 0f),
+    TimeQuantization("Time Quantization", 0f..1f, 0f),
     X("X tilt", -80f..80f, 0f),
     Y("Y tilt", -80f..80f, 0f),
     Z("Z rotation", -180f..180f, 0f),
@@ -242,8 +262,9 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val stepped: Boolean get() = this == Filter || this == Mirror
     val videoTransform: Boolean get() = this in X..PositionZ
     val layer: Boolean get() = this in LayerX..LayerOpacity
+    val textEffect: Boolean get() = this in CountUpDown..Timecode
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..Tunnel
+    val picture: Boolean get() = this in Brightness..TimeQuantization
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather

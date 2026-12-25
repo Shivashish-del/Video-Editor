@@ -38,7 +38,10 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                         put(JSONObject().put("id", layer.id).put("text", layer.text)
                             .put("startMs", layer.startMs).put("endMs", layer.endMs)
                             .put("x", layer.x.toDouble()).put("y", layer.y.toDouble())
-                            .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson()))
+                            .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson())
+                            .put("textEffects", JSONObject().apply {
+                                layer.textEffectsStrength.forEach { (effect, amount) -> put(effect.name, amount.toDouble()) }
+                            }))
                     }
                 })
                 if (clip.shapes.isNotEmpty()) put("shapes", JSONArray().apply {
@@ -191,7 +194,13 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             textLayers = objects("textLayers") {
                 TimedTextLayer(getString("id"), getString("text"), getLong("startMs"), getLong("endMs"),
                     optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat(),
-                    optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"))
+                    optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"),
+                    optJSONObject("textEffects")?.let { settings ->
+                        textEffects.mapNotNull { effect ->
+                            val amount = settings.optDouble(effect.name, 0.0).toFloat()
+                            amount.takeIf { it.isFinite() && it > 0f }?.let { effect to it.coerceAtMost(1f) }
+                        }.toMap()
+                    }.orEmpty())
             }.filter { it.text.isNotBlank() && it.endMs > it.startMs },
             shapes = objects("shapes") {
                 val kind = ShapeKind.entries.firstOrNull { it.name == optString("kind") } ?: ShapeKind.Circle
