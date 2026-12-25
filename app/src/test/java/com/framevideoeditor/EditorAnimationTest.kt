@@ -29,7 +29,7 @@ class EditorAnimationTest {
     }
 
     @Test fun everyGalleryEffectHasItsOwnSavedAnimationChannel() {
-        assertEquals(112, FinishEffect.entries.size)
+        assertEquals(180, FinishEffect.entries.size)
         val registered = EditChannel.entries.filter { it.effect != null }.mapNotNull { it.effect }
         assertEquals(FinishEffect.entries, registered)
         FinishEffect.entries.forEach { effect ->

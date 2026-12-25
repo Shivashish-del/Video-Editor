@@ -343,7 +343,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val standardFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L) }
-    val catalogFinish = remember { FinishEffects(previewMaskIntervalUs = 85_000L, catalogEnabled = true) }
     val previewTransform = remember { VideoTransformEffect() }
     val previewCamera = remember { CameraObjectEffect() }
     val previewTransitions = remember { TransitionRenderer() }
@@ -421,7 +420,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val clipMask = activeClip?.mask ?: ClipMask()
     val clipCurves = activeClip?.curves.orEmpty()
     val videoLook = clipLook.at(clipCurves, positionMs)
-    val previewFinish = if (usesEffectCatalog(clipLook, clipCurves)) catalogFinish else standardFinish
+    val catalogEnabled = usesEffectCatalog(clipLook, clipCurves)
+    val motionCatalog = motionCatalogGroups(clipLook, clipCurves)
+    val previewFinish = remember(catalogEnabled, motionCatalog) {
+        if (catalogEnabled || motionCatalog.isNotEmpty()) FinishEffects(previewMaskIntervalUs = 85_000L,
+            catalogEnabled = catalogEnabled, motionCatalog = motionCatalog)
+        else standardFinish
+    }
+    val previewSpeed = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
+        activeClip?.exportSpeedProvider()
+    }
     val clipTransform = activeClip?.transform ?: VideoTransform()
     val clipFollowsNull = nullCreated && activeClip?.followsNull == true
     val useBlendPreview = activeClip != null && (activeClip.shapes.any { it.blend != LayerBlend.Normal } ||
@@ -483,6 +491,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         previewFinish.keyAt = { timeUs -> clipChroma.at(clipCurves, timeUs / 1_000L) }
+        val clipStartUs = (activeClip?.startMs ?: 0L) * 1_000L
+        previewFinish.effectClockAt = { timeUs ->
+            val offset = (timeUs - clipStartUs).coerceAtLeast(0L)
+            val elapsed = previewSpeed?.let {
+                androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(it, offset)
+            } ?: offset
+            elapsed / 1_000_000f
+        }
         previewFinish.removalAt = { timeUs -> clipRemoval.at(clipCurves, timeUs / 1_000L) }
         previewFinish.clipMaskAt = { timeUs -> clipMask.at(clipCurves, timeUs / 1_000L) }
         previewFinish.maskSource = activeClip?.uri?.toString().orEmpty()
@@ -860,7 +876,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             effects.add(Presentation.createForHeight(exportResolution))
             val baseLook = clip.look ?: projectLook
             if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled || clip.mask.enabled) {
-                effects.add(FinishEffects(baseLook, catalogEnabled = usesEffectCatalog(baseLook, exportCurves)).apply {
+                effects.add(FinishEffects(baseLook, catalogEnabled = usesEffectCatalog(baseLook, exportCurves),
+                    motionCatalog = motionCatalogGroups(baseLook, exportCurves)).apply {
                     lookAt = { timeUs -> baseLook.at(exportCurves, timeUs / 1_000L) }
                     keyAt = { timeUs -> clip.chroma.at(exportCurves, timeUs / 1_000L) }
                     removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, timeUs / 1_000L) }
@@ -2709,7 +2726,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             compareEffects = false
                             if (effectStrength(effect) == 0f && EditChannel.valueOf(effect.name) !in clipCurves) {
                                 rememberEdit()
-                                setEffectStrength(effect, EFFECT_SAMPLE_STRENGTH)
+                                if (effect.category == EffectCategory.Model) {
+                                    changeLook { look -> look.copy(strengths = look.strengths.filterKeys {
+                                        it.category != EffectCategory.Model
+                                    }).withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH) }
+                                    clips = clips.mapIndexed { index, clip ->
+                                        if (linkClips || index == selected) clip.copy(curves = clip.curves.filterKeys {
+                                            it.effect?.category != EffectCategory.Model
+                                        }) else clip
+                                    }
+                                } else setEffectStrength(effect, EFFECT_SAMPLE_STRENGTH)
                             }
                         }
                     }

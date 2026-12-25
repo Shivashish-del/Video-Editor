@@ -10,7 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 
-internal enum class EffectCategory { Blur, Color, Light, Texture, Distort, DrawingEdge }
+internal enum class EffectCategory { Blur, Color, Light, Texture, Distort, DrawingEdge, Procedural, Motion, Repeat, Matte, Model }
 
 internal enum class FinishEffect(val label: String, val description: String, val category: EffectCategory) {
     Blur("Blur", "Soften the video.", EffectCategory.Blur),
@@ -124,7 +124,75 @@ internal enum class FinishEffect(val label: String, val description: String, val
     OminoGlass("Omino Glass", "Refract the center through a round glass lens.", EffectCategory.Distort),
     PinchBulge("Pinch/Bulge", "Bulge or pinch detail around the frame center.", EffectCategory.Distort),
     Pixelate("Pixelate", "Pixelate the inside of a circular region.", EffectCategory.Distort),
-    PolarCoordinates("Polar Coordinates", "Wrap the rectangular frame around a polar center.", EffectCategory.Distort)
+    PolarCoordinates("Polar Coordinates", "Wrap the rectangular frame around a polar center.", EffectCategory.Distort),
+    ContourStrips("Contour Strips", "Trace animated ridges in a stepped ribbon.", EffectCategory.Procedural),
+    Dots("Dots", "Scatter soft colored dots in a field.", EffectCategory.Procedural),
+    EnergyBeam("Energy Beam", "Cross two glowing beams over the clip.", EffectCategory.Procedural),
+    FractalRidges("Fractal Ridges", "Build raised ridges from layers of noise.", EffectCategory.Procedural),
+    Grid("Grid", "Draw an evenly spaced line grid.", EffectCategory.Procedural),
+    Grunge("Grunge", "Overlay uneven distressed texture.", EffectCategory.Procedural),
+    HexagonArray("Hexagon Array", "Lay out a field of colored hexagons.", EffectCategory.Procedural),
+    Iridescence("Iridescence", "Wash the frame in shifting pearl colors.", EffectCategory.Procedural),
+    LensFlare("Lens Flare", "Add a bright source and a trail of optical ghosts.", EffectCategory.Procedural),
+    Lightning("Lightning", "Draw a branching animated bolt.", EffectCategory.Procedural),
+    Noise("Noise", "Add fine moving monochrome noise.", EffectCategory.Procedural),
+    OminoDiffusion("Omino Diffusion+", "Diffuse pixels through shifting patches of noise.", EffectCategory.Procedural),
+    RadialRays("Radial Rays", "Draw alternating rays from the center.", EffectCategory.Procedural),
+    Ribbon("Ribbon", "Sweep overlapping colored ribbons across the frame.", EffectCategory.Procedural),
+    SimpleStarfield("Simple Starfield", "Add a field of drifting stars.", EffectCategory.Procedural),
+    Star("Star", "Add a single bright starburst.", EffectCategory.Procedural),
+    Starfield("Starfield", "Layer drifting star fields at different depths.", EffectCategory.Procedural),
+    Stripes("Stripes", "Overlay clean diagonal stripes.", EffectCategory.Procedural),
+    Turbulence("Turbulence", "Overlay animated cloudy noise.", EffectCategory.Procedural),
+    VoronoiCells("Voronoi Cells", "Color the cells around random points.", EffectCategory.Procedural),
+    AutoShake("Auto-Shake", "Shake and rotate the frame with a repeating tremor.", EffectCategory.Motion),
+    MoveAlongPath("Move Along Path", "Move the clip along a preset figure-eight path.", EffectCategory.Motion),
+    Offset("Offset", "Shift and wrap the frame.", EffectCategory.Motion),
+    Oscillate("Oscillate", "Rock the frame from side to side.", EffectCategory.Motion),
+    PulseSize("Pulse Size", "Expand and contract the clip rhythmically.", EffectCategory.Motion),
+    RandomDisplacement("Random Displacement", "Jump between seeded positions.", EffectCategory.Motion),
+    RandomJitter("Random Jitter", "Apply fast, small random movements.", EffectCategory.Motion),
+    RasterTransform("Raster Transform", "Rotate and scale a pixel-aligned copy.", EffectCategory.Motion),
+    ScaleAssist("Scale Assist", "Keep the frame covered during a gentle scale move.", EffectCategory.Motion),
+    Spin("Spin", "Rotate continuously around the center.", EffectCategory.Motion),
+    StretchAxis("Stretch Axis", "Stretch along a diagonal axis.", EffectCategory.Motion),
+    Swing("Swing", "Swing around a pivot above the clip.", EffectCategory.Motion),
+    GridRepeat("Grid Repeat", "Tile copies in a regular grid.", EffectCategory.Repeat),
+    LinearRepeat("Linear Repeat", "Place copies along a diagonal.", EffectCategory.Repeat),
+    RadialRepeat("Radial Repeat", "Arrange copies in a circle.", EffectCategory.Repeat),
+    Repeat("Repeat", "Repeat the clip in offset bands.", EffectCategory.Repeat),
+    RepeatAlongPath("Repeat Along Path", "Repeat small copies along a preset heart path.", EffectCategory.Repeat),
+    ScatterField("Scatter Field", "Place a copy inside each randomly offset cell.", EffectCategory.Repeat),
+    ScatterRepeat("Scatter Repeat", "Scatter loose copies at seeded positions.", EffectCategory.Repeat),
+    AdvancedChromaKey("Advanced Chroma Key", "Key the chosen color with a soft edge and spill suppression.", EffectCategory.Matte),
+    ChromaKeyFx("Chroma Key", "Key out the chosen color.", EffectCategory.Matte),
+    KeySpillCleaner("Key Spill Cleaner", "Reduce the selected key color’s spill.", EffectCategory.Matte),
+    LumaKey("Luma Key", "Remove dark pixels using luminance.", EffectCategory.Matte),
+    LumaStamper("Luma Stamper", "Turn luminance into a graded alpha matte.", EffectCategory.Matte),
+    MatteChoker("Matte Choker", "Shrink an existing matte.", EffectCategory.Matte),
+    MatteFringe("Matte Fringe", "Tint the edge of an existing matte.", EffectCategory.Matte),
+    RadialWipe("Radial Wipe", "Wipe around the center.", EffectCategory.Matte),
+    SolidMatte("Solid Matte", "Fill transparent areas with a solid color.", EffectCategory.Matte),
+    Wipe("Wipe", "Wipe across the frame.", EffectCategory.Matte),
+    ModelBox("Box", "Map footage onto a rotating rectangular box.", EffectCategory.Model),
+    ModelCube("Cube", "Map footage onto a rotating cube.", EffectCategory.Model),
+    ModelCylinder("Cylinder", "Wrap footage around a cylinder.", EffectCategory.Model),
+    ModelEllipsoid("Ellipsoid", "Wrap footage around a stretched sphere.", EffectCategory.Model),
+    FlipLayer("Flip Layer", "Flip the clip like a flat card.", EffectCategory.Model),
+    ModelHeart("Heart", "Map footage onto a rounded heart.", EffectCategory.Model),
+    ModelHexagonalPrism("Hexagonal Prism", "Map footage onto a six-sided prism.", EffectCategory.Model),
+    ModelHollowBox("Hollow Box", "Map footage onto a hollow box.", EffectCategory.Model),
+    ModelOctahedron("Octahedron", "Map footage onto a faceted octahedron.", EffectCategory.Model),
+    PageCurl("Page Curl", "Curl a corner of the clip like a sheet of paper.", EffectCategory.Model),
+    ModelPyramid("Pyramid", "Map footage onto a square-based pyramid.", EffectCategory.Model),
+    RasterExtrude("Raster Extrude", "Use clip luminance to shape a shallow 3D relief.", EffectCategory.Model),
+    ModelRing("Ring", "Wrap footage around a flat ring.", EffectCategory.Model),
+    Spherize("Spherize", "Map the clip onto a sphere.", EffectCategory.Model),
+    StarPolyhedron("Star Polyhedron", "Map footage onto a tapered 3D star.", EffectCategory.Model),
+    StarPrism("Star Prism", "Extrude a star-shaped face.", EffectCategory.Model),
+    ThreeAxisCross("Three-axis Cross", "Map footage onto three intersecting bars.", EffectCategory.Model),
+    ModelTorus("Torus", "Wrap footage around a rounded torus.", EffectCategory.Model),
+    Tunnel("Tunnel", "Map footage along the inside of a receding tunnel.", EffectCategory.Model)
 }
 
 internal enum class VideoFilter(
@@ -209,6 +277,7 @@ uniform vec4 uFilterG;
 uniform vec4 uFilterB;
 uniform vec3 uLuma;
 // CATALOG_UNIFORMS
+// MOTION_UNIFORMS
 varying vec2 vTexCoord;
 
 vec3 highlights(vec2 uv) {
@@ -377,6 +446,7 @@ vec3 textureStyles(vec3 color, vec2 uv, float shortSide) {
 }
 
 // CATALOG_FUNCTIONS
+// MOTION_FUNCTIONS
 
 void main() {
     vec2 uv = vTexCoord;
@@ -425,8 +495,10 @@ void main() {
         float radius = min(1.0, dot(point, point) * 0.5);
         uv = 0.5 + 0.5 * point * (1.0 - 0.65 * uCreative.z * (1.0 - radius));
     }
+    // MOTION_WARP
     // CATALOG_WARP
     vec4 color = texture2D(uFrame, uv);
+    // MOTION_SAMPLE
     if (uBlur > 0.0) {
         vec2 stepSize = shortSide / uSize * (0.001 + 0.017 * uBlur);
         vec2 x = vec2(stepSize.x, 0.0);
@@ -573,6 +645,7 @@ void main() {
         color.rgb = mix(color.rgb, vec3(0.012, 0.018, 0.026), uCreative.w * edge);
     }
     // CATALOG_FINISH
+    // MOTION_FINISH
     if (uKeySettings.x > 0.0 || uRemoval.x > 0.0) {
         float keep;
         if (uRemoval.x > 0.0) {
@@ -615,6 +688,7 @@ void main() {
         float inside = 1.0 - smoothstep(max(0.0, radius - feather), radius, distanceFromEdge);
         color.rgb *= mix(inside, 1.0 - inside, uMaskStyle.z);
     }
+    // MOTION_MATTE
     gl_FragColor = color;
 }
 """
@@ -622,7 +696,9 @@ void main() {
 // The player updates one immutable look across threads. Export gets its own snapshot.
 @UnstableApi
 internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val previewMaskIntervalUs: Long = 0L,
-                             private val catalogEnabled: Boolean = false) : GlEffect {
+                             private val catalogEnabled: Boolean = false,
+                             private val motionCatalog: Set<EffectCategory> = emptySet()) : GlEffect {
+    @Volatile var effectClockAt: (Long) -> Float = { it / 1_000_000f }
     @Volatile var lookAt: (Long) -> VideoLook = { initialLook }
     @Volatile var keyAt: (Long) -> ChromaKey = { ChromaKey() }
     @Volatile var removalAt: (Long) -> BackgroundRemoval = { BackgroundRemoval() }
@@ -640,7 +716,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
         private val personMask = PersonMask(previewMaskIntervalUs)
         private var inputWidth = 0
         private var inputHeight = 0
-        private val program = GlProgram(FRAME_VERTEX_SHADER, if (catalogEnabled) FINISH_FRAGMENT_SHADER.withEffectCatalog() else FINISH_FRAGMENT_SHADER).apply {
+        private val program = GlProgram(FRAME_VERTEX_SHADER, (if (catalogEnabled) FINISH_FRAGMENT_SHADER.withEffectCatalog() else FINISH_FRAGMENT_SHADER)
+            .withMotionCatalog(motionCatalog)).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
             setFloatsUniform(
                 "uLuma",
@@ -713,6 +790,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uGrade", floatArrayOf(current.value(EditChannel.Exposure), current.value(EditChannel.Warmth),
                     current.value(EditChannel.Highlights), current.value(EditChannel.ShadowLift)))
                 if (catalogEnabled) program.bindCatalogEffects(values)
+                if (motionCatalog.isNotEmpty()) program.bindMotionCatalog(motionCatalog, values, effectClockAt(presentationTimeUs))
                 program.setFloatsUniform("uTonal", floatArrayOf(current.value(EditChannel.Tint), current.value(EditChannel.Midtones),
                     current.value(EditChannel.Whites), current.value(EditChannel.Blacks)))
                 program.setFloatUniform("uVibrance", current.value(EditChannel.Vibrance))

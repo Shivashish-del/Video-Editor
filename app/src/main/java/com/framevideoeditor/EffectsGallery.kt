@@ -25,7 +25,8 @@ internal const val EFFECT_SAMPLE_STRENGTH = .55f
 
 internal enum class EffectGalleryFilter(val label: String) {
     All("All effects"), Blur("Blur"), Applied("Applied"), ColorLight("Color & Light"),
-    DrawingEdge("Drawing & Edge"), Texture("Texture"), Distort("Distortion / Warp");
+    DrawingEdge("Drawing & Edge"), Texture("Texture"), Distort("Distortion / Warp"),
+    Procedural("Procedural"), Motion("Move / Transform"), Repeat("Repeat"), Matte("Matte / Mask / Key"), Model("3D");
 
     fun includes(effect: FinishEffect): Boolean = when (this) {
         All -> true
@@ -35,6 +36,11 @@ internal enum class EffectGalleryFilter(val label: String) {
         DrawingEdge -> effect.category == EffectCategory.DrawingEdge || effect in listOf(FinishEffect.Glow, FinishEffect.Halftone)
         Texture -> effect.category == EffectCategory.Texture
         Distort -> effect.category == EffectCategory.Distort
+        Procedural -> effect.category == EffectCategory.Procedural
+        Motion -> effect.category == EffectCategory.Motion
+        Repeat -> effect.category == EffectCategory.Repeat
+        Matte -> effect.category == EffectCategory.Matte || effect == FinishEffect.Vignette
+        Model -> effect.category == EffectCategory.Model
     }
 }
 
@@ -95,7 +101,8 @@ private fun renderEffectPreviews(
         output = GlUtil.createTexture(width, height, false)
         framebuffer = GlUtil.createFboForTexture(output)
         GlUtil.focusFramebufferUsingCurrentContext(framebuffer, width, height)
-        val finish = FinishEffects(catalogEnabled = effects.any { it in catalogVideoEffects })
+        val finish = FinishEffects(catalogEnabled = effects.any { it in catalogVideoEffects },
+            motionCatalog = effects.motionCatalogGroups())
         val shader = finish.toGlShaderProgram(context, false)
         program = shader
         shader.configure(width, height)
