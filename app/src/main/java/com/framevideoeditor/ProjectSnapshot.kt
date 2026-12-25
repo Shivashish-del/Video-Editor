@@ -41,6 +41,15 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             .put("followsNull", layer.followsNull).put("curves", layer.curves.toCurveJson()))
                     }
                 })
+                if (clip.shapes.isNotEmpty()) put("shapes", JSONArray().apply {
+                    clip.shapes.forEach { layer ->
+                        put(JSONObject().put("id", layer.id).put("kind", layer.kind.name)
+                            .put("startMs", layer.startMs).put("endMs", layer.endMs)
+                            .put("color", layer.color).put("filled", layer.filled).put("curves", layer.curves.toCurveJson()).apply {
+                                EditChannel.entries.filter { it.shape }.forEach { put(it.name, layer.pose.value(it).toDouble()) }
+                            })
+                    }
+                })
                 clip.camera?.let { camera ->
                     put("camera", JSONObject().apply {
                         EditChannel.entries.filter { it.camera }.forEach { put(it.name, camera.value(it).toDouble()) }
@@ -180,6 +189,16 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     optDouble("x", 0.0).toFloat(), optDouble("y", 0.0).toFloat(),
                     optJSONObject("curves")?.readCurves().orEmpty(), optBoolean("followsNull"))
             }.filter { it.text.isNotBlank() && it.endMs > it.startMs },
+            shapes = objects("shapes") {
+                val kind = ShapeKind.entries.firstOrNull { it.name == optString("kind") } ?: ShapeKind.Circle
+                val pose = EditChannel.entries.filter { it.shape }.fold(ShapePose()) { shape, channel ->
+                    val value = optDouble(channel.name, channel.neutral.toDouble()).toFloat()
+                    shape.changed(channel, value.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
+                }
+                ShapeLayer(getString("id"), kind, getLong("startMs"), getLong("endMs"),
+                    optInt("color", -1), optBoolean("filled", !kind.open), pose,
+                    optJSONObject("curves")?.readCurves().orEmpty().filterKeys { it.shape })
+            }.filter { it.endMs > it.startMs },
             camera = optJSONObject("camera")?.let { data ->
                 EditChannel.entries.filter { it.camera }.fold(CameraPose()) { camera, channel ->
                     val value = data.optDouble(channel.name, channel.neutral.toDouble()).toFloat()

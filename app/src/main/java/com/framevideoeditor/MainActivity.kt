@@ -103,7 +103,8 @@ internal data class Clip(
     val textLayers: List<TimedTextLayer> = emptyList(),
     val videoOverlay: VideoOverlayLayer? = null,
     val camera: CameraPose? = null,
-    val drawings: List<DrawPath> = emptyList()
+    val drawings: List<DrawPath> = emptyList(),
+    val shapes: List<ShapeLayer> = emptyList()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     fun speedAt(progress: Float): Float {
@@ -708,9 +709,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val parts = listOf(
             clip.copy(endMs = positionMs, join = TransitionJoin(),
                 textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) },
+                shapes = clip.shapes.mapNotNull { it.within(clip.startMs, positionMs) },
                 videoOverlay = clip.videoOverlay?.takeIf { it.startMs < positionMs }),
             clip.copy(startMs = positionMs, endMs = end,
                 textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
+                shapes = clip.shapes.mapNotNull { it.within(positionMs, end) },
                 videoOverlay = clip.videoOverlay?.let { layer ->
                     val shiftedSource = layer.sourceStartMs +
                         ((clip.overlayTimeUs(positionMs) - clip.overlayTimeUs(layer.startMs)).coerceAtLeast(0L) / 1_000L)
@@ -873,15 +876,19 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
                 visualOverlays.add(textOverlay)
             }
+            fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
+                speedProvider, (timeMs - clip.startMs) * 1_000L
+            )
             clip.textLayers.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { layer ->
-                fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
-                    speedProvider, (timeMs - clip.startMs) * 1_000L
-                )
                 visualOverlays.add(layer.copy(curves = mapCurves(layer.curves)).asOverlay(
                     outputTime(layer.startMs), outputTime(layer.endMs)
                 ) { timeUs -> rigAt(timeUs, layer.followsNull) })
             }
             if (clip.drawings.isNotEmpty()) visualOverlays.add(DrawingOverlay(clip.drawings))
+            val shapes = clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.map { shape ->
+                ExportShape(shape.copy(curves = mapCurves(shape.curves)), outputTime(shape.startMs), outputTime(shape.endMs))
+            }
+            if (shapes.isNotEmpty()) visualOverlays.add(ShapesOverlay(shapes))
             clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
             if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
             val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
@@ -1018,6 +1025,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var trackingJob by remember { mutableStateOf<Job?>(null) }
     var trackProgress by remember { mutableFloatStateOf(0f) }
     var trackingMessage by remember(selected) { mutableStateOf<String?>(null) }
+    var showShapePicker by remember { mutableStateOf(false) }
+    var selectedShapeId by remember(selected) { mutableStateOf<String?>(null) }
+    var shapeChannel by remember { mutableStateOf(EditChannel.ShapeSize) }
+    val availableShapes = activeClip?.shapes.orEmpty().filter { it.startMs < endMs && it.endMs > startMs }
+    val selectedShape = availableShapes.firstOrNull { it.id == selectedShapeId } ?: availableShapes.lastOrNull()
     var drawMode by remember { mutableStateOf(DrawMode.Freehand) }
     var drawColor by remember { mutableIntStateOf(0xFFFFFFFF.toInt()) }
     var drawWidth by remember { mutableFloatStateOf(.014f) }
@@ -1030,6 +1042,38 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun updateEditorClip(edit: (Clip) -> Clip) {
         val clip = clips.getOrNull(selected) ?: return
         clips = clips.toMutableList().also { it[selected] = edit(clip) }
+    }
+
+    fun updateShape(id: String, edit: (ShapeLayer) -> ShapeLayer) {
+        updateEditorClip { clip -> clip.copy(shapes = clip.shapes.map { if (it.id == id) edit(it) else it }) }
+    }
+
+    fun selectShape(shape: ShapeLayer) {
+        activeTool = "Shapes"
+        selectedShapeId = shape.id
+        player.pause()
+        if (!shape.visibleAt(positionMs) || positionMs !in startMs until endMs) {
+            positionMs = maxOf(startMs, shape.startMs)
+            player.seekTo(positionMs)
+        }
+    }
+
+    fun openShapes() {
+        activeTool = "Shapes"
+        player.pause()
+        if (selectedShape == null) showShapePicker = true else selectShape(selectedShape)
+    }
+
+    if (showShapePicker) ShapePicker(onDismiss = { showShapePicker = false }) { kind ->
+        val clip = clips.getOrNull(selected)
+        if (clip != null) {
+            newShapeLayer(java.util.UUID.randomUUID().toString(), kind, positionMs, startMs, endMs)?.let { shape ->
+                rememberEdit()
+                updateEditorClip { it.copy(shapes = it.shapes + shape) }
+                selectShape(shape)
+            }
+        }
+        showShapePicker = false
     }
 
     fun saveDrawing(path: DrawPath) {
@@ -1153,6 +1197,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
         when {
             channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
+            channel.shape -> selectedShape?.curves.orEmpty()
             channel.text && selectedTextLayer != null -> selectedTextLayer.curves
             else -> clip?.curves.orEmpty()
         }
@@ -1172,6 +1217,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun pointsFor(clip: Clip?, channel: EditChannel): List<EditKeyframe> =
         curvesFor(clip, channel)[channel] ?: presetTextPoints(clip, channel)
     fun replaceCurves(channel: EditChannel, update: (EditCurves) -> EditCurves) {
+        if (channel.shape) {
+            selectedShape?.let { layer -> updateShape(layer.id) { it.copy(curves = update(it.curves)) } }
+            return
+        }
         if (channel.text && selectedTextLayer != null) {
             updateTextLayer(selectedTextLayer.id) { it.copy(curves = update(it.curves)) }
             return
@@ -1184,6 +1233,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         clips = clips.toMutableList().also { it[selected] = changed }
     }
     fun baseChannelValue(channel: EditChannel, clip: Clip?): Float {
+        if (channel.shape) return selectedShape?.pose?.value(channel) ?: channel.neutral
         if (channel.text && selectedTextLayer != null) return selectedTextLayer.baseValue(channel)
         val initialText = if (effectKeyframes.isEmpty()) EffectKeyframe(0f, overlayX, overlayY, 1f, 0f) else interpolateEffect(effectKeyframes, 0f)
         return when (channel) {
@@ -1226,8 +1276,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         EditChannel.TextOpacity -> editableTextPose.opacity
         else -> curvesFor(activeClip, channel).value(channel, positionMs, baseChannelValue(channel, activeClip))
     }
-    fun graphStart(channel: EditChannel): Long = if (channel.text) maxOf(startMs, selectedTextLayer?.startMs ?: startMs) else startMs
-    fun graphEnd(channel: EditChannel): Long = if (channel.text) minOf(endMs, selectedTextLayer?.endMs ?: endMs) else endMs
+    fun graphStart(channel: EditChannel): Long = when {
+        channel.text -> maxOf(startMs, selectedTextLayer?.startMs ?: startMs)
+        channel.shape -> maxOf(startMs, selectedShape?.startMs ?: startMs)
+        else -> startMs
+    }
+    fun graphEnd(channel: EditChannel): Long = when {
+        channel.text -> minOf(endMs, selectedTextLayer?.endMs ?: endMs)
+        channel.shape -> minOf(endMs, selectedShape?.endMs ?: endMs)
+        else -> endMs
+    }
     fun saveChannelKey(channel: EditChannel, value: Float) {
         val clip = clips.getOrNull(selected) ?: return
         val from = graphStart(channel)
@@ -1276,6 +1334,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.CutoutAmount -> updateRemoval { it.copy(amount = value) }
             EditChannel.CutoutFeather -> updateRemoval { it.copy(feather = value) }
             else -> when {
+                channel.shape -> selectedShape?.let { layer ->
+                    updateShape(layer.id) { it.copy(pose = it.pose.changed(channel, value)) }
+                }
                 channel.camera -> updateEditorClip { it.copy(camera = (it.camera ?: CameraPose()).changed(channel, value)) }
                 channel.mask -> updateMask { it.withValue(channel, value) }
                 channel.videoTransform -> updateVideoTransform { it.withValue(channel, value) }
@@ -1311,7 +1372,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val keyed = points.any { it.timeMs == positionMs.coerceIn(from, to.coerceAtLeast(from)) }
         val display = when (channel) {
             EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.TextRotation, EditChannel.LayerRotation,
-            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation, EditChannel.CameraRoll -> "${value.roundToInt()}°"
+            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation, EditChannel.CameraRoll, EditChannel.ShapeRotation -> "${value.roundToInt()}°"
             EditChannel.Filter -> VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)].label
             EditChannel.Mirror -> if (value >= .5f) "On" else "Off"
             EditChannel.Brightness, EditChannel.Contrast, EditChannel.Saturation -> "${((value - channel.neutral) * 100).roundToInt()}%"
@@ -1470,6 +1531,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val graphGroups = buildMap {
         put("Video", EditChannel.entries.filter { it.videoTransform })
+        if (selectedShape != null) put("Shape", EditChannel.entries.filter { it.shape })
         if (activeClip?.camera != null) put("Camera", EditChannel.entries.filter { it.camera })
         put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
         put("Effects", EditChannel.entries.filter { it.effect != null })
@@ -1490,6 +1552,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (textFollowsNull && overlayText.isNotBlank()) 1 else 0
     val moreTools = buildList {
         add(EditorTool("Camera", Icons.Default.Videocam) { activeTool = "Camera" })
+        add(EditorTool("Shapes", Icons.Default.Category) { openShapes() })
         add(EditorTool("Draw", Icons.Default.Draw) { player.pause(); activeTool = "Draw" })
         add(EditorTool("Overlay", Icons.Default.Layers) { activeTool = "Overlay" })
         add(EditorTool("Captions", Icons.Default.Subtitles) { activeTool = "Captions" })
@@ -1711,6 +1774,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             else if (endMs - startMs >= 260) add(EditorTool("Track point", Icons.Default.CenterFocusStrong) {
                 player.pause()
                 trackFrom = positionMs.coerceIn(startMs, endMs - 260)
+            })
+            add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
+        }
+        "Shapes" -> buildList {
+            if (activeClip != null && endMs > startMs) add(EditorTool("Add shape", Icons.Default.AddCircleOutline) {
+                player.pause()
+                showShapePicker = true
+            })
+            if (selectedShape != null) add(EditorTool("Delete shape", Icons.Default.DeleteOutline) {
+                rememberEdit()
+                updateEditorClip { clip -> clip.copy(shapes = clip.shapes.filterNot { it.id == selectedShape.id }) }
+                selectedShapeId = null
             })
             add(EditorTool("Done", Icons.Default.Check) { activeTool = "Media" })
         }
@@ -1959,6 +2034,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     },
                                     onFreehand = { saveDrawing(DrawPath(it, drawColor, drawWidth)) })
                             }
+                            if (activeClip.shapes.isNotEmpty() && positionMs in startMs until endMs) {
+                                ShapePreview(activeClip.shapes, positionMs, selectedShape?.id,
+                                    editable = activeTool == "Shapes" && !fullScreenPreview,
+                                    onSelect = ::selectShape, onDragBegin = ::rememberEdit,
+                                    onMove = { id, x, y -> updateShape(id) { it.movedBy(x, y, positionMs) } })
+                            }
                             activeCaption?.let { cue ->
                                 CaptionPreview(cue.text, Modifier.align(Alignment.BottomCenter).padding(6.dp))
                             }
@@ -2007,6 +2088,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeTool == "Keyframes") activeTool = "Media"
                     else {
                         if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
+                        if (activeTool == "Shapes" && selectedShape != null) {
+                            keyframeGroup = "Shape"
+                            keyframeChannel = shapeChannel
+                        }
                         if (activeTool == "Camera" && activeClip?.camera != null) {
                             keyframeGroup = "Camera"
                             keyframeChannel = cameraChannel
@@ -2086,6 +2171,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 onClick = { showAddTrack = false; mediaPicker = "video" })
                             DropdownMenuItem(text = { Text("Camera") }, leadingIcon = { Icon(Icons.Default.Videocam, null) },
                                 enabled = activeClip != null, onClick = { showAddTrack = false; activeTool = "Camera" })
+                            DropdownMenuItem(text = { Text("Shape") }, leadingIcon = { Icon(Icons.Default.Category, null) },
+                                enabled = activeClip != null && endMs > startMs, onClick = {
+                                    showAddTrack = false
+                                    player.pause()
+                                    activeTool = "Shapes"
+                                    showShapePicker = true
+                                })
                             DropdownMenuItem(text = { Text("Drawing") }, leadingIcon = { Icon(Icons.Default.Draw, null) },
                                 enabled = activeClip != null, onClick = { showAddTrack = false; player.pause(); activeTool = "Draw" })
                             DropdownMenuItem(text = { Text("Null layer") }, leadingIcon = { Icon(Icons.Default.Layers, null) },
@@ -2194,6 +2286,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             if (activeClip != null) TextButton(onClick = { beginTextEdit() }) { Text("+ Add text") }
                         }
                     }
+                    if (availableShapes.isNotEmpty()) Row(verticalAlignment = Alignment.Top) {
+                        Text("SHAPE", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.width(48.dp).padding(top = 8.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            availableShapes.sortedBy { it.startMs }.forEach { shape ->
+                                TimedLayerStrip(shape.kind.label, shape.startMs, shape.endMs, startMs, endMs,
+                                    shape.id == selectedShape?.id, Color(0xFF3D5878), Color(0xFF243C56), Color(0xFFD5E8FF)) {
+                                    selectShape(shape)
+                                }
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("LAYER", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp), maxLines = 1)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
@@ -2250,7 +2354,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val clipScopeTools = setOf("Filters", "Effects", "Adjust", "Transform", "Advanced transform", "Chroma Key", "Background Remover", "Mask")
-        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw")
+        val focusedTools = clipScopeTools - "Transform" + setOf("Null", "Null group", "Keyframes", "Transitions", "Camera", "Draw", "Shapes")
         val controls: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth()
@@ -2299,6 +2403,53 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 updateEditorClip { it.copy(camera = null, curves = it.curves.filterKeys { key -> !key.camera }) }
                                 trackingMessage = null
                             }) { Text("Remove camera") }
+                        }
+                    }
+                    "Shapes" -> {
+                        if (selectedShape == null) Text("Add a shape at the playhead.")
+                        else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(selectedShape.kind.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                FilterChip(!selectedShape.filled, { rememberEdit(); updateShape(selectedShape.id) { it.copy(filled = !it.filled) } },
+                                    enabled = !selectedShape.kind.open, label = { Text("Outline") })
+                            }
+                            Row {
+                                listOf("White" to 0xFFFFFFFF, "Cyan" to 0xFF35D8E6, "Yellow" to 0xFFFFD55C,
+                                    "Pink" to 0xFFFF659A, "Black" to 0xFF151820).forEach { (label, color) ->
+                                    IconButton(onClick = {
+                                        if (selectedShape.color != color.toInt()) {
+                                            rememberEdit()
+                                            updateShape(selectedShape.id) { it.copy(color = color.toInt()) }
+                                        }
+                                    }) {
+                                        Icon(if (selectedShape.color == color.toInt()) Icons.Default.CheckCircle else Icons.Default.Circle,
+                                            label, tint = Color(color))
+                                    }
+                                }
+                            }
+                            ControlTiles(EditChannel.entries.filter { it.shape }.map { channel ->
+                                val icon = when (channel) {
+                                    EditChannel.ShapeX -> Icons.Default.SwapHoriz
+                                    EditChannel.ShapeY -> Icons.Default.SwapVert
+                                    EditChannel.ShapeSize -> Icons.Default.AspectRatio
+                                    EditChannel.ShapeRotation -> Icons.Default.RotateRight
+                                    else -> Icons.Default.Opacity
+                                }
+                                ControlTile(channel.label, icon, selected = shapeChannel == channel) { shapeChannel = channel }
+                            }, compact = true)
+                            AnimatedValue(shapeChannel)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(enabled = positionMs in startMs until minOf(endMs, selectedShape.endMs) &&
+                                    positionMs != selectedShape.startMs,
+                                    onClick = { rememberEdit(); updateShape(selectedShape.id) { it.copy(startMs = positionMs) } }) {
+                                    Text("Start here")
+                                }
+                                TextButton(enabled = positionMs > maxOf(startMs, selectedShape.startMs) &&
+                                    positionMs <= endMs && positionMs != selectedShape.endMs,
+                                    onClick = { rememberEdit(); updateShape(selectedShape.id) { it.copy(endMs = positionMs) } }) {
+                                    Text("End here")
+                                }
+                            }
                         }
                     }
                     "Draw" -> {

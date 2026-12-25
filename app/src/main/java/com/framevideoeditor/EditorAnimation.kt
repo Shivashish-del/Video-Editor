@@ -96,7 +96,12 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     CameraX("Pan X", -1f..1f, 0f),
     CameraY("Pan Y", -1f..1f, 0f),
     CameraZoom("Zoom", .5f..4f, 1f),
-    CameraRoll("Roll", -180f..180f, 0f);
+    CameraRoll("Roll", -180f..180f, 0f),
+    ShapeX("Position X", -1f..1f, 0f),
+    ShapeY("Position Y", -1f..1f, 0f),
+    ShapeSize("Size", .08f..1.4f, .38f),
+    ShapeRotation("Rotation", -180f..180f, 0f),
+    ShapeOpacity("Opacity", 0f..1f, 1f);
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
     val stepped: Boolean get() = this == Filter || this == Mirror
@@ -107,6 +112,7 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
+    val shape: Boolean get() = this in ShapeX..ShapeOpacity
     val camera: Boolean get() = this in CameraX..CameraRoll
     val mask: Boolean get() = this in MaskX..MaskFeather
 }

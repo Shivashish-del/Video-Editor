@@ -114,17 +114,28 @@ internal fun PreviewTextLayer(
 
 @Composable
 internal fun TextTimelineStrip(layer: TimedTextLayer, startMs: Long, endMs: Long, selected: Boolean, onSelect: () -> Unit) {
+    TimedLayerStrip(layer.text, layer.startMs, layer.endMs, startMs, endMs, selected,
+        Color(0xFF705331), Color(0xFF473621), Color(0xFFFFD7A0), onSelect)
+}
+
+@Composable
+internal fun TimedLayerStrip(
+    label: String, layerStartMs: Long, layerEndMs: Long, clipStartMs: Long, clipEndMs: Long,
+    selected: Boolean, activeColor: Color, inactiveColor: Color, labelColor: Color,
+    onSelect: () -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
-        val span = endMs - startMs
-        if (span <= 0) return@BoxWithConstraints
-        val visible = layer.within(startMs, endMs) ?: return@BoxWithConstraints
-        val left = maxWidth * ((visible.startMs - startMs).toFloat() / span)
-        val width = (maxWidth * ((visible.endMs - visible.startMs).toFloat() / span)).coerceAtLeast(70.dp).coerceAtMost(maxWidth)
+        val span = clipEndMs - clipStartMs
+        val start = maxOf(clipStartMs, layerStartMs)
+        val end = minOf(clipEndMs, layerEndMs)
+        if (span <= 0 || end <= start) return@BoxWithConstraints
+        val left = maxWidth * ((start - clipStartMs).toFloat() / span)
+        val width = (maxWidth * ((end - start).toFloat() / span)).coerceAtLeast(70.dp).coerceAtMost(maxWidth)
         Surface(onClick = onSelect, modifier = Modifier.offset(x = left.coerceAtMost(maxWidth - width)).width(width).fillMaxHeight(),
-            color = if (selected) Color(0xFF705331) else Color(0xFF473621), contentColor = Color(0xFFFFD7A0),
+            color = if (selected) activeColor else inactiveColor, contentColor = labelColor,
             shape = RoundedCornerShape(6.dp)) {
             Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                Text(layer.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
