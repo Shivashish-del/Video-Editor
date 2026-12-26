@@ -53,6 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -74,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
@@ -602,24 +606,38 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
 
-    val baseline = remember { mutableStateOf<EditorSnapshot?>(null) }
-    LaunchedEffect(project.id) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var lastSavedDraft by remember(project.id) { mutableStateOf<EditorSnapshot?>(null) }
+    fun flushDraft() {
+        val saved = lastSavedDraft ?: return
+        val snapshot = currentSnapshot()
+        if (snapshot != saved) {
+            store.saveEdit(project.id, snapshot, snapshot.toJson().toString())
+            lastSavedDraft = snapshot
+        }
+    }
+    LaunchedEffect(project.id, store) {
         store.readEdit(project.id)?.let(::restoreSnapshot)
-        baseline.value = currentSnapshot()
-        snapshotFlow { currentSnapshot() }.collect { snapshot ->
-            if (snapshot != baseline.value) {
-                store.saveEdit(project.id, snapshot)
-                baseline.value = snapshot
+        lastSavedDraft = currentSnapshot()
+        snapshotFlow { currentSnapshot() }.collectLatest { snapshot ->
+            if (snapshot == lastSavedDraft) return@collectLatest
+            delay(600)
+            val encoded = withContext(Dispatchers.Default) { snapshot.toJson().toString() }
+            // A lifecycle flush or a newer edit can happen during encoding.
+            if (snapshot == currentSnapshot() && snapshot != lastSavedDraft) {
+                store.saveEdit(project.id, snapshot, encoded)
+                lastSavedDraft = snapshot
             }
         }
     }
-    DisposableEffect(project.id) {
+    DisposableEffect(project.id, store, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) flushDraft()
+        }
+        lifecycle.addObserver(observer)
         onDispose {
-            val lastSaved = baseline.value
-            if (lastSaved != null) {
-                val snapshot = currentSnapshot()
-                if (snapshot != lastSaved) store.saveEdit(project.id, snapshot)
-            }
+            lifecycle.removeObserver(observer)
+            flushDraft()
         }
     }
 

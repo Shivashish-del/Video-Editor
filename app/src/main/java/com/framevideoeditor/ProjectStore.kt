@@ -39,10 +39,9 @@ class ProjectStore(context: Context) {
             runCatching { JSONObject(encoded).editorSnapshot() }.getOrNull()
         }
 
-    internal fun saveEdit(id: String, snapshot: EditorSnapshot) {
+    internal fun saveEdit(id: String, snapshot: EditorSnapshot, encoded: String) {
         val projects = list()
         val project = projects.firstOrNull { it.id == id } ?: return
-        val encoded = snapshot.toJson().toString()
         if (prefs.getString("edit:$id", null) == encoded) return
         val updated = project.copy(updatedAt = System.currentTimeMillis(), durationMs = snapshot.clips.sumOf { it.length() })
         prefs.edit().putString("items", encode(projects.map { if (it.id == id) updated else it }))
