@@ -3,7 +3,7 @@ name: Android APK
 
 on:
   push:
-    branches: [ main, frame-ui-preview ]
+    branches: [ main, frame-ui-preview, fix/reward-unavailable ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
