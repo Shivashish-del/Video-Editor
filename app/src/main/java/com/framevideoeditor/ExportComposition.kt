@@ -7,11 +7,13 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -74,10 +76,10 @@ internal suspend fun prepareExport(
         val clip = projectClips[index]
         val clock = clip.timeMap()
         val speedProvider = clock.speedProvider()
-        val builder = EditedMediaItem.Builder(media)
-            .setRemoveAudio(removeOriginalAudio)
-            .setSpeed(speedProvider)
+        val builder = EditedMediaItem.Builder(media).setRemoveAudio(removeOriginalAudio)
         val effects = mutableListOf<androidx.media3.common.Effect>()
+        val changesSpeed = clip.speed != 1f || clip.speedPoints.any { it.speed != 1f }
+        if (changesSpeed) effects.add(SpeedChangeEffect(speedProvider))
         val exportCurves = clip.curves
         fun sourceMs(timeUs: Long) = clip.startMs + clock.sourceAt(timeUs) / 1_000L
         fun rigAtSource(timeMs: Long, linked: Boolean) =
@@ -118,7 +120,6 @@ internal suspend fun prepareExport(
                 finishAt = { timeUs -> baseLook.temporalFinish(exportCurves, sourceMs(timeUs)) }
             })
         }
-        if (!hasOverlays) fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
         val windows = projectClips.transitionWindows(index) { offset -> offset * 1_000L }
         if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows, clock::sourceAt).effects)
         val outputAspect = canvasRatio.aspect ?: sourceAspect
@@ -246,11 +247,12 @@ internal suspend fun prepareExport(
         }
         clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
         if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
-        val audio = if (removeOriginalAudio) emptyList() else listOf(
-            AudioAutomation(clock.durationUs) { timeMs ->
+        val audio = if (removeOriginalAudio) emptyList() else buildList<androidx.media3.common.audio.AudioProcessor> {
+            if (changesSpeed) add(SpeedChangingAudioProcessor(speedProvider))
+            add(AudioAutomation(clock.durationUs) { timeMs ->
                 exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume)
-            }
-        )
+            })
+        }
         builder.setEffects(Effects(audio, effects)).build()
     }
     val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
@@ -269,9 +271,7 @@ internal suspend fun prepareExport(
     }
     return Composition.Builder(sequences).apply {
         setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-        if (mixedCanvasAspect != null) {
-            setVideoCompositorSettings(overlayCompositor(exportOverlays))
-            fps?.let { setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())))) }
-        }
+        if (mixedCanvasAspect != null) setVideoCompositorSettings(overlayCompositor(exportOverlays))
+        fps?.let { setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())))) }
     }.build()
 }
