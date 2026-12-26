@@ -1589,19 +1589,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             onDismissRequest = { rewardPrompt = null },
             title = { Text(if (prompt.placement == RewardPlacement.Export) "Export video" else "Unlock ${prompt.placement.label}") },
             text = { Text(if (prompt.placement == RewardPlacement.Export)
-                "Watch one rewarded ad for this export."
-                else "Watch one rewarded ad to unlock all ${prompt.placement.label.lowercase()} tools for this project.") },
+                "Watch one rewarded ad for this export. If no ad is available, you can still export."
+                else "Watch one rewarded ad to unlock all ${prompt.placement.label.lowercase()} tools for this project. If no ad is available, you can still use them this session.") },
             confirmButton = {
                 TextButton(onClick = {
                     rewardPrompt = null
                     player.pause()
                     rewardedAds.watch(prompt.placement) { result ->
                         when (result) {
-                            RewardResult.Earned -> {
-                                if (rewards.unlockIfEarned(prompt.placement, result)) prompt.proceed()
+                            RewardResult.Earned, RewardResult.Unavailable -> {
+                                if (rewards.proceedAfterResult(prompt.placement, result)) prompt.proceed()
                             }
                             RewardResult.Closed -> rewardError = "Finish the rewarded ad to continue."
-                            RewardResult.Unavailable -> rewardError = "The rewarded ad isn’t available right now. Try again when you’re connected."
                         }
                     }
                 }) { Text(if (prompt.placement == RewardPlacement.Export) "Watch Ad and Export" else "Watch Ad and Unlock") }
