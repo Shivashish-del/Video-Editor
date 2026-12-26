@@ -31,13 +31,23 @@ internal class ProjectRewards(
     private val unlock: (RewardPlacement) -> Unit
 ) {
     private var exportReward = false
+    // No-fill access is session-only; only real rewards are persisted.
+    private val unavailableAccess = mutableSetOf<RewardPlacement>()
 
     fun needsReward(placement: RewardPlacement): Boolean =
-        if (placement.lasting) !isUnlocked(placement) else !exportReward
+        if (placement.lasting) !isUnlocked(placement) && placement !in unavailableAccess else !exportReward
 
     fun unlockIfEarned(placement: RewardPlacement, result: RewardResult): Boolean {
         if (result != RewardResult.Earned) return false
         if (placement.lasting) unlock(placement) else exportReward = true
+        return true
+    }
+
+    /** Allow a requested action when the SDK cannot deliver an ad, without claiming a reward. */
+    fun proceedAfterResult(placement: RewardPlacement, result: RewardResult): Boolean {
+        if (result == RewardResult.Closed) return false
+        if (result == RewardResult.Earned) return unlockIfEarned(placement, result)
+        if (placement.lasting) unavailableAccess.add(placement) else exportReward = true
         return true
     }
 
