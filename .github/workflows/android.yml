@@ -12,6 +12,10 @@ on:
         description: Run the export and waveform smoke test on Android
         type: boolean
         default: false
+      admob_probe:
+        description: Check delivery of each official AdMob rewarded demo placement
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -88,5 +92,5 @@ jobs:
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w com.framevideoeditor.test/com.framevideoeditor.ReleaseSmokeRunner | tee smoke.log
+            adb shell am instrument -w -e admob_probe ${{ inputs.admob_probe }} com.framevideoeditor.test/com.framevideoeditor.ReleaseSmokeRunner | tee smoke.log
             grep -q LIGHTCUT_RELEASE_SMOKE_PASS smoke.log

@@ -1,5 +1,7 @@
 package com.framevideoeditor
 
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -27,6 +29,9 @@ internal class RewardedAds(private val activity: ComponentActivity) {
     private val consentWaiters = mutableListOf<(Boolean) -> Unit>()
     private var request: RewardCallback? = null
     private var closed = false
+    private var sdkInitialized = false
+    private val main = Handler(Looper.getMainLooper())
+    private var timeout: Runnable? = null
     var busy by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
@@ -80,6 +85,7 @@ internal class RewardedAds(private val activity: ComponentActivity) {
             if (closed || request !== attempt) return
             val result = attempt.finish(unavailable) ?: return
             request = null
+            clearTimeout()
             busy = false
             loading = false
             onResult(result)
@@ -98,11 +104,12 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                     finish(unavailable = true)
                     return@loadAndShowConsentFormIfRequired
                 }
-                MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
-                    .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
-                MobileAds.initialize(activity.applicationContext) {
-                    activity.runOnUiThread {
-                        if (closed || request !== attempt) return@runOnUiThread
+                val deadline = Runnable { finish(unavailable = true) }
+                timeout = deadline
+                main.postDelayed(deadline, 30_000L)
+                fun load() {
+                    if (closed || request !== attempt) return
+                    try {
                         val extras = android.os.Bundle().apply { putString("npa", "1") }
                         val adRequest = AdRequest.Builder().addNetworkExtrasBundle(AdMobAdapter::class.java, extras).build()
                         RewardedAd.load(activity, adUnit(placement), adRequest, object : RewardedAdLoadCallback() {
@@ -114,15 +121,37 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                                     finish(unavailable = true)
                                     return
                                 }
+                                clearTimeout()
                                 loading = false
                                 ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                                     override fun onAdDismissedFullScreenContent() = finish()
                                     override fun onAdFailedToShowFullScreenContent(error: AdError) = finish(unavailable = true)
                                 }
-                                ad.show(activity) { if (request === attempt) attempt.earned() }
+                                try {
+                                    ad.show(activity) { if (request === attempt) attempt.earned() }
+                                } catch (_: RuntimeException) {
+                                    finish(unavailable = true)
+                                }
                             }
                         })
+                    } catch (_: RuntimeException) {
+                        finish(unavailable = true)
                     }
+                }
+                try {
+                    if (sdkInitialized) load()
+                    else {
+                        MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
+                            .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
+                        MobileAds.initialize(activity.applicationContext) {
+                            activity.runOnUiThread {
+                                sdkInitialized = true
+                                load()
+                            }
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    finish(unavailable = true)
                 }
             }
         }
@@ -134,8 +163,14 @@ internal class RewardedAds(private val activity: ComponentActivity) {
         RewardPlacement.Adjust -> R.string.admob_rewarded_adjust
     })
 
+    private fun clearTimeout() {
+        timeout?.let(main::removeCallbacks)
+        timeout = null
+    }
+
     fun cancelLoading() {
         if (!loading) return
+        clearTimeout()
         request = null
         loading = false
         busy = false
@@ -143,6 +178,7 @@ internal class RewardedAds(private val activity: ComponentActivity) {
 
     fun close() {
         closed = true
+        clearTimeout()
         request = null
         consentWaiters.clear()
         busy = false

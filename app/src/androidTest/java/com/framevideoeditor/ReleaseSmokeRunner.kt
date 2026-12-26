@@ -2,6 +2,7 @@ package com.framevideoeditor
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Intent
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -13,6 +14,12 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.ump.UserMessagingPlatform
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -23,15 +30,19 @@ import org.json.JSONObject
 /** Device smoke test for the real decoder, saved project format and export composition. */
 @UnstableApi
 class ReleaseSmokeRunner : Instrumentation() {
+    private var probeAds = false
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        probeAds = arguments?.getString("admob_probe") == "true"
         start()
     }
 
     override fun onStart() {
         try {
-            smoke()
             rewardedPlacements()
+            smoke()
+            if (probeAds) liveDemoAdLoads()
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\nLIGHTCUT_RELEASE_SMOKE_PASS\n") })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply {
@@ -76,6 +87,45 @@ class ReleaseSmokeRunner : Instrumentation() {
         } finally {
             store.delete(first.id)
             store.delete(second.id)
+        }
+    }
+
+    private fun liveDemoAdLoads() {
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            val consent = UserMessagingPlatform.getConsentInformation(activity)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
+            while (!consent.canRequestAds() && android.os.SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(250)
+            }
+            check(consent.canRequestAds()) { "AdMob live probe requires valid consent or a region without a consent prompt" }
+            val initialized = CountDownLatch(1)
+            runOnMainSync { MobileAds.initialize(activity.applicationContext) { initialized.countDown() } }
+            check(initialized.await(30, TimeUnit.SECONDS)) { "AdMob initialization timed out" }
+            val units = listOf(
+                "Effects" to R.string.admob_rewarded_effects,
+                "Export" to R.string.admob_rewarded_export,
+                "Adjust" to R.string.admob_rewarded_adjust
+            )
+            for ((placement, resource) in units) {
+                val loaded = CountDownLatch(1)
+                var error: String? = null
+                runOnMainSync {
+                    RewardedAd.load(activity, activity.getString(resource), AdRequest.Builder().build(),
+                        object : RewardedAdLoadCallback() {
+                            override fun onAdLoaded(ad: RewardedAd) = loaded.countDown()
+                            override fun onAdFailedToLoad(problem: LoadAdError) {
+                                error = "${problem.code}: ${problem.message}"
+                                loaded.countDown()
+                            }
+                        })
+                }
+                check(loaded.await(30, TimeUnit.SECONDS)) { "AdMob demo load timed out for $placement" }
+                check(error == null) { "AdMob demo load failed for $placement: $error" }
+                println("LIGHTCUT_ADMOB_LOADED $placement")
+            }
+        } finally {
+            runOnMainSync { activity.finish() }
         }
     }
 
