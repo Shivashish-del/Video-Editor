@@ -1,8 +1,9 @@
 package com.framevideoeditor
 
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,8 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 internal val LocalRewardedAds = compositionLocalOf<RewardedAds> { error("Ad controller unavailable") }
 
@@ -30,8 +33,9 @@ internal class RewardedAds(private val activity: ComponentActivity) {
     private var request: RewardCallback? = null
     private var closed = false
     private var sdkInitialized = false
-    private val main = Handler(Looper.getMainLooper())
-    private var timeout: Runnable? = null
+    private var privacyFormOpen = false
+    private val sdkWaiters = mutableListOf<(Boolean) -> Unit>()
+    private val preloads = RewardedPreloads<RewardedAd>(SystemClock::elapsedRealtime)
     var busy by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
@@ -48,8 +52,12 @@ internal class RewardedAds(private val activity: ComponentActivity) {
         consentWaiters += afterUpdate
         if (updatingConsent) return
         updatingConsent = true
-        consent.requestConsentInfoUpdate(activity, ConsentRequestParameters.Builder().build(),
-            { finishConsentUpdate(true) }, { finishConsentUpdate(false) })
+        try {
+            consent.requestConsentInfoUpdate(activity, ConsentRequestParameters.Builder().build(),
+                { finishConsentUpdate(true) }, { finishConsentUpdate(false) })
+        } catch (_: RuntimeException) {
+            finishConsentUpdate(false)
+        }
     }
 
     private fun finishConsentUpdate(succeeded: Boolean) {
@@ -67,16 +75,28 @@ internal class RewardedAds(private val activity: ComponentActivity) {
     }
 
     fun showPrivacyOptions(onError: () -> Unit) {
-        if (closed || busy || !needsPrivacyOptions) return
-        UserMessagingPlatform.showPrivacyOptionsForm(activity) { error ->
-            if (closed) return@showPrivacyOptionsForm
-            updatePrivacyOptions()
-            if (error != null) onError()
+        if (closed || busy || privacyFormOpen || !needsPrivacyOptions) return
+        privacyFormOpen = true
+        preloads.clear()
+        try {
+            UserMessagingPlatform.showPrivacyOptionsForm(activity) { error ->
+                if (closed) return@showPrivacyOptionsForm
+                privacyFormOpen = false
+                updatePrivacyOptions()
+                if (error != null) onError()
+            }
+        } catch (_: RuntimeException) {
+            privacyFormOpen = false
+            onError()
         }
     }
 
     fun watch(placement: RewardPlacement, onResult: (RewardResult) -> Unit) {
         if (closed || busy) return
+        if (privacyFormOpen) {
+            onResult(RewardResult.Unavailable)
+            return
+        }
         val attempt = RewardCallback()
         request = attempt
         busy = true
@@ -85,7 +105,6 @@ internal class RewardedAds(private val activity: ComponentActivity) {
             if (closed || request !== attempt) return
             val result = attempt.finish(unavailable) ?: return
             request = null
-            clearTimeout()
             busy = false
             loading = false
             onResult(result)
@@ -97,6 +116,7 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                 finish(unavailable = true)
                 return@refreshConsent
             }
+            if (consent.consentStatus == ConsentInformation.ConsentStatus.REQUIRED) preloads.clear()
             UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
                 if (closed || request !== attempt) return@loadAndShowConsentFormIfRequired
                 updatePrivacyOptions()
@@ -104,57 +124,90 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                     finish(unavailable = true)
                     return@loadAndShowConsentFormIfRequired
                 }
-                val deadline = Runnable { finish(unavailable = true) }
-                timeout = deadline
-                main.postDelayed(deadline, 30_000L)
-                fun load() {
-                    if (closed || request !== attempt) return
+                preloads.warm(placement, { loadAd(placement, it) }) ready@{ ready ->
+                    if (closed || request !== attempt) return@ready
+                    if (!ready || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        finish(unavailable = true)
+                        return@ready
+                    }
+                    val ad = preloads.take(placement)
+                    if (ad == null) {
+                        finish(unavailable = true)
+                        return@ready
+                    }
+                    loading = false
+                    ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                        override fun onAdDismissedFullScreenContent() = finish()
+                        override fun onAdFailedToShowFullScreenContent(error: AdError) = finish(unavailable = true)
+                    }
                     try {
-                        val extras = android.os.Bundle().apply { putString("npa", "1") }
-                        val adRequest = AdRequest.Builder().addNetworkExtrasBundle(AdMobAdapter::class.java, extras).build()
-                        RewardedAd.load(activity, adUnit(placement), adRequest, object : RewardedAdLoadCallback() {
-                            override fun onAdFailedToLoad(error: LoadAdError) = finish(unavailable = true)
-
-                            override fun onAdLoaded(ad: RewardedAd) {
-                                if (closed || request !== attempt) return
-                                if (!activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                                    finish(unavailable = true)
-                                    return
-                                }
-                                clearTimeout()
-                                loading = false
-                                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                                    override fun onAdDismissedFullScreenContent() = finish()
-                                    override fun onAdFailedToShowFullScreenContent(error: AdError) = finish(unavailable = true)
-                                }
-                                try {
-                                    ad.show(activity) { if (request === attempt) attempt.earned() }
-                                } catch (_: RuntimeException) {
-                                    finish(unavailable = true)
-                                }
-                            }
-                        })
+                        ad.show(activity) { if (request === attempt) attempt.earned() }
                     } catch (_: RuntimeException) {
                         finish(unavailable = true)
                     }
                 }
-                try {
-                    if (sdkInitialized) load()
-                    else {
-                        MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
-                            .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
-                        MobileAds.initialize(activity.applicationContext) {
-                            activity.runOnUiThread {
-                                sdkInitialized = true
-                                load()
-                            }
-                        }
-                    }
-                } catch (_: RuntimeException) {
-                    finish(unavailable = true)
-                }
             }
         }
+    }
+
+    // Invoked while the user reads the confirmation. It never displays an ad or a consent form.
+    fun preload(placement: RewardPlacement, ready: (Boolean) -> Unit = {}) {
+        refreshConsent {
+            if (closed || privacyFormOpen || !consent.canRequestAds() ||
+                consent.consentStatus == ConsentInformation.ConsentStatus.REQUIRED
+            ) {
+                ready(false)
+            } else {
+                preloads.warm(placement, { loadAd(placement, it) }, ready)
+            }
+        }
+    }
+
+    private fun loadAd(placement: RewardPlacement, onLoaded: (RewardedAd?) -> Unit) {
+        initializeSdk { initialized ->
+            if (closed || privacyFormOpen || !initialized || !consent.canRequestAds()) {
+                onLoaded(null)
+                return@initializeSdk
+            }
+            try {
+                val extras = android.os.Bundle().apply { putString("npa", "1") }
+                val adRequest = AdRequest.Builder().addNetworkExtrasBundle(AdMobAdapter::class.java, extras).build()
+                RewardedAd.load(activity.applicationContext, adUnit(placement), adRequest, object : RewardedAdLoadCallback() {
+                    override fun onAdFailedToLoad(error: LoadAdError) = onLoaded(null)
+                    override fun onAdLoaded(ad: RewardedAd) = onLoaded(ad)
+                })
+            } catch (_: RuntimeException) {
+                onLoaded(null)
+            }
+        }
+    }
+
+    private fun initializeSdk(ready: (Boolean) -> Unit) {
+        if (sdkInitialized) {
+            ready(true)
+            return
+        }
+        sdkWaiters += ready
+        if (sdkWaiters.size > 1) return
+        activity.lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
+                    .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
+                MobileAds.initialize(activity.applicationContext) {
+                    activity.runOnUiThread { finishInitialization(true) }
+                }
+            } catch (_: RuntimeException) {
+                activity.runOnUiThread { finishInitialization(false) }
+            }
+        }
+    }
+
+    private fun finishInitialization(success: Boolean) {
+        if (closed) return
+        sdkInitialized = success
+        val callbacks = sdkWaiters.toList()
+        sdkWaiters.clear()
+        callbacks.forEach { it(success) }
     }
 
     private fun adUnit(placement: RewardPlacement): String = activity.getString(when (placement) {
@@ -163,14 +216,8 @@ internal class RewardedAds(private val activity: ComponentActivity) {
         RewardPlacement.Adjust -> R.string.admob_rewarded_adjust
     })
 
-    private fun clearTimeout() {
-        timeout?.let(main::removeCallbacks)
-        timeout = null
-    }
-
     fun cancelLoading() {
         if (!loading) return
-        clearTimeout()
         request = null
         loading = false
         busy = false
@@ -178,9 +225,10 @@ internal class RewardedAds(private val activity: ComponentActivity) {
 
     fun close() {
         closed = true
-        clearTimeout()
         request = null
         consentWaiters.clear()
+        sdkWaiters.clear()
+        preloads.clear()
         busy = false
         loading = false
     }

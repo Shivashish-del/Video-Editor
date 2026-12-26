@@ -212,7 +212,8 @@ private fun TimelineClipCard(
     }
 }
 class MainActivity : ComponentActivity() {
-    private lateinit var rewardedAds: RewardedAds
+    internal lateinit var rewardedAds: RewardedAds
+        private set
 
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -246,8 +247,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var rewardError by remember { mutableStateOf<String?>(null) }
     fun requestReward(placement: RewardPlacement, proceed: () -> Unit) {
         if (rewardedAds.busy || rewardPrompt != null) return
-        if (rewards.needsReward(placement)) rewardPrompt = PendingReward(placement, proceed)
-        else proceed()
+        if (rewards.needsReward(placement)) {
+            rewardPrompt = PendingReward(placement, proceed)
+            rewardedAds.preload(placement)
+        } else proceed()
     }
     var clips by remember { mutableStateOf(listOf<Clip>()) }
     var selected by remember { mutableIntStateOf(0) }
@@ -878,20 +881,26 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
+    fun exportClips(settings: EditorSnapshot) = settings.clips.mapIndexed { index, clip ->
+        if (index == settings.selected) clip.copy(startMs = settings.startMs,
+            endMs = settings.endMs.takeIf { it > 0L } ?: durationMs)
+        else clip
+    }
+
+    fun exportReadiness(projectClips: List<Clip>): String? = when {
+        android.os.Build.VERSION.SDK_INT < 29 -> "Saving to the gallery requires Android 10 or later."
+        projectClips.isEmpty() -> "Add a clip before exporting."
+        projectClips.any { it.length() <= 0L } ->
+            "A clip duration is unavailable. Check that the source is accessible before exporting."
+        else -> null
+    }
+
     fun exportProject(bitrate: Int, fps: Int?, codec: String) {
-        if (clips.isEmpty() || exporting) return
-        if (android.os.Build.VERSION.SDK_INT < 29) {
-            exportError = "Saving to the gallery requires Android 10 or later."
-            return
-        }
+        if (exporting) return
         val settings = currentSnapshot()
-        val projectClips = settings.clips.mapIndexed { index, clip ->
-            if (index == settings.selected) clip.copy(startMs = settings.startMs,
-                endMs = settings.endMs.takeIf { it > 0L } ?: durationMs)
-            else clip
-        }
-        if (projectClips.any { it.length() <= 0L }) {
-            exportError = "A clip duration is unavailable. Check that the source is accessible before exporting."
+        val projectClips = exportClips(settings)
+        exportReadiness(projectClips)?.let {
+            exportError = it
             return
         }
         player.pause()
@@ -1567,7 +1576,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             rewardRequired = rewards.needsReward(RewardPlacement.Export),
             onDismiss = { if (!rewardedAds.busy) showExport = false },
             onExport = { height, bitrate, fps, codec ->
-                requestReward(RewardPlacement.Export) {
+                val error = exportReadiness(exportClips(currentSnapshot()))
+                if (error != null) exportError = error
+                else requestReward(RewardPlacement.Export) {
                     exportResolution = height
                     exportProject(bitrate, fps, codec)
                 }
@@ -1593,7 +1604,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             RewardResult.Unavailable -> rewardError = "The rewarded ad isn’t available right now. Try again when you’re connected."
                         }
                     }
-                }) { Text("Watch ad") }
+                }) { Text(if (prompt.placement == RewardPlacement.Export) "Watch Ad and Export" else "Watch Ad and Unlock") }
             },
             dismissButton = { TextButton(onClick = { rewardPrompt = null }) { Text("Cancel") } }
         )

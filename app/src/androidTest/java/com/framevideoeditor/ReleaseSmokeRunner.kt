@@ -14,12 +14,6 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.MobileAds
-import com.google.android.gms.ads.rewarded.RewardedAd
-import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
-import com.google.android.ump.UserMessagingPlatform
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -91,37 +85,21 @@ class ReleaseSmokeRunner : Instrumentation() {
     }
 
     private fun liveDemoAdLoads() {
-        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = startActivitySync(
+            Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
         try {
-            val consent = UserMessagingPlatform.getConsentInformation(activity)
-            val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
-            while (!consent.canRequestAds() && android.os.SystemClock.elapsedRealtime() < deadline) {
-                Thread.sleep(250)
-            }
-            check(consent.canRequestAds()) { "AdMob live probe requires valid consent or a region without a consent prompt" }
-            val initialized = CountDownLatch(1)
-            runOnMainSync { MobileAds.initialize(activity.applicationContext) { initialized.countDown() } }
-            check(initialized.await(30, TimeUnit.SECONDS)) { "AdMob initialization timed out" }
-            val units = listOf(
-                "Effects" to R.string.admob_rewarded_effects,
-                "Export" to R.string.admob_rewarded_export,
-                "Adjust" to R.string.admob_rewarded_adjust
-            )
-            for ((placement, resource) in units) {
-                val loaded = CountDownLatch(1)
-                var error: String? = null
+            for (placement in RewardPlacement.entries) {
+                val finished = CountDownLatch(1)
+                var success = false
                 runOnMainSync {
-                    RewardedAd.load(activity, activity.getString(resource), AdRequest.Builder().build(),
-                        object : RewardedAdLoadCallback() {
-                            override fun onAdLoaded(ad: RewardedAd) = loaded.countDown()
-                            override fun onAdFailedToLoad(problem: LoadAdError) {
-                                error = "${problem.code}: ${problem.message}"
-                                loaded.countDown()
-                            }
-                        })
+                    activity.rewardedAds.preload(placement) {
+                        success = it
+                        finished.countDown()
+                    }
                 }
-                check(loaded.await(30, TimeUnit.SECONDS)) { "AdMob demo load timed out for $placement" }
-                check(error == null) { "AdMob demo load failed for $placement: $error" }
+                check(finished.await(45, TimeUnit.SECONDS)) { "AdMob demo load timed out for $placement" }
+                check(success) { "AdMob demo preload unavailable for $placement" }
                 println("LIGHTCUT_ADMOB_LOADED $placement")
             }
         } finally {

@@ -51,11 +51,56 @@ jobs:
       - name: Test and build debug APK
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
+      - name: Build release APK with production resources
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe }}
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Verify AdMob IDs in packaged APKs
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt2"
+          root = Path("app")
+          prefix = "admob_"
+          intended = {}
+          for variant in ("debug", "release"):
+              strings = ET.parse(root / f"src/{variant}/res/values/admob.xml").getroot()
+              intended[variant] = {node.attrib["name"]: node.text for node in strings}
+              assert len(intended[variant]) == 4
+          assert set(intended["debug"].values()).isdisjoint(intended["release"].values())
+          assert len(set(intended["release"].values())) == 4
+          for variant, other in (("debug", "release"), ("release", "debug")):
+              apks = list((root / f"build/outputs/apk/{variant}").glob("*.apk"))
+              if not apks:
+                  assert variant == "release"
+                  continue
+              assert len(apks) == 1
+              resources = subprocess.check_output([aapt, "dump", "resources", apks[0]], text=True)
+              packaged = dict(re.findall(r'resource \S+ string/(admob_\w+)\n\s+\(\) "([^"]+)"', resources))
+              assert {key: packaged.get(key) for key in intended[variant]} == intended[variant], variant
+              assert all(value not in resources for value in intended[other].values()), variant
+              print(f"{variant}: verified all four AdMob IDs")
+          PY
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Frame-Video-Editor-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unsigned release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Light-Cut-release-unsigned
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
 
