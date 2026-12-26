@@ -3,7 +3,7 @@ name: Android APK
 
 on:
   push:
-    branches: [ main, frame-ui-preview, fix/reward-unavailable ]
+    branches: [ main, frame-ui-preview, fix/reward-unavailable, release/pulsesplice ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -52,7 +52,7 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
       - name: Build release APK with production resources
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/reward-unavailable') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/reward-unavailable' || github.ref == 'refs/heads/release/pulsesplice')) }}
         run: gradle --no-daemon :app:assembleRelease
 
       - name: Verify AdMob IDs in packaged APKs
@@ -89,16 +89,16 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Frame-Video-Editor-debug
+          name: PulseSplice-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload unsigned release APK
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/reward-unavailable') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/reward-unavailable' || github.ref == 'refs/heads/release/pulsesplice')) }}
         uses: actions/upload-artifact@v4
         with:
-          name: Light-Cut-release-unsigned
+          name: PulseSplice-release-unsigned
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
