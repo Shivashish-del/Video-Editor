@@ -33,6 +33,32 @@ class RewardGateTest {
         assertEquals(setOf(RewardPlacement.Effects, RewardPlacement.Adjust), saved)
     }
 
+    @Test fun unavailableSectionsAllowUseWithoutPersistingAnEarnedReward() {
+        val saved = mutableSetOf<RewardPlacement>()
+        val gate = ProjectRewards({ it in saved }, { saved.add(it) })
+        assertFalse(gate.proceedAfterResult(RewardPlacement.Effects, RewardResult.Closed))
+        assertTrue(gate.needsReward(RewardPlacement.Effects))
+        assertTrue(gate.proceedAfterResult(RewardPlacement.Effects, RewardResult.Unavailable))
+        assertFalse(gate.needsReward(RewardPlacement.Effects))
+        assertTrue(gate.needsReward(RewardPlacement.Adjust))
+        assertTrue(gate.proceedAfterResult(RewardPlacement.Adjust, RewardResult.Unavailable))
+        assertFalse(gate.needsReward(RewardPlacement.Adjust))
+        assertTrue(saved.isEmpty())
+        val reopened = ProjectRewards({ it in saved }, { saved.add(it) })
+        assertTrue(reopened.needsReward(RewardPlacement.Effects))
+        assertTrue(reopened.needsReward(RewardPlacement.Adjust))
+    }
+
+    @Test fun unavailableExportAllowsRetryButNextExportRequiresAnotherAttempt() {
+        val gate = ProjectRewards({ false }, { error("Export must not permanently unlock a project") })
+        assertFalse(gate.proceedAfterResult(RewardPlacement.Export, RewardResult.Closed))
+        assertTrue(gate.needsReward(RewardPlacement.Export))
+        assertTrue(gate.proceedAfterResult(RewardPlacement.Export, RewardResult.Unavailable))
+        assertFalse(gate.needsReward(RewardPlacement.Export))
+        gate.exportSaved()
+        assertTrue(gate.needsReward(RewardPlacement.Export))
+    }
+
     @Test fun exportRewardSurvivesRetriesButIsConsumedAfterSave() {
         val gate = ProjectRewards({ false }, { error("Export must not permanently unlock a project") })
         assertTrue(gate.needsReward(RewardPlacement.Export))
