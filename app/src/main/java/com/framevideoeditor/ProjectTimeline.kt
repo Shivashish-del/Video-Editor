@@ -1,5 +1,6 @@
 package com.framevideoeditor
 
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,64 +23,105 @@ import kotlin.math.roundToLong
 
 @Composable
 internal fun ProjectTimeline(
-    lengths: List<Long>,
+    clips: List<Clip>,
     selected: Int,
     sourceOffsetMs: Long,
+    zoom: Float,
+    clipAudioMuted: Boolean,
+    music: Uri?,
     onSeek: (Int, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val total = lengths.sum()
-    if (total <= 0 || lengths.any { it <= 0 }) return
-    val boundaries = remember(lengths) { lengths.runningFold(0L, Long::plus) }
-    val playhead = boundaries.getOrElse(selected) { 0 } + sourceOffsetMs
-    var scrub by remember(lengths) { mutableStateOf<Double?>(null) }
+    if (clips.isEmpty() || clips.any { it.length() <= 0L }) return
+    val timing = clips.map { listOf(it.startMs, it.endMs, it.speed, it.speedPoints) }
+    val clocks = remember(timing) { clips.map { it.timeMap() } }
+    val boundaries = remember(clocks) { clocks.runningFold(0L) { time, clock -> time + clock.durationUs } }
+    val total = boundaries.last()
+    val playhead = boundaries.getOrElse(selected) { 0 } + (clocks.getOrNull(selected)?.outputAt(sourceOffsetMs * 1_000L) ?: 0L)
+    var scrub by remember(boundaries) { mutableStateOf<Double?>(null) }
     val position = scrub ?: playhead.toDouble()
     val latestPlayhead by rememberUpdatedState(playhead)
     val seek by rememberUpdatedState(onSeek)
-    val windowMs = maxOf(12_000L, total / 18)
-    val tickMs = if (windowMs <= 12_000L) 2_000L else ((windowMs + 29_999L) / 30_000L) * 5_000L
+    val windowUs = (maxOf(12_000_000L, total / 18) / zoom.toDouble()).roundToLong().coerceAtLeast(1_000_000L)
+    val ticks = listOf(1L, 2L, 5L, 10L, 15L, 30L, 60L, 120L, 300L)
+    val tickUs = (ticks.firstOrNull { it * 6_000_000L >= windowUs } ?: 600L) * 1_000_000L
+    val viewportStart = (position - windowUs / 2).toLong().coerceAtLeast(0)
+    val viewportEnd = (position + windowUs / 2).toLong().coerceAtMost(total)
+    val visible = clips.indices.filter { boundaries[it] < viewportEnd && boundaries[it + 1] > viewportStart }
+    val uris = buildSet {
+        if (!clipAudioMuted) visible.forEach { add(clips[it].uri) }
+        music?.let(::add)
+    }
+    val waveforms = rememberAudioWaveforms(uris)
     val colors = MaterialTheme.colorScheme
     val label = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val textMeasurer = rememberTextMeasurer()
     fun commit(time: Double) {
         val target = time.roundToLong().coerceIn(0L, total)
-        val index = boundaries.indexOfFirst { it > target }.let { if (it < 0) lengths.lastIndex else it - 1 }
-        seek(index, target - boundaries[index])
+        val index = boundaries.indexOfFirst { it > target }.let { if (it < 0) clips.lastIndex else it - 1 }
+        seek(index, clocks[index].sourceAt(target - boundaries[index]) / 1_000L)
     }
 
     Canvas(
-        modifier.fillMaxWidth().height(40.dp)
-            .pointerInput(lengths, windowMs) {
+        modifier.fillMaxWidth().height((if (music == null) 65 else 89).dp)
+            .pointerInput(boundaries, windowUs) {
                 detectTapGestures { tap ->
-                    commit(latestPlayhead + (tap.x / size.width - 0.5) * windowMs)
+                    commit(latestPlayhead + (tap.x / size.width - 0.5) * windowUs)
                 }
             }
-            .pointerInput(lengths, windowMs) {
+            .pointerInput(boundaries, windowUs) {
                 detectHorizontalDragGestures(
                     onDragStart = { scrub = latestPlayhead.toDouble() },
                     onDragCancel = { scrub = null },
                     onDragEnd = { scrub?.let(::commit); scrub = null }
                 ) { change, distance ->
                     change.consume()
-                    scrub = ((scrub ?: latestPlayhead.toDouble()) - distance.toDouble() / size.width * windowMs)
+                    scrub = ((scrub ?: latestPlayhead.toDouble()) - distance.toDouble() / size.width * windowUs)
                         .coerceIn(0.0, total.toDouble())
                 }
             }.semantics {
-                contentDescription = "Timeline playhead"
+                contentDescription = if (music == null) "Timeline and clip audio waveform" else "Timeline, clip audio and music waveforms"
                 progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..total.toFloat())
                 setProgress { commit(it.toDouble()); true }
             }
     ) {
-        fun x(time: Long) = (size.width / 2 + (time - position) * size.width / windowMs).toFloat()
-        val start = (position - windowMs / 2).toLong().coerceAtLeast(0)
-        val end = (position + windowMs / 2).toLong().coerceAtMost(total)
-        val firstTick = (start / tickMs + if (start % tickMs == 0L) 0 else 1) * tickMs
-        for (time in firstTick..end step tickMs) {
-            val offset = x(time)
-            val text = textMeasurer.measure(formatTime(time), label)
+        fun x(time: Long) = (size.width / 2 + (time - position) * size.width / windowUs).toFloat()
+        fun time(x: Float) = (position + (x - size.width / 2) / size.width * windowUs).roundToLong()
+        val firstTick = (viewportStart / tickUs + if (viewportStart % tickUs == 0L) 0 else 1) * tickUs
+        for (tick in firstTick..viewportEnd step tickUs) {
+            val offset = x(tick)
+            val text = textMeasurer.measure(formatTime(tick / 1_000L), label)
             val labelStart = (offset - text.size.width / 2f).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
             drawText(text, topLeft = Offset(labelStart, 4.dp.toPx()))
-            drawLine(colors.outline, Offset(offset, 22.dp.toPx()), Offset(offset, 27.dp.toPx()), 1.dp.toPx())
+            drawLine(colors.outline, Offset(offset, 22.dp.toPx()), Offset(offset, 27.dp.toPx()))
+        }
+        fun drawWave(start: Long, end: Long, center: Float, color: androidx.compose.ui.graphics.Color, peak: (Long, Long) -> Float) {
+            val stride = 3.dp.toPx().coerceAtLeast(1f)
+            var column = x(start).coerceAtLeast(0f)
+            val right = x(end).coerceAtMost(size.width)
+            while (column < right) {
+                val from = time(column).coerceIn(start, end)
+                val to = time(minOf(column + stride, right)).coerceIn(from, end)
+                val height = (peak(from, to) * 9.dp.toPx()).coerceAtLeast(.5.dp.toPx())
+                drawLine(color, Offset(column, center - height), Offset(column, center + height), 1.dp.toPx())
+                column += stride
+            }
+        }
+        val clipY = 49.dp.toPx()
+        if (!clipAudioMuted) visible.forEach { index ->
+            val clip = clips[index]
+            val waveform = waveforms[clip.uri] ?: return@forEach
+            if (waveform.durationUs <= 0L) return@forEach
+            val clipStart = boundaries[index]
+            val sourceStart = clip.startMs * 1_000L
+            val clock = clocks[index]
+            drawWave(clipStart, boundaries[index + 1], clipY, colors.primary.copy(alpha = .78f)) { from, to ->
+                waveform.peak(sourceStart + clock.sourceAt(from - clipStart), sourceStart + clock.sourceAt(to - clipStart))
+            }
+        }
+        music?.let { uri ->
+            val waveform = waveforms[uri] ?: return@let
+            if (waveform.durationUs > 0L) drawWave(0L, total, 73.dp.toPx(), colors.tertiary, waveform::loopPeak)
         }
         drawLine(colors.primary, Offset(size.width / 2, 21.dp.toPx()), Offset(size.width / 2, size.height), 2.dp.toPx())
     }

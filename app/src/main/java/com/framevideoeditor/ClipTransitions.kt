@@ -58,19 +58,19 @@ internal fun ClipTransitionWindows.visualAt(timeUs: Long): TransitionVisual {
 }
 
 @UnstableApi
-internal class TransitionRenderer(initial: ClipTransitionWindows = ClipTransitionWindows(null, null)) {
+internal class TransitionRenderer(initial: ClipTransitionWindows = ClipTransitionWindows(null, null), private val sourceTimeUs: (Long) -> Long = { it }) {
     @Volatile var windows = initial
 
     val effects: List<Effect> = listOf(
         MatrixTransformation { timeUs ->
-            val visual = windows.visualAt(timeUs)
+            val visual = windows.visualAt(sourceTimeUs(timeUs))
             Matrix().apply {
                 setScale(visual.scale, visual.scale)
                 postTranslate(visual.x, visual.y)
             }
         },
         RgbMatrix { timeUs, _ ->
-            val visual = windows.visualAt(timeUs)
+            val visual = windows.visualAt(sourceTimeUs(timeUs))
             val light = visual.brightness
             floatArrayOf(
                 light, 0f, 0f, 0f,

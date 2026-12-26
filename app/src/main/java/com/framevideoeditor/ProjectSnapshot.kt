@@ -324,7 +324,11 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
 private fun EditCurves.toCurveJson() = JSONObject().apply {
     this@toCurveJson.forEach { (channel, points) ->
         put(channel.name, JSONArray().apply {
-            points.forEach { put(JSONObject().put("time", it.timeMs).put("value", it.value.toDouble())) }
+            points.forEach { point ->
+                put(JSONObject().put("time", point.timeMs).put("value", point.value.toDouble()).apply {
+                    if (point.easing != KeyEasing.Linear) put("easing", point.easing.name)
+                })
+            }
         })
     }
 }
@@ -333,7 +337,8 @@ private fun JSONObject.readCurves(): EditCurves = buildMap {
     EditChannel.entries.forEach { channel ->
         val points = objects(channel.name) {
             val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
-            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range))
+            val easing = KeyEasing.entries.firstOrNull { it.name == optString("easing") } ?: KeyEasing.Linear
+            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range), easing)
         }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
         if (points.isNotEmpty()) put(channel, points)
     }

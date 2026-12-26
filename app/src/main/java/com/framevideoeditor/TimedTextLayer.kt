@@ -53,14 +53,14 @@ internal fun newTextLayer(id: String, playhead: Long, clipStart: Long, clipEnd: 
 }
 
 @UnstableApi
-internal fun TimedTextLayer.asOverlay(startUs: Long, endUs: Long, rigAt: (Long) -> LayerRig): TextOverlay {
+internal fun TimedTextLayer.asOverlay(startUs: Long, endUs: Long, sourceMs: (Long) -> Long = { it / 1_000 }, rigAt: (Long) -> LayerRig): TextOverlay {
     fun labelFor(value: String) = SpannableString(value.ifEmpty { " " }).apply {
         setSpan(ForegroundColorSpan(Color.WHITE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     val hidden = labelFor(" ")
     var lastText = text
     var lastLabel = labelFor(text)
-    fun frame(timeUs: Long) = textEffectFrame(timeUs / 1_000, (timeUs - startUs) / 1_000, (endUs - startUs) / 1_000)
+    fun frame(timeUs: Long) = textEffectFrame(sourceMs(timeUs), (timeUs - startUs) / 1_000, (endUs - startUs) / 1_000)
     val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     return object : TextOverlay() {
         override fun getText(presentationTimeUs: Long): SpannableString {

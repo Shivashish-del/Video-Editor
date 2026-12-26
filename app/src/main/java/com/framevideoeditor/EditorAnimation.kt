@@ -273,7 +273,19 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val mask: Boolean get() = this in MaskX..MaskFeather
 }
 
-internal data class EditKeyframe(val timeMs: Long, val value: Float)
+internal enum class KeyEasing(val label: String) {
+    Linear("Linear"), EaseIn("Ease in"), EaseOut("Ease out"), Smooth("Ease in/out"), Hold("Hold");
+
+    fun apply(t: Float): Float = when (this) {
+        Linear -> t
+        EaseIn -> t * t
+        EaseOut -> t * (2f - t)
+        Smooth -> t * t * (3f - 2f * t)
+        Hold -> 0f
+    }
+}
+
+internal data class EditKeyframe(val timeMs: Long, val value: Float, val easing: KeyEasing = KeyEasing.Linear)
 internal typealias EditCurves = Map<EditChannel, List<EditKeyframe>>
 
 internal fun List<EditKeyframe>.valueAt(timeMs: Long, stepped: Boolean = false): Float {
@@ -283,9 +295,9 @@ internal fun List<EditKeyframe>.valueAt(timeMs: Long, stepped: Boolean = false):
     if (right == 0) return first().value
     if (right == size) return last().value
     val from = this[right - 1]
-    if (stepped) return from.value
+    if (stepped || from.easing == KeyEasing.Hold) return from.value
     val to = this[right]
-    val fraction = (timeMs - from.timeMs).toFloat() / (to.timeMs - from.timeMs)
+    val fraction = from.easing.apply((timeMs - from.timeMs).toFloat() / (to.timeMs - from.timeMs))
     return from.value + (to.value - from.value) * fraction
 }
 
@@ -295,7 +307,8 @@ internal fun EditCurves.value(channel: EditChannel, timeMs: Long, fallback: Floa
 internal fun EditCurves.withKey(channel: EditChannel, timeMs: Long, value: Float, startMs: Long, base: Float): EditCurves {
     val existing = this[channel].orEmpty()
     val initial = if (existing.isEmpty() && timeMs > startMs) listOf(EditKeyframe(startMs, base)) else existing
-    return this + (channel to (initial.filterNot { it.timeMs == timeMs } + EditKeyframe(timeMs, value)).sortedBy { it.timeMs })
+    val point = existing.firstOrNull { it.timeMs == timeMs }?.copy(value = value) ?: EditKeyframe(timeMs, value)
+    return this + (channel to (initial.filterNot { it.timeMs == timeMs } + point).sortedBy { it.timeMs })
 }
 
 internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook = when (channel) {

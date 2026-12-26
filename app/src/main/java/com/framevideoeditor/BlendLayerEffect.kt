@@ -49,18 +49,19 @@ internal data class BlendPose(
 
 internal data class BlendSource(val bitmap: Bitmap, val mode: LayerBlend, val poseAt: (Long) -> BlendPose?)
 
-internal fun shapeBlendSource(shape: ShapeLayer, bitmap: Bitmap, startUs: Long, endUs: Long): BlendSource =
+internal fun shapeBlendSource(shape: ShapeLayer, bitmap: Bitmap, startUs: Long, endUs: Long, sourceMs: (Long) -> Long = { it / 1_000 }): BlendSource =
     BlendSource(bitmap, shape.blend) { timeUs ->
-        if (timeUs !in startUs until endUs) null else shape.at(timeUs / 1_000).let {
+        if (timeUs !in startUs until endUs) null else shape.at(sourceMs(timeUs)).let {
             BlendPose(it.x, it.y, it.size, -it.rotation, it.opacity)
         }
     }
 
 internal fun imageBlendSource(
-    transform: StickerTransform, bitmap: Bitmap, curves: EditCurves, rigAt: (Long) -> LayerRig
+    transform: StickerTransform, bitmap: Bitmap, curves: EditCurves, sourceMs: (Long) -> Long = { it / 1_000 }, rigAt: (Long) -> LayerRig
 ): BlendSource = BlendSource(bitmap, transform.blend) { timeUs ->
-    val model = transform.at(curves, timeUs / 1_000)
-    val rig = rigAt(timeUs / 1_000)
+    val timeMs = sourceMs(timeUs)
+    val model = transform.at(curves, timeMs)
+    val rig = rigAt(timeMs)
     val depthScale = (1f / (1f - rig.depth.coerceIn(-.8f, .8f) * .65f)).coerceIn(.55f, 2.8f)
     BlendPose((model.x + rig.x).coerceIn(-.9f, .9f), (model.y + rig.y).coerceIn(-.9f, .9f),
         IMAGE_LAYER_FRACTION * model.scale * depthScale, model.rotation + rig.rotation, model.opacity, rig.tiltX, rig.tiltY)

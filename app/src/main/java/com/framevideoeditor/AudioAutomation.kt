@@ -7,7 +7,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 
-internal data class AudioSection(val durationMs: Long, val gain: Float, val points: List<EditKeyframe>)
+internal data class AudioSection(val durationMs: Long, val gain: Float, val points: List<EditKeyframe>, val sourceMs: (Long) -> Long = { it })
 
 internal fun musicGainSchedule(sections: List<AudioSection>, fallback: Float): (Long) -> Float {
     val ends = sections.runningFold(0L) { total, section -> total + section.durationMs }
@@ -18,7 +18,7 @@ internal fun musicGainSchedule(sections: List<AudioSection>, fallback: Float): (
             val found = ends.binarySearch(time)
             val index = (if (found >= 0) found else -found - 2).coerceIn(sections.indices)
             val section = sections[index]
-            if (section.points.isEmpty()) section.gain else section.points.valueAt(time - ends[index])
+            if (section.points.isEmpty()) section.gain else section.points.valueAt(section.sourceMs(time - ends[index]))
         }
     }
 }

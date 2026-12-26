@@ -192,7 +192,7 @@ internal fun Canvas.paintClippedShapes(shapes: List<RenderedShape>, width: Float
 internal data class ExportShape(val layer: ShapeLayer, val startUs: Long, val endUs: Long)
 
 @UnstableApi
-internal class ShapesOverlay(private val shapes: List<ExportShape>, private val images: Map<Uri, Bitmap>) : BitmapOverlay() {
+internal class ShapesOverlay(private val shapes: List<ExportShape>, private val images: Map<Uri, Bitmap>, private val sourceMs: (Long) -> Long = { it / 1_000 }) : BitmapOverlay() {
     private var bitmap: Bitmap? = null
     private var canvas: Canvas? = null
     private var empty: Bitmap? = null
@@ -218,7 +218,7 @@ internal class ShapesOverlay(private val shapes: List<ExportShape>, private val 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val visible = shapes.mapNotNull { timed ->
             if (presentationTimeUs in timed.startUs until timed.endUs) {
-                RenderedShape(timed.layer, timed.layer.at(presentationTimeUs / 1_000))
+                RenderedShape(timed.layer, timed.layer.at(sourceMs(presentationTimeUs)))
             } else null
         }
         if (visible.isEmpty()) return empty ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also { empty = it }

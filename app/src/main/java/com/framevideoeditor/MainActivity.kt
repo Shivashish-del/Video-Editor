@@ -1,16 +1,9 @@
 package com.framevideoeditor
 
-import android.content.ContentValues
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
-import android.text.Spanned
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -37,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -63,15 +57,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.*
-import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.TextOverlay
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
-import android.os.Handler
-import android.os.Looper
 import java.io.File
-import java.io.FileInputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -84,7 +72,7 @@ import kotlinx.coroutines.withContext
 internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
     val followsNull: Boolean = false, val fill: LayerFill? = null, val blend: LayerBlend = LayerBlend.Normal)
 
-private fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
+internal fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
 
 internal data class SpeedPoint(val progress: Float, val speed: Float)
 
@@ -127,29 +115,28 @@ internal data class Clip(
     }
 }
 
-@UnstableApi
-private fun Clip.exportSpeedProvider() = object : androidx.media3.common.audio.SpeedProvider {
-    private val durationUs = length().coerceAtLeast(1) * 1_000L
-    private val changeTimesUs = if (speedPoints.isEmpty()) emptyList() else {
-        val positions = (speedPoints.map { it.progress } + listOf(0f, 1f)).distinct().sorted()
-        positions.zipWithNext().flatMap { (from, to) ->
-            if (speedAt(from) == speedAt(to)) listOf(to)
-            else (1..12).map { from + (to - from) * it / 12f }
-        }.map { (it * durationUs).toLong() }.distinct()
+internal fun Clip.timeMap(): ClipTimeMap {
+    val durationUs = length().coerceAtLeast(1L) * 1_000L
+    val parts = (speedPoints.mapNotNull { it.progress.takeIf(Float::isFinite)?.coerceIn(0f, 1f) } + listOf(0f, 1f)).distinct().sorted()
+    val boundaries = (listOf(0L) + parts.zipWithNext().flatMap { (from, to) ->
+        val intervals = if (speedAt(from) == speedAt(to)) 1 else 12
+        (1..intervals).map { (durationUs * (from + (to - from) * it / intervals).toDouble()).toLong() }
+    } + durationUs).distinct().toLongArray()
+    val rates = FloatArray(boundaries.lastIndex) { index ->
+        speedAt((boundaries[index].toDouble() / durationUs).toFloat()).takeIf(Float::isFinite)?.coerceIn(.25f, 4f) ?: 1f
     }
-
-    override fun getSpeed(timeUs: Long): Float = speedAt((timeUs.toFloat() / durationUs).coerceIn(0f, 1f))
-    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
-        val found = changeTimesUs.binarySearch(timeUs)
-        return changeTimesUs.getOrNull(if (found >= 0) found + 1 else -found - 1) ?: C.TIME_UNSET
-    }
+    return ClipTimeMap(boundaries, rates)
 }
 
 @UnstableApi
-private fun Clip.playbackOffsetUs(fromMs: Long): Long =
-    androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
-        exportSpeedProvider(), fromMs.coerceIn(0, length()) * 1_000L
-    )
+internal fun ClipTimeMap.speedProvider() = object : androidx.media3.common.audio.SpeedProvider {
+    override fun getSpeed(timeUs: Long): Float = speedAt(timeUs)
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = nextChangeAfter(timeUs) ?: C.TIME_UNSET
+}
+
+@UnstableApi
+internal fun Clip.playbackOffsetUs(fromMs: Long): Long =
+    timeMap().outputAt(fromMs.coerceIn(0, length()) * 1_000L)
 
 @UnstableApi
 private fun Clip.overlayTimeUs(sourceMs: Long): Long =
@@ -157,7 +144,7 @@ private fun Clip.overlayTimeUs(sourceMs: Long): Long =
     else playbackOffsetUs(sourceMs - startMs)
 
 @UnstableApi
-private fun Clip.videoOverlayWindow(): VideoOverlayWindow? = videoOverlay?.let {
+internal fun Clip.videoOverlayWindow(): VideoOverlayWindow? = videoOverlay?.let {
     overlayWindow(it.startMs, it.sourceStartMs, it.durationMs, startMs, minOf(endMs, it.endMs ?: endMs), ::overlayTimeUs)
 }
 
@@ -249,7 +236,32 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var playing by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
-    var exportProgress by remember { mutableFloatStateOf(0f) }
+    var exportProgress by remember { mutableStateOf<Float?>(null) }
+    var exportPhase by remember { mutableStateOf(ExportPhase.Preparing) }
+    var exportTask by remember { mutableStateOf<Job?>(null) }
+    var runningExport by remember { mutableStateOf<Transformer?>(null) }
+    var exportFile by remember { mutableStateOf<File?>(null) }
+    val exportScope = rememberCoroutineScope()
+    fun cancelExport() {
+        exportTask?.cancel()
+        exportTask = null
+        runningExport?.cancel()
+        runningExport = null
+        if (exportPhase != ExportPhase.Saving) exportFile?.delete()
+        exportFile = null
+        exporting = false
+    }
+    DisposableEffect(Unit) { onDispose { cancelExport() } }
+    LaunchedEffect(runningExport) {
+        val transformer = runningExport ?: return@LaunchedEffect
+        val progress = ProgressHolder()
+        while (runningExport === transformer) {
+            if (transformer.getProgress(progress) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                exportProgress = (progress.progress / 100f).coerceIn(0f, 1f)
+            }
+            delay(200)
+        }
+    }
     var exportResolution by remember { mutableIntStateOf(1080) }
     var canvasRatio by remember { mutableStateOf(CanvasRatio.Source) }
     var sourceAspect by remember { mutableFloatStateOf(9f / 16f) }
@@ -297,6 +309,28 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         redoHistory.clear()
     }
     val activeClip = clips.getOrNull(selected)
+    val firstClipUri = clips.firstOrNull()?.uri
+    val firstClipAspect by produceState<Float?>(null, firstClipUri) {
+        value = null
+        if (firstClipUri != null) value = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, firstClipUri)
+                val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toFloatOrNull()
+                val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toFloatOrNull()
+                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (width != null && height != null && width > 0 && height > 0) {
+                    (if (rotation % 180 == 0) width / height else height / width).coerceIn(.2f, 5f)
+                } else null
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+    val projectSourceAspect = firstClipAspect ?: sourceAspect
+    val projectAspect = canvasRatio.aspect ?: projectSourceAspect
     val selectedTextLayer = activeClip?.textLayers?.firstOrNull { it.id == selectedTextId }
     val effectTextLayers = activeClip?.textLayers.orEmpty().filter { it.startMs < endMs && it.endMs > startMs }
     val effectTextLayer = selectedTextLayer?.takeIf { it in effectTextLayers } ?: effectTextLayers.lastOrNull()
@@ -382,6 +416,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewPlayer = player
+    val previewClock = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
+        activeClip?.timeMap()
+    }
     val musicPlayer = remember(musicUri) {
         musicUri?.let { uri ->
             ExoPlayer.Builder(context).build().apply {
@@ -398,14 +435,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         musicPlayer?.volume = curves.value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume)
     }
     val clipStartInProjectUs = remember(clips, selected) { clips.take(selected).sumOf { it.playbackOffsetUs(it.length()) } }
-    LaunchedEffect(musicPlayer, playing, activeClip, clipStartInProjectUs) {
+    LaunchedEffect(musicPlayer, playing, activeClip, clipStartInProjectUs, previewClock) {
         val background = musicPlayer ?: return@LaunchedEffect
         background.playWhenReady = false
         val clip = activeClip ?: return@LaunchedEffect
         while (true) {
             val audioDuration = background.duration
             if (audioDuration > 0L) {
-                val projectOffset = (clipStartInProjectUs + clip.playbackOffsetUs(positionMs - clip.startMs)) / 1_000
+                val projectOffset = (clipStartInProjectUs + (previewClock?.outputAt((positionMs - clip.startMs) * 1_000L) ?: 0L)) / 1_000
                 val target = projectOffset % audioDuration
                 val drift = kotlin.math.abs(background.currentPosition - target)
                 if ((!playing && drift > 0L) || (playing && minOf(drift, audioDuration - drift) > 180L)) {
@@ -437,17 +474,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             outputCatalog = outputCatalog)
         else standardFinish
     }
-    val previewSpeed = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
-        activeClip?.exportSpeedProvider()
-    }
     val previewStartUs = (activeClip?.startMs ?: 0L) * 1_000L
     fun previewOffsetUs(sourceTimeUs: Long): Long {
         val offset = (sourceTimeUs - previewStartUs).coerceAtLeast(0L)
-        return previewSpeed?.let {
-            androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(it, offset)
-        } ?: offset
+        return previewClock?.outputAt(offset) ?: offset
     }
-    val previewEffectDuration = remember(previewSpeed, activeClip?.endMs) {
+    val previewEffectDuration = remember(previewClock, activeClip?.endMs) {
         previewOffsetUs((activeClip?.endMs ?: 0L) * 1_000L) / 1_000_000f
     }
     val clipTransform = activeClip?.transform ?: VideoTransform()
@@ -481,7 +513,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     SideEffect { previewBlend.sources = blendedLayers }
     val previewEffects = remember(rotationDegrees, previewTransform, previewCamera, previewFinish, previewTransitions,
-        previewBlend, useBlendPreview, canvasRatio, previewTemporal, temporalEnabled) {
+        previewBlend, useBlendPreview, projectAspect, previewTemporal, temporalEnabled) {
         buildList<androidx.media3.common.Effect> {
             if (rotationDegrees != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
             add(previewTransform)
@@ -490,7 +522,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (temporalEnabled) add(previewTemporal)
             addAll(previewTransitions.effects)
             if (useBlendPreview) {
-                canvasRatio.aspect?.let { add(Presentation.createForAspectRatio(it, Presentation.LAYOUT_SCALE_TO_FIT)) }
+                add(Presentation.createForAspectRatio(projectAspect, Presentation.LAYOUT_SCALE_TO_FIT))
                 add(previewBlend)
             }
         }
@@ -545,12 +577,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     LaunchedEffect(player, playing, activeClip, durationMs) {
         while (playing && activeClip != null) {
-            val clip = activeClip
-            val clipDuration = (clip.endMs.takeIf { it > clip.startMs } ?: durationMs).coerceAtLeast(1L)
-            val progress = ((player.currentPosition - clip.startMs).toFloat() / (clipDuration - clip.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-            player.setPlaybackSpeed(clip.speedAt(progress))
+            val offsetUs = (player.currentPosition - activeClip.startMs).coerceAtLeast(0L) * 1_000L
+            player.setPlaybackSpeed(previewClock?.speedAt(offsetUs) ?: activeClip.speed)
             positionMs = player.currentPosition
-            delay(80)
+            delay(35)
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
@@ -782,7 +812,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         startMs = newStart
         endMs = newEnd
         positionMs = if (seekToEnd) newEnd - 1L else newStart
-        clips = clips.toMutableList().also { it[selected] = clip.copy(startMs = newStart, endMs = newEnd) }
+        clips = clips.toMutableList().also { it[selected] = clip.withTrim(newStart, newEnd) }
         player.seekTo(positionMs)
         Toast.makeText(context, "Trim applied", Toast.LENGTH_SHORT).show()
     }
@@ -795,11 +825,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         val parts = listOf(
-            clip.copy(endMs = positionMs, join = TransitionJoin(),
+            clip.withTrim(clip.startMs, positionMs).copy(join = TransitionJoin(),
                 textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) },
                 shapes = clip.shapes.mapNotNull { it.within(clip.startMs, positionMs) },
                 videoOverlay = clip.videoOverlay?.takeIf { it.startMs < positionMs }),
-            clip.copy(startMs = positionMs, endMs = end,
+            clip.withTrim(positionMs, end).copy(
                 textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
                 shapes = clip.shapes.mapNotNull { it.within(positionMs, end) },
                 videoOverlay = clip.videoOverlay?.let { layer ->
@@ -829,315 +859,74 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             exportError = "Saving to the gallery requires Android 10 or later."
             return
         }
-        exportError = null
-        val projectClips = clips.mapIndexed { index, clip ->
-            if (index == selected) clip.copy(startMs = startMs, endMs = endMs.takeIf { it > 0L } ?: durationMs)
+        val settings = currentSnapshot()
+        val projectClips = settings.clips.mapIndexed { index, clip ->
+            if (index == settings.selected) clip.copy(startMs = settings.startMs,
+                endMs = settings.endMs.takeIf { it > 0L } ?: durationMs)
             else clip
         }
-        val hasOverlays = projectClips.any { it.videoOverlayWindow() != null }
-        if (hasOverlays && projectClips.any { it.length() == 0L }) {
-            exportError = "A clip is still loading. Try exporting again when its duration appears."
+        if (projectClips.any { it.length() <= 0L }) {
+            exportError = "A clip duration is unavailable. Check that the source is accessible before exporting."
             return
         }
-        val mixedCanvasAspect = if (hasOverlays) canvasRatio.aspect ?: sourceAspect else null
-        var projectTimeUs = 0L
-        val exportOverlays = buildList {
-            projectClips.forEach { clip ->
-                val layer = clip.videoOverlay
-                val window = clip.videoOverlayWindow()
-                if (layer != null && window != null) add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window))
-                projectTimeUs += clip.playbackOffsetUs(clip.length())
-            }
-        }
-        val finalClips = projectClips.map { clip ->
-            val mediaBuilder = MediaItem.Builder().setUri(clip.uri)
-            if (clip.endMs > clip.startMs) {
-                mediaBuilder.setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(clip.startMs)
-                        .setEndPositionMs(clip.endMs)
-                        .build()
-                )
-            }
-            mediaBuilder.build()
-        }
-        val musicSections = mutableListOf<AudioSection>()
-        val fillBitmaps = mutableMapOf<Uri, Bitmap?>()
-        fun fillBitmap(uri: Uri): Bitmap? = fillBitmaps.getOrPut(uri) { readFillBitmap(context, uri) }
-        val blendRasters = mutableMapOf<BlendArtwork, Bitmap?>()
-        fun blendRaster(art: BlendArtwork): Bitmap? = blendRasters.getOrPut(art) {
-            art.raster(art.fill.imageUri?.takeIf { art.fill.mode == FillMode.Image }?.let(::fillBitmap))
-        }
-        val videoItems = finalClips.mapIndexed { index, media ->
-            val clip = projectClips[index]
-            val speedProvider = clip.exportSpeedProvider()
-            val builder = EditedMediaItem.Builder(media)
-                .setRemoveAudio(removeOriginalAudio)
-                .setSpeed(speedProvider)
-            val effects = mutableListOf<androidx.media3.common.Effect>()
-            fun mapCurves(curves: EditCurves): EditCurves = curves.mapValues { (channel, points) ->
-                (listOf(EditKeyframe(clip.startMs, points.valueAt(clip.startMs, channel.stepped))) +
-                    points.filter { it.timeMs > clip.startMs && it.timeMs < clip.endMs } +
-                    EditKeyframe(clip.endMs, points.valueAt(clip.endMs, channel.stepped)))
-                    .map { point ->
-                        val outputTimeUs = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
-                            speedProvider, (point.timeMs - clip.startMs).coerceAtLeast(0) * 1_000L
-                        )
-                        point.copy(timeMs = outputTimeUs / 1_000L)
-                    }.distinctBy { it.timeMs }
-            }
-            val exportCurves = mapCurves(clip.curves)
-            fun rigAt(timeUs: Long, linked: Boolean) =
-                if (nullCreated && linked) baseRig.at(exportCurves, timeUs / 1_000) else LayerRig.Identity
-            val outputLength = clip.playbackOffsetUs(clip.length()) / 1_000L
-            val musicBase = clip.musicGain ?: musicVolume
-            if (outputLength > 0) musicSections.add(AudioSection(outputLength, musicBase, exportCurves[EditChannel.MusicVolume].orEmpty()))
-            if (rotationDegrees != 0) {
-                effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
-            }
-            if (clip.transform != VideoTransform() || exportCurves.keys.any { it.videoTransform } || (nullCreated && clip.followsNull)) {
-                effects.add(VideoTransformEffect(clip.transform).apply {
-                    transformAt = { timeUs -> clip.transform.at(exportCurves, timeUs / 1_000L) }
-                    parentAt = { timeUs -> rigAt(timeUs, clip.followsNull).videoTransform() }
-                })
-            }
-            clip.camera?.let { camera ->
-                effects.add(CameraObjectEffect().apply { poseAt = { timeUs -> camera.at(exportCurves, timeUs / 1_000) } })
-            }
-            (mixedCanvasAspect ?: canvasRatio.aspect)?.let { aspect ->
-                effects.add(Presentation.createForAspectRatio(aspect, Presentation.LAYOUT_SCALE_TO_FIT))
-            }
-            effects.add(Presentation.createForHeight(exportResolution))
-            val baseLook = clip.look ?: projectLook
-            if (baseLook != VideoLook() || exportCurves.isNotEmpty() || clip.chroma.enabled || clip.backgroundRemoval.enabled || clip.mask.enabled) {
-                effects.add(FinishEffects(baseLook, catalogEnabled = usesEffectCatalog(baseLook, exportCurves),
-                    motionCatalog = motionCatalogGroups(baseLook, exportCurves),
-                    outputCatalog = outputCatalogGroups(baseLook, exportCurves)).apply {
-                    effectDurationSeconds = outputLength / 1_000f
-                    lookAt = { timeUs -> baseLook.at(exportCurves, timeUs / 1_000L) }
-                    keyAt = { timeUs -> clip.chroma.at(exportCurves, timeUs / 1_000L) }
-                    removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, timeUs / 1_000L) }
-                    clipMaskAt = { timeUs -> clip.mask.at(exportCurves, timeUs / 1_000L) }
-                })
-            }
-            if (usesTemporalEffects(baseLook, exportCurves)) {
-                effects.add(TemporalCatalogEffect().apply {
-                    finishAt = { timeUs -> baseLook.temporalFinish(exportCurves, timeUs / 1_000L) }
-                })
-            }
-            if (!hasOverlays) fps?.let { effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
-            val windows = projectClips.transitionWindows(index) { offset ->
-                androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(speedProvider, offset * 1_000)
-            }
-            if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows).effects)
-            val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
-            val useBlend = clip.shapes.any { it.blend != LayerBlend.Normal } ||
-                stickerTransforms.take(stickerUris.size).any { it.blend != LayerBlend.Normal }
-            fun outputTime(timeMs: Long) = androidx.media3.common.util.SpeedProviderUtil.getDurationAfterSpeedProviderApplied(
-                speedProvider, (timeMs - clip.startMs) * 1_000L
-            )
-            if (useBlend) {
-                val layers = buildList {
-                    stickerUris.forEachIndexed { index, uri ->
-                        val model = stickerTransforms.getOrNull(index) ?: StickerTransform()
-                        blendRaster(model.blendArtwork(uri))?.let { bitmap ->
-                            add(imageBlendSource(model, bitmap, mapCurves(clip.layerCurves[index].orEmpty())) { timeMs ->
-                                rigAt(timeMs * 1_000, model.followsNull)
-                            })
-                        }
-                    }
-                    clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { shape ->
-                        blendRaster(shape.blendArtwork())?.let { bitmap ->
-                            add(shapeBlendSource(shape.copy(curves = mapCurves(shape.curves)), bitmap,
-                                outputTime(shape.startMs), outputTime(shape.endMs)))
-                        }
-                    }
+        player.pause()
+        val canvasAspect = projectSourceAspect
+        exporting = true
+        savedExport = null
+        exportError = null
+        exportProgress = null
+        exportPhase = ExportPhase.Preparing
+        exportTask = exportScope.launch {
+            try {
+                val composition = withContext(Dispatchers.IO) {
+                    prepareExport(context, projectClips, settings, baseRig, projectLook, canvasAspect, fps)
                 }
-                if (layers.isNotEmpty()) effects.add(BlendLayerEffect().apply { sources = layers })
-            }
-            if (!useBlend) stickerUris.forEachIndexed { layerIndex, stickerUri ->
-                val transform = stickerTransforms.getOrNull(layerIndex) ?: StickerTransform()
-                try {
-                    val fill = transform.fill
-                    if (fill?.mode == FillMode.None) return@forEachIndexed
-                    val bitmap = if (fill == null) {
-                        context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it) }
-                    } else null
-                    if (fill == null && bitmap == null) return@forEachIndexed
-                    val fillImage = fill?.takeIf { it.mode == FillMode.Image }?.let { fillBitmap(it.imageUri ?: stickerUri) }
-                    val curve = mapCurves(clip.layerCurves[layerIndex].orEmpty())
-                    visualOverlays.add(object : BitmapOverlay() {
-                        private var styledBitmap: Bitmap? = null
-                        private var side = 1
-                        private var baseScale = IMAGE_LAYER_FRACTION
-
-                        override fun configure(size: androidx.media3.common.util.Size) {
-                            super.configure(size)
-                            if (fill != null) {
-                                val target = minOf(size.width, size.height) * IMAGE_LAYER_FRACTION
-                                side = target.roundToInt().coerceIn(1, 768)
-                                baseScale = target / side
-                                styledBitmap?.recycle()
-                                styledBitmap = null
+                val output = File(context.cacheDir, "lightcut_${java.util.UUID.randomUUID()}.mp4")
+                exportFile = output
+                val encoder = DefaultEncoderFactory.Builder(context)
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                    .build()
+                val transformer = Transformer.Builder(context).setEncoderFactory(encoder).setVideoMimeType(codec)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
+                            if (exportFile != output) return
+                            runningExport = null
+                            exportPhase = ExportPhase.Saving
+                            exportProgress = 0f
+                            exportTask = exportScope.launch {
+                                try {
+                                    savedExport = withContext(Dispatchers.IO) {
+                                        publishExport(context, output) { exportProgress = it }
+                                    }
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    exportError = "Could not save the video. ${error.message.orEmpty()}"
+                                } finally {
+                                    output.delete()
+                                    exportFile = null
+                                    exporting = false
+                                }
                             }
                         }
 
-                        override fun getBitmap(presentationTimeUs: Long): Bitmap =
-                            bitmap ?: styledBitmap ?: Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-                                .also { raster ->
-                                    checkNotNull(fill)
-                                    android.graphics.Canvas(raster).paintFillRectangle(fill, fillImage, side.toFloat(), side.toFloat())
-                                    styledBitmap = raster
-                                }
-
-                        override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
-                            rigAt(presentationTimeUs, transform.followsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
-
-                        override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
-                            val layer = transform.at(curve, presentationTimeUs / 1_000L)
-                            val rig = rigAt(presentationTimeUs, transform.followsNull)
-                            val scale = if (fill == null) {
-                                (baseScale * layer.scale * perspectiveScale(rig.depth)).coerceIn(.08f, .9f)
-                            } else baseScale * layer.scale * perspectiveScale(rig.depth)
-                            return androidx.media3.effect.StaticOverlaySettings.Builder()
-                                .setBackgroundFrameAnchor((layer.x + rig.x).coerceIn(-.9f, .9f), (layer.y + rig.y).coerceIn(-.9f, .9f))
-                                .setScale(scale, scale).setRotationDegrees(layer.rotation + rig.rotation)
-                                .setAlphaScale(layer.opacity).build()
+                        override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
+                            if (exportFile != output) return
+                            runningExport = null
+                            cancelExport()
+                            exportError = "Export failed (${exportException.errorCodeName}). ${exportException.message.orEmpty()}"
                         }
-
-                        override fun release() {
-                            super.release()
-                            styledBitmap?.recycle()
-                            styledBitmap = null
-                            bitmap?.recycle()
-                        }
-                    })
-                } catch (_: Exception) { }
-            }
-            if (overlayText.isNotBlank()) {
-                val text = SpannableString(overlayText)
-                text.setSpan(ForegroundColorSpan(android.graphics.Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val textOverlay = object : TextOverlay() {
-                    override fun getText(presentationTimeUs: Long): SpannableString = text
-                    override fun getVertexTransformation(presentationTimeUs: Long): FloatArray =
-                        rigAt(presentationTimeUs, textFollowsNull).vertexTransform(super.getVertexTransformation(presentationTimeUs))
-                    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
-                        val progress = (presentationTimeUs.toFloat() / (outputLength * 1_000L).coerceAtLeast(1L)).coerceIn(0f, 1f)
-                        val legacyKey = if (effectKeyframes.isEmpty()) EffectKeyframe(progress, overlayX, overlayY, 1f, 0f)
-                            else interpolateEffect(effectKeyframes, progress)
-                        val key = legacyKey.at(exportCurves, presentationTimeUs / 1_000L)
-                        val rig = rigAt(presentationTimeUs, textFollowsNull)
-                        val scale = (key.scale * perspectiveScale(rig.depth)).coerceIn(0.2f, 2.8f)
-                        return androidx.media3.effect.StaticOverlaySettings.Builder()
-                            .setBackgroundFrameAnchor((key.x + rig.x).coerceIn(-0.9f, 0.9f), (key.y + rig.y).coerceIn(-0.9f, 0.9f))
-                            .setRotationDegrees(key.rotation + rig.rotation)
-                            .setScale(scale, scale)
-                            .setAlphaScale(key.opacity)
-                            .build()
-                    }
-                }
-                visualOverlays.add(textOverlay)
-            }
-            clip.textLayers.mapNotNull { it.within(clip.startMs, clip.endMs) }.forEach { layer ->
-                visualOverlays.add(layer.copy(curves = mapCurves(layer.curves)).asOverlay(
-                    outputTime(layer.startMs), outputTime(layer.endMs)
-                ) { timeUs -> rigAt(timeUs, layer.followsNull) })
-            }
-            if (clip.drawings.isNotEmpty()) visualOverlays.add(DrawingOverlay(clip.drawings) { timeUs ->
-                baseLook.at(exportCurves, timeUs / 1_000).drawingFinish(EditChannel.DrawingProgress in exportCurves)
-            })
-            val shapes = clip.shapes.mapNotNull { it.within(clip.startMs, clip.endMs) }.map { shape ->
-                ExportShape(shape.copy(curves = mapCurves(shape.curves)), outputTime(shape.startMs), outputTime(shape.endMs))
-            }
-            if (!useBlend && shapes.isNotEmpty()) {
-                val images = shapes.mapNotNull { it.layer.fill?.takeIf { fill -> fill.mode == FillMode.Image }?.imageUri }
-                    .distinct().mapNotNull { uri -> fillBitmap(uri)?.let { uri to it } }.toMap()
-                visualOverlays.add(ShapesOverlay(shapes, images))
-            }
-            clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
-            if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
-            val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
-                AudioAutomation { timeMs -> exportCurves.value(EditChannel.ClipVolume, timeMs, clip.volume) }
-            )
-            builder.setEffects(Effects(audio, effects)).build()
-        }
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
-        val sequences = mutableListOf<EditedMediaItemSequence>()
-        if (mixedCanvasAspect != null) {
-            // Media3 composites its primary (first video) sequence above the other inputs.
-            sequences.add(overlaySequence(exportOverlays, projectTimeUs, mixedCanvasAspect, exportResolution))
-        }
-        sequences.add(videoSequence)
-        musicUri?.let { uri ->
-            val gainAt = musicGainSchedule(musicSections, musicVolume)
-            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
-                .setEffects(Effects(listOf(AudioAutomation(gainAt)), emptyList()))
-                .build()
-            sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)).buildUpon().setIsLooping(true).build())
-        }
-        val composition = androidx.media3.transformer.Composition.Builder(sequences).apply {
-            if (mixedCanvasAspect != null) {
-                setVideoCompositorSettings(overlayCompositor(exportOverlays))
-                fps?.let { setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())))) }
-                setHdrMode(androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-            }
-        }.build()
-        exporting = true
-        exportProgress = 0f
-        val output = File(context.cacheDir, "frame_export_${System.currentTimeMillis()}.mp4")
-        val encoder = DefaultEncoderFactory.Builder(context)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
-            .build()
-        val transformer = Transformer.Builder(context).setEncoderFactory(encoder).setVideoMimeType(codec).addListener(object : Transformer.Listener {
-            override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Video.Media.DISPLAY_NAME, "FrameEditor_${System.currentTimeMillis()}.mp4")
-                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                        put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/FrameEditor")
-                        put(MediaStore.Video.Media.IS_PENDING, 1)
-                    }
-                    val resolver = context.contentResolver
-                    val destination = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create gallery file")
-                    try {
-                        resolver.openOutputStream(destination)?.use { out -> FileInputStream(output).use { it.copyTo(out) } } ?: error("Could not open gallery output")
-                        values.clear()
-                        values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                        check(resolver.update(destination, values, null, null) > 0) { "Could not publish gallery video" }
-                        savedExport = destination
-                    } catch (e: Exception) {
-                        runCatching { resolver.delete(destination, null, null) }
-                        throw e
-                    }
-                } catch (e: Exception) { exportError = "Save failed: ${e.message}" }
-                finally { output.delete(); exporting = false }
-            }
-            override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
-                exporting = false
-                output.delete()
-                exportError = "Export failed: ${exportException.message}"
-            }
-        }).build()
-        try {
-            transformer.start(composition, output.absolutePath)
-        } catch (e: RuntimeException) {
-            output.delete()
-            exporting = false
-            exportError = "Export failed: ${e.message}"
-            return
-        }
-        val progressHolder = ProgressHolder()
-        val handler = Handler(Looper.getMainLooper())
-        val pollProgress = object : Runnable {
-            override fun run() {
-                if (!exporting) return
-                if (transformer.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    exportProgress = (progressHolder.progress / 100f).coerceIn(0f, 1f)
-                }
-                handler.postDelayed(this, 300)
+                    }).build()
+                exportPhase = ExportPhase.Encoding
+                runningExport = transformer
+                transformer.start(composition, output.absolutePath)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                cancelExport()
+                exportError = "Could not start export. ${error.message.orEmpty()}"
             }
         }
-        handler.post(pollProgress)
     }
 
     data class TextDraft(val clipIndex: Int, val uri: Uri, val layer: TimedTextLayer, val legacy: Boolean = false)
@@ -1602,11 +1391,40 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         tint = if (keyed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             })
-        KeyframeStrip(points, from, to, positionMs, channel, ::rememberEdit, { updated ->
-            replaceCurves(channel) { it + (channel to updated) }
-        }) { time ->
-            positionMs = time
-            player.seekTo(time)
+        if (points.isNotEmpty() || activeTool == "Keyframes") {
+            fun seek(time: Long) {
+                player.pause()
+                positionMs = time
+                player.seekTo(time)
+            }
+            KeyframeStrip(points, from, to, positionMs, channel, ::rememberEdit, { updated ->
+                replaceCurves(channel) { it + (channel to updated) }
+            }, ::seek)
+            val index = points.indexOfFirst { it.timeMs == positionMs }
+            val point = points.getOrNull(index)
+            val before = points.lastOrNull { it.timeMs >= from && it.timeMs < positionMs }
+            val after = points.firstOrNull { it.timeMs <= to && it.timeMs > positionMs }
+            var editTime by remember(channel, selected, from, to) { mutableStateOf<Long?>(null) }
+            Row {
+                TextButton(onClick = { before?.let { seek(it.timeMs) } }, enabled = before != null) { Text("Previous") }
+                TextButton(onClick = { after?.let { seek(it.timeMs) } }, enabled = after != null) { Text("Next") }
+                TextButton(onClick = { editTime = point?.timeMs }, enabled = point != null && point.timeMs in from..to) {
+                    Text("Edit keyframe")
+                }
+            }
+            val preciseIndex = points.indexOfFirst { it.timeMs == editTime }
+            points.getOrNull(preciseIndex)?.let { current ->
+                val low = maxOf(from, points.getOrNull(preciseIndex - 1)?.timeMs?.plus(1L) ?: from)
+                val high = minOf(to, points.getOrNull(preciseIndex + 1)?.timeMs?.minus(1L) ?: to)
+                KeyframeEditor(channel, current, from, low..high, { editTime = null }) { updated ->
+                    rememberEdit()
+                    replaceCurves(channel) { curves -> curves + (channel to points.map {
+                        if (it.timeMs == current.timeMs) updated else it
+                    }) }
+                    seek(updated.timeMs)
+                    editTime = null
+                }
+            }
         }
     }
     fun resetNull() {
@@ -1717,7 +1535,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     var showAddTrack by remember { mutableStateOf(false) }
     if (showExport) {
-        ExportScreen(exportResolution, clips.sumOf { it.length() }, exporting, exportProgress, savedExport, exportError,
+        ExportScreen(exportResolution, clips.sumOf { it.playbackOffsetUs(it.length()) } / 1_000L,
+            exporting, exportPhase, exportProgress, savedExport, exportError, onCancel = { if (exportPhase != ExportPhase.Saving) cancelExport() },
             onDismiss = { showExport = false },
             onExport = { height, bitrate, fps, codec ->
                 exportResolution = height
@@ -1739,6 +1558,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var scopeSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
     val showScopes = activeTool == "Adjust" && scopesEnabled && !fullScreenPreview && activeClip != null
     var showResolution by remember { mutableStateOf(false) }
+    var timelineZoom by rememberSaveable(project.id) { mutableFloatStateOf(1f) }
     val toolGroup = when (activeTool) {
         "Trim" -> "Edit"
         "Speed", "Rotation" -> "Adjust"
@@ -2115,7 +1935,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
                         shape = RoundedCornerShape(7.dp),
                         colors = ButtonDefaults.buttonColors()
-                    ) { Text(if (exporting) "${(exportProgress * 100).toInt()}%" else "Export", fontWeight = FontWeight.Bold) }
+                    ) { Text(if (exporting) "Exporting…" else "Export", fontWeight = FontWeight.Bold) }
                 }
             }
         },
@@ -2135,7 +1955,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
               Box(Modifier.weight(if (showScopes) .43f else 1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.heightIn(max = (height - 16.dp).coerceAtLeast(48.dp))
-                        .aspectRatio(canvasRatio.aspect ?: sourceAspect, matchHeightConstraintsFirst = true)
+                        .aspectRatio(projectAspect, matchHeightConstraintsFirst = true)
                         .background(Color(0xFF020204), RoundedCornerShape(4.dp))
                         .border(1.dp, Color(0xFF30333D), RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center
@@ -2208,7 +2028,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 if (fill == null) {
                                     val stickerBitmap = remember(stickerUri) {
                                         runCatching {
-                                            context.contentResolver.openInputStream(stickerUri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                                            readFillBitmap(context, stickerUri)?.asImageBitmap()
                                         }.getOrNull()
                                     }
                                     if (stickerBitmap != null) Image(stickerBitmap, "Image layer", layerModifier, contentScale = ContentScale.Fit)
@@ -2256,7 +2076,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             activeClip.textLayers.filter { it.visibleAt(positionMs) && textDraft?.layer?.id != it.id }.forEach { layer ->
                                 key(layer.id) {
-                                    val frame = if (previewSpeed != null && layer.hasTextEffects && !compareEffects) {
+                                    val frame = if (previewClock != null && layer.hasTextEffects && !compareEffects) {
                                         val beginUs = previewOffsetUs(maxOf(layer.startMs, startMs) * 1_000L)
                                         val endUs = previewOffsetUs(minOf(layer.endMs, endMs) * 1_000L)
                                         layer.textEffectFrame(positionMs, (previewOffsetUs(positionMs * 1_000L) - beginUs) / 1_000,
@@ -2442,6 +2262,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.weight(1f))
                     Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { timelineZoom = (timelineZoom / 2).coerceAtLeast(.5f) }, enabled = clips.isNotEmpty() && timelineZoom > .5f) {
+                        Icon(Icons.Default.ZoomOut, "Zoom timeline out")
+                    }
+                    IconButton(onClick = { timelineZoom = (timelineZoom * 2).coerceAtMost(8f) }, enabled = clips.isNotEmpty() && timelineZoom < 8f) {
+                        Icon(Icons.Default.ZoomIn, "Zoom timeline in")
+                    }
                     Box {
                         IconButton(onClick = { showAddTrack = true }) {
                             Icon(Icons.Default.Add, "Add to timeline", tint = MaterialTheme.colorScheme.primary)
@@ -2495,8 +2321,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                 }
                 ProjectTimeline(
-                    lengths = clips.map { it.length() },
+                    clips = clips,
                     selected = selected,
+                    zoom = timelineZoom,
+                    clipAudioMuted = removeOriginalAudio,
+                    music = musicUri,
                     sourceOffsetMs = (positionMs - startMs).coerceIn(0L, activeClip?.length() ?: 0L),
                     onSeek = { index, offset ->
                         if (index != selected) loadClip(index)
@@ -3313,10 +3142,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             OutlinedButton(onClick = { saveClipRange(0L, durationMs) }, enabled = activeClip != null, modifier = Modifier.weight(1f)) { Text("Reset") }
                         }
                     }
-                }
-                if (exporting) {
-                    LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF35D8C4))
-                    Text("Exporting video… ${(exportProgress * 100).toInt()}%", color = Color(0xFFB9BBC4), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

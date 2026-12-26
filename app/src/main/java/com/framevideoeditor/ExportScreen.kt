@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
+internal enum class ExportPhase { Preparing, Encoding, Saving }
+
 internal val exportResolutions = listOf(360, 480, 720, 1080, 1440, 2160)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -23,9 +25,11 @@ internal fun ExportScreen(
     resolution: Int,
     sourceDurationMs: Long,
     exporting: Boolean,
-    progress: Float,
+    phase: ExportPhase,
+    progress: Float?,
     savedVideo: Uri?,
     error: String?,
+    onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onExport: (Int, Int, Int?, String) -> Unit
 ) {
@@ -49,9 +53,18 @@ internal fun ExportScreen(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
                 exporting -> {
-                    Text("Exporting video", style = MaterialTheme.typography.headlineSmall)
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text("${(progress * 100).toInt()}%")
+                    val title = when (phase) {
+                        ExportPhase.Preparing -> "Preparing export"
+                        ExportPhase.Encoding -> "Encoding video"
+                        ExportPhase.Saving -> "Saving to gallery"
+                    }
+                    Text(title, style = MaterialTheme.typography.headlineSmall)
+                    if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    else {
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        Text("${(progress * 100).toInt()}%")
+                    }
+                    if (phase != ExportPhase.Saving) TextButton(onClick = onCancel) { Text("Cancel export") }
                 }
                 savedVideo != null -> {
                     Text("Video ready", style = MaterialTheme.typography.headlineSmall)
@@ -92,7 +105,7 @@ internal fun ExportScreen(
                     if (sourceDurationMs > 0) {
                         val megabytes = bitrate * sourceDurationMs / 8_000.0
                         val estimate = String.format(Locale.getDefault(), "%.1f MB", megabytes)
-                        Text("About $estimate at source speed, video only", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("About $estimate for video", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec) }, modifier = Modifier.fillMaxWidth()) {

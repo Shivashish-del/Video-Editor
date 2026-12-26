@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToLong
 
 internal data class ControlTile(
     val label: String,
@@ -137,7 +138,7 @@ internal fun KeyframeStrip(
     onChange: (List<EditKeyframe>) -> Unit,
     onSeek: (Long) -> Unit
 ) {
-    if (points.isEmpty() || endMs <= startMs) return
+    if (endMs <= startMs) return
     val colors = MaterialTheme.colorScheme
     val duration = endMs - startMs
     val lowest = channel.range.start
@@ -147,13 +148,15 @@ internal fun KeyframeStrip(
     val changePoints by rememberUpdatedState(onChange)
     val seek by rememberUpdatedState(onSeek)
     var dragIndex by remember(channel, startMs, endMs) { mutableIntStateOf(-1) }
-    Canvas(Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(7.dp)).background(colors.surfaceVariant)
+    Canvas(Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(7.dp)).background(colors.surfaceVariant)
         .padding(horizontal = 7.dp, vertical = 6.dp)
         .pointerInput(channel, startMs, endMs) {
             detectTapGestures { point ->
-                val target = startMs + (duration * (point.x / size.width).coerceIn(0f, 1f)).toLong()
-                val nearest = latest.filter { it.timeMs in startMs..endMs }.minByOrNull { kotlin.math.abs(it.timeMs - target) }
-                seek(nearest?.timeMs ?: target)
+                val target = startMs + (duration * (point.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)).roundToLong()
+                val nearest = latest.asSequence().filter { it.timeMs in startMs..endMs }
+                    .map { it to kotlin.math.abs((it.timeMs - startMs).toDouble() * size.width / duration - point.x) }
+                    .filter { it.second <= 12.dp.toPx() }.minByOrNull { it.second }
+                seek(nearest?.first?.timeMs ?: target)
             }
         }.pointerInput(channel, startMs, endMs) {
             detectDragGestures(onDragStart = { touch ->
@@ -175,30 +178,52 @@ internal fun KeyframeStrip(
                 if (dragIndex in current.indices) {
                     val low = maxOf(startMs, current.getOrNull(dragIndex - 1)?.timeMs?.plus(1) ?: startMs)
                     val high = minOf(endMs, current.getOrNull(dragIndex + 1)?.timeMs?.minus(1) ?: endMs)
-                    val time = (startMs + ((event.position.x / size.width) * duration).toLong()).coerceIn(low, high)
+                    if (low > high || size.width == 0 || size.height == 0) return@detectDragGestures
+                    val time = (startMs + (event.position.x / size.width * duration).roundToLong()).coerceIn(low, high)
                     val raw = (lowest + (1f - event.position.y / size.height) * span).coerceIn(channel.range)
                     val value = if (channel.stepped) kotlin.math.round(raw) else raw
-                    changePoints(current.toMutableList().also { it[dragIndex] = EditKeyframe(time, value) })
+                    changePoints(current.toMutableList().also { it[dragIndex] = it[dragIndex].copy(timeMs = time, value = value) })
                     event.consume()
                 }
             }
         }) {
         fun x(time: Long) = ((time - startMs).toFloat() / duration).coerceIn(0f, 1f) * size.width
         fun y(value: Float) = size.height - (value - lowest) / span * size.height
-        val visible = listOf(EditKeyframe(startMs, points.valueAt(startMs, channel.stepped))) +
-            points.filter { it.timeMs in (startMs + 1) until endMs } +
-            EditKeyframe(endMs, points.valueAt(endMs, channel.stepped))
-        visible.zipWithNext().forEach { (a, b) ->
-            val from = Offset(x(a.timeMs), y(a.value))
-            val to = Offset(x(b.timeMs), y(b.value))
-            if (channel.stepped) {
-                val corner = Offset(to.x, from.y)
-                drawLine(colors.primary, from, corner, 1.5.dp.toPx())
-                drawLine(colors.primary, corner, to, 1.5.dp.toPx())
-            } else drawLine(colors.primary, from, to, 1.5.dp.toPx())
+        if (points.isNotEmpty()) {
+            val times = listOf(startMs) + points.map { it.timeMs }.filter { it > startMs && it < endMs } + endMs
+            times.zipWithNext().forEach { (from, to) ->
+                val start = Offset(x(from), y(points.valueAt(from, channel.stepped)))
+                val finish = Offset(x(to), y(points.valueAt(to, channel.stepped)))
+                val index = points.binarySearchBy(from) { it.timeMs }.let { if (it < 0) -it - 2 else it }
+                val easing = points.getOrNull(index)?.easing ?: KeyEasing.Linear
+                if (channel.stepped || easing == KeyEasing.Hold) {
+                    val corner = Offset(finish.x, start.y)
+                    drawLine(colors.primary, start, corner, 1.5.dp.toPx())
+                    drawLine(colors.primary, corner, finish, 1.5.dp.toPx())
+                } else if (easing == KeyEasing.Linear) {
+                    drawLine(colors.primary, start, finish, 1.5.dp.toPx())
+                } else {
+                    var before = start
+                    for (step in 1..16) {
+                        val time = from + ((to - from) * (step / 16.0)).roundToLong()
+                        val after = Offset(x(time), y(points.valueAt(time)))
+                        drawLine(colors.primary, before, after, 1.5.dp.toPx())
+                        before = after
+                    }
+                }
+            }
         }
         points.filter { it.timeMs in startMs..endMs }.forEach { key ->
-            drawCircle(colors.primary, 3.dp.toPx(), Offset(x(key.timeMs), y(key.value)))
+            val center = Offset(x(key.timeMs), y(key.value))
+            val radius = (if (key.timeMs == positionMs) 6.dp else 4.dp).toPx()
+            val diamond = androidx.compose.ui.graphics.Path().apply {
+                moveTo(center.x, center.y - radius)
+                lineTo(center.x + radius, center.y)
+                lineTo(center.x, center.y + radius)
+                lineTo(center.x - radius, center.y)
+                close()
+            }
+            drawPath(diamond, if (key.timeMs == positionMs) colors.onSurface else colors.primary)
         }
         drawLine(colors.onSurfaceVariant, Offset(x(positionMs), 0f), Offset(x(positionMs), size.height), 1.dp.toPx())
     }
