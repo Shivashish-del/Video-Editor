@@ -12,9 +12,9 @@ import kotlinx.coroutines.ensureActive
 /** Run on the I/O dispatcher. Only publish the video after all bytes are written. */
 internal suspend fun publishExport(context: Context, source: File, onProgress: (Float) -> Unit): Uri {
     val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, "LightCut_${System.currentTimeMillis()}.mp4")
+        put(MediaStore.Video.Media.DISPLAY_NAME, "PulseSplice_${System.currentTimeMillis()}.mp4")
         put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-        put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/FrameEditor")
+        put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/PulseSplice")
         put(MediaStore.Video.Media.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
