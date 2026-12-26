@@ -52,7 +52,7 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
       - name: Build release APK with production resources
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/reward-unavailable') }}
         run: gradle --no-daemon :app:assembleRelease
 
       - name: Verify AdMob IDs in packaged APKs
@@ -95,7 +95,7 @@ jobs:
           retention-days: 14
 
       - name: Upload unsigned release APK
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.device_smoke_test && inputs.admob_probe) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/reward-unavailable') }}
         uses: actions/upload-artifact@v4
         with:
           name: Light-Cut-release-unsigned
