@@ -25,7 +25,10 @@ internal fun musicGainSchedule(sections: List<AudioSection>, fallback: Float): (
 
 // Each instance belongs to one export. The music instance counts continuously across loop boundaries.
 @UnstableApi
-internal class AudioAutomation(private val gainAtMs: (Long) -> Float) : BaseAudioProcessor() {
+internal class AudioAutomation(
+    private val durationUs: Long? = null,
+    private val gainAtMs: (Long) -> Float
+) : BaseAudioProcessor() {
     private var frames = 0L
     private var rate = 0
 
@@ -43,7 +46,13 @@ internal class AudioAutomation(private val gainAtMs: (Long) -> Float) : BaseAudi
         val output = replaceOutputBuffer(inputBuffer.remaining())
         var lastMillisecond = -1L
         var gain = 1f
+        val endFrame = durationUs?.let { (it / 1_000_000L) * rate + (it % 1_000_000L * rate + 999_999L) / 1_000_000L }
+            ?: Long.MAX_VALUE
         while (inputBuffer.remaining() >= format.bytesPerFrame) {
+            if (frames >= endFrame) {
+                inputBuffer.position(inputBuffer.limit())
+                break
+            }
             val timeMs = frames * 1_000L / rate
             if (lastMillisecond != timeMs) {
                 gain = gainAtMs(timeMs).coerceIn(0f, 1f)

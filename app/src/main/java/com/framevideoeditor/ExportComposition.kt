@@ -246,8 +246,10 @@ internal suspend fun prepareExport(
         }
         clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
         if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
-        val audio = if (clip.volume == 1f && EditChannel.ClipVolume !in exportCurves) emptyList() else listOf(
-            AudioAutomation { timeMs -> exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume) }
+        val audio = if (removeOriginalAudio) emptyList() else listOf(
+            AudioAutomation(clock.durationUs) { timeMs ->
+                exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume)
+            }
         )
         builder.setEffects(Effects(audio, effects)).build()
     }
@@ -261,7 +263,7 @@ internal suspend fun prepareExport(
     settings.musicUri?.let { uri ->
         val gainAt = musicGainSchedule(musicSections, musicVolume)
         val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
-            .setEffects(Effects(listOf(AudioAutomation(gainAt)), emptyList()))
+            .setEffects(Effects(listOf(AudioAutomation(gainAtMs = gainAt)), emptyList()))
             .build()
         sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)).buildUpon().setIsLooping(true).build())
     }

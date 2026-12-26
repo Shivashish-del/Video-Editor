@@ -102,7 +102,9 @@ class ReleaseSmokeRunner : Instrumentation() {
                 val video = tracks.single { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                 val audioUs = audio.getLong(MediaFormat.KEY_DURATION)
                 val videoUs = video.getLong(MediaFormat.KEY_DURATION)
-                check(abs(audioUs - videoUs) < 125_000L) { "Audio/video track duration drift: ${audioUs - videoUs} μs" }
+                check(abs(audioUs - videoUs) < 125_000L) {
+                    "Audio/video track duration drift: audio=$audioUs, video=$videoUs, expected=$expectedUs μs"
+                }
                 check(abs(videoUs - expectedUs) < 160_000L) { "Unexpected output duration: $videoUs vs $expectedUs" }
                 check(video.getInteger(MediaFormat.KEY_HEIGHT) == 360)
             } finally {
