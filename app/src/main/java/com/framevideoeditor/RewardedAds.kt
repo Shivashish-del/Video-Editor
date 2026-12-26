@@ -21,6 +21,7 @@ import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal val LocalRewardedAds = compositionLocalOf<RewardedAds> { error("Ad controller unavailable") }
@@ -124,9 +125,21 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                     finish(unavailable = true)
                     return@loadAndShowConsentFormIfRequired
                 }
+                // A missing SDK response must not indefinitely block an editing action.
+                activity.lifecycleScope.launch {
+                    delay(15_000)
+                    if (closed || request !== attempt || !loading) return@launch
+                    android.util.Log.w("LightCutAds", "Rewarded load timed out: ${placement.name}")
+                    finish(unavailable = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                    preloads.clear()
+                }
                 preloads.warm(placement, { loadAd(placement, it) }) ready@{ ready ->
                     if (closed || request !== attempt) return@ready
-                    if (!ready || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        finish()
+                        return@ready
+                    }
+                    if (!ready) {
                         finish(unavailable = true)
                         return@ready
                     }
@@ -138,7 +151,10 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                     loading = false
                     ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                         override fun onAdDismissedFullScreenContent() = finish()
-                        override fun onAdFailedToShowFullScreenContent(error: AdError) = finish(unavailable = true)
+                        override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                            android.util.Log.w("LightCutAds", "Rewarded show failed (${placement.name}): ${error.domain}/${error.code} ${error.message}")
+                            finish(unavailable = true)
+                        }
                     }
                     try {
                         ad.show(activity) { if (request === attempt) attempt.earned() }
@@ -173,7 +189,10 @@ internal class RewardedAds(private val activity: ComponentActivity) {
                 val extras = android.os.Bundle().apply { putString("npa", "1") }
                 val adRequest = AdRequest.Builder().addNetworkExtrasBundle(AdMobAdapter::class.java, extras).build()
                 RewardedAd.load(activity.applicationContext, adUnit(placement), adRequest, object : RewardedAdLoadCallback() {
-                    override fun onAdFailedToLoad(error: LoadAdError) = onLoaded(null)
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        android.util.Log.w("LightCutAds", "Rewarded load failed (${placement.name}): ${error.domain}/${error.code} ${error.message}")
+                        onLoaded(null)
+                    }
                     override fun onAdLoaded(ad: RewardedAd) = onLoaded(ad)
                 })
             } catch (_: RuntimeException) {
