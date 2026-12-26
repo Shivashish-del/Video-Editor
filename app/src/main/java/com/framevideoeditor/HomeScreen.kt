@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -40,7 +41,7 @@ fun EditorRoot() {
     if (project != null) {
         key(project.id) { FrameEditorScreen(project, store, onBack = ::closeProject) }
     } else {
-        Scaffold(topBar = { TopAppBar(title = { Text(listOf("Frame studio", "Templates", "Profile")[tab]) },
+        Scaffold(topBar = { TopAppBar(title = { Text(listOf(stringResource(R.string.app_name), "Templates", "Profile")[tab]) },
             actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Settings") } }) },
             bottomBar = {
                 NavigationBar {
@@ -99,7 +100,7 @@ fun EditorRoot() {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
             Text("Appearance · Dark")
             Text("Storage · Drafts on this device")
-            Text("Frame Video Editor · 0.1.0")
+            Text("${stringResource(R.string.app_name)} · 0.1.0")
         }
     }
     renaming?.let { project ->
