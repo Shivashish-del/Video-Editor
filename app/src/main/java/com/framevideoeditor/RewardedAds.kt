@@ -189,10 +189,15 @@ internal class RewardedAds(private val activity: ComponentActivity) {
         }
         sdkWaiters += ready
         if (sdkWaiters.size > 1) return
+        try {
+            MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
+                .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
+        } catch (_: RuntimeException) {
+            finishInitialization(false)
+            return
+        }
         activity.lifecycleScope.launch(Dispatchers.IO) {
             try {
-                MobileAds.setRequestConfiguration(RequestConfiguration.Builder()
-                    .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build())
                 MobileAds.initialize(activity.applicationContext) {
                     activity.runOnUiThread { finishInitialization(true) }
                 }
