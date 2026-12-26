@@ -32,8 +32,19 @@ class ProjectStore(context: Context) {
             .putString("edit:${copy.id}", prefs.getString("edit:$id", null)).apply()
     }
     fun delete(id: String) {
-        prefs.edit().putString("items", encode(list().filterNot { it.id == id })).remove("edit:$id").apply()
+        val edit = prefs.edit().putString("items", encode(list().filterNot { it.id == id })).remove("edit:$id")
+        RewardPlacement.entries.filter { it.lasting }.forEach { edit.remove(rewardKey(id, it)) }
+        edit.apply()
     }
+
+    internal fun rewardUnlocked(id: String, placement: RewardPlacement): Boolean =
+        placement.lasting && prefs.getBoolean(rewardKey(id, placement), false)
+
+    internal fun unlockReward(id: String, placement: RewardPlacement) {
+        if (placement.lasting && list().any { it.id == id }) prefs.edit().putBoolean(rewardKey(id, placement), true).apply()
+    }
+
+    private fun rewardKey(id: String, placement: RewardPlacement) = "reward:$id:${placement.name}"
     internal fun readEdit(id: String): EditorSnapshot? =
         prefs.getString("edit:$id", null)?.let { encoded ->
             runCatching { JSONObject(encoded).editorSnapshot() }.getOrNull()

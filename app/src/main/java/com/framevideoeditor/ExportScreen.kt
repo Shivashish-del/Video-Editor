@@ -30,6 +30,8 @@ internal fun ExportScreen(
     savedVideo: Uri?,
     error: String?,
     onCancel: () -> Unit,
+    adBusy: Boolean,
+    rewardRequired: Boolean,
     onDismiss: () -> Unit,
     onExport: (Int, Int, Int?, String) -> Unit
 ) {
@@ -48,7 +50,7 @@ internal fun ExportScreen(
     ModalBottomSheet(
         onDismissRequest = { if (!exporting) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = ModalBottomSheetDefaults.properties(shouldDismissOnBackPress = !exporting)
+        properties = ModalBottomSheetDefaults.properties(shouldDismissOnBackPress = !exporting && !adBusy)
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
@@ -108,8 +110,8 @@ internal fun ExportScreen(
                         Text("About $estimate for video", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (error == null) "Export" else "Try again")
+                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec) }, enabled = !adBusy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (rewardRequired) "Watch ad & export" else if (error == null) "Export" else "Try again")
                     }
                 }
             }

@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
 fun EditorRoot() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ProjectStore(context) }
+    val rewardedAds = LocalRewardedAds.current
+    var privacyError by remember { mutableStateOf(false) }
     var projects by remember { mutableStateOf(store.list()) }
     var projectId by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
@@ -100,6 +102,12 @@ fun EditorRoot() {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
             Text("Appearance · Dark")
             Text("Storage · Drafts on this device")
+            if (rewardedAds.needsPrivacyOptions) {
+                TextButton(onClick = { rewardedAds.showPrivacyOptions { privacyError = true } }) {
+                    Text("Ad privacy choices")
+                }
+            }
+            if (privacyError) Text("Ad privacy choices couldn’t load. Try again.", color = MaterialTheme.colorScheme.error)
             Text("${stringResource(R.string.app_name)} · 0.1.0")
         }
     }

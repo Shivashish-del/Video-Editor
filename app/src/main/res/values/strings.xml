@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Light Cut</string>
+    <string name="admob_application_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_rewarded_effects" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
+    <string name="admob_rewarded_export" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
+    <string name="admob_rewarded_adjust" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
 </resources>

@@ -212,10 +212,23 @@ private fun TimelineClipCard(
     }
 }
 class MainActivity : ComponentActivity() {
+    private lateinit var rewardedAds: RewardedAds
+
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { EditorTheme { EditorRoot() } }
+        rewardedAds = RewardedAds(this)
+        rewardedAds.refreshConsent()
+        setContent {
+            CompositionLocalProvider(LocalRewardedAds provides rewardedAds) {
+                EditorTheme { EditorRoot() }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        rewardedAds.close()
+        super.onDestroy()
     }
 }
 
@@ -224,6 +237,18 @@ class MainActivity : ComponentActivity() {
 fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val rewardedAds = LocalRewardedAds.current
+    val rewards = remember(project.id, store) {
+        ProjectRewards({ store.rewardUnlocked(project.id, it) }, { store.unlockReward(project.id, it) })
+    }
+    data class PendingReward(val placement: RewardPlacement, val proceed: () -> Unit)
+    var rewardPrompt by remember { mutableStateOf<PendingReward?>(null) }
+    var rewardError by remember { mutableStateOf<String?>(null) }
+    fun requestReward(placement: RewardPlacement, proceed: () -> Unit) {
+        if (rewardedAds.busy || rewardPrompt != null) return
+        if (rewards.needsReward(placement)) rewardPrompt = PendingReward(placement, proceed)
+        else proceed()
+    }
     var clips by remember { mutableStateOf(listOf<Clip>()) }
     var selected by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf("Media") }
@@ -898,6 +923,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     savedExport = withContext(Dispatchers.IO) {
                                         publishExport(context, output) { exportProgress = it }
                                     }
+                                    rewards.exportSaved()
                                 } catch (error: CancellationException) {
                                     throw error
                                 } catch (error: Exception) {
@@ -1537,11 +1563,56 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     if (showExport) {
         ExportScreen(exportResolution, clips.sumOf { it.playbackOffsetUs(it.length()) } / 1_000L,
             exporting, exportPhase, exportProgress, savedExport, exportError, onCancel = { if (exportPhase != ExportPhase.Saving) cancelExport() },
-            onDismiss = { showExport = false },
+            adBusy = rewardedAds.busy,
+            rewardRequired = rewards.needsReward(RewardPlacement.Export),
+            onDismiss = { if (!rewardedAds.busy) showExport = false },
             onExport = { height, bitrate, fps, codec ->
-                exportResolution = height
-                exportProject(bitrate, fps, codec)
+                requestReward(RewardPlacement.Export) {
+                    exportResolution = height
+                    exportProject(bitrate, fps, codec)
+                }
             })
+    }
+    rewardPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { rewardPrompt = null },
+            title = { Text(if (prompt.placement == RewardPlacement.Export) "Export video" else "Unlock ${prompt.placement.label}") },
+            text = { Text(if (prompt.placement == RewardPlacement.Export)
+                "Watch one rewarded ad for this export."
+                else "Watch one rewarded ad to unlock all ${prompt.placement.label.lowercase()} tools for this project.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    rewardPrompt = null
+                    player.pause()
+                    rewardedAds.watch(prompt.placement) { result ->
+                        when (result) {
+                            RewardResult.Earned -> {
+                                if (rewards.unlockIfEarned(prompt.placement, result)) prompt.proceed()
+                            }
+                            RewardResult.Closed -> rewardError = "Finish the rewarded ad to continue."
+                            RewardResult.Unavailable -> rewardError = "The rewarded ad isn’t available right now. Try again when you’re connected."
+                        }
+                    }
+                }) { Text("Watch ad") }
+            },
+            dismissButton = { TextButton(onClick = { rewardPrompt = null }) { Text("Cancel") } }
+        )
+    }
+    if (rewardedAds.loading) {
+        AlertDialog(
+            onDismissRequest = rewardedAds::cancelLoading,
+            title = { Text("Loading rewarded ad") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = rewardedAds::cancelLoading) { Text("Cancel") } }
+        )
+    }
+    rewardError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { rewardError = null },
+            title = { Text("Reward unavailable") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { rewardError = null }) { Text("OK") } }
+        )
     }
     mediaPicker?.let { kind ->
         MediaPickerScreen(imagesOnly = kind == "image", single = kind == "overlay", onDismiss = { mediaPicker = null }) { uris ->
@@ -1590,11 +1661,17 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         put("Video", EditChannel.entries.filter { it.videoTransform })
         if (selectedShape != null) put("Shape", EditChannel.entries.filter { it.shape })
         if (activeClip?.camera != null) put("Camera", EditChannel.entries.filter { it.camera })
-        put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
-        put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
+        if (!rewards.needsReward(RewardPlacement.Adjust)) {
+            put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
+        } else {
+            put("Color", listOf(EditChannel.Filter))
+        }
+        if (!rewards.needsReward(RewardPlacement.Effects)) {
+            put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
+        }
         val textChannels = EditChannel.entries.filter {
             (it.text && (overlayText.isNotBlank() || selectedTextLayer != null)) ||
-                (it.textEffect && effectTextLayer != null)
+                (it.textEffect && effectTextLayer != null && !rewards.needsReward(RewardPlacement.Effects))
         }
         if (textChannels.isNotEmpty()) put("Text", textChannels)
         if (stickerUris.isNotEmpty()) put("Layers", EditChannel.entries.filter { it.layer })
@@ -1718,7 +1795,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         "Filters" -> listOf(
-            EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" },
+            EditorTool("Adjust", Icons.Default.Tune) { requestReward(RewardPlacement.Adjust) { activeTool = "Adjust" } },
             EditorTool("Done", Icons.Default.Check) { activeTool = "Media" }
         )
         "Effects" -> buildList {
@@ -1892,8 +1969,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Edit", Icons.Default.ContentCut) { activeTool = "Edit" },
             EditorTool("Audio", Icons.Default.MusicNote) { activeTool = "Audio" },
             EditorTool("Text", Icons.Default.TextFields) { beginTextEdit() },
-            EditorTool("Effects", Icons.Default.AutoAwesome) { activeTool = "Effects" },
-            EditorTool("Adjust", Icons.Default.Tune) { activeTool = "Adjust" },
+            EditorTool("Effects", Icons.Default.AutoAwesome) { requestReward(RewardPlacement.Effects) { activeTool = "Effects" } },
+            EditorTool("Adjust", Icons.Default.Tune) { requestReward(RewardPlacement.Adjust) { activeTool = "Adjust" } },
             EditorTool("More", Icons.Default.MoreHoriz) { activeTool = "More" }
         )
     }

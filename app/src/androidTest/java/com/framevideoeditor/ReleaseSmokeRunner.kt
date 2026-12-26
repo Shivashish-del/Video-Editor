@@ -31,11 +31,51 @@ class ReleaseSmokeRunner : Instrumentation() {
     override fun onStart() {
         try {
             smoke()
+            rewardedPlacements()
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\nLIGHTCUT_RELEASE_SMOKE_PASS\n") })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply {
                 putString("stream", "\nLIGHTCUT_RELEASE_SMOKE_FAILED\n${Log.getStackTraceString(error)}")
             })
+        }
+    }
+
+    private fun rewardedPlacements() {
+        val store = ProjectStore(targetContext)
+        val first = store.create("Reward smoke")
+        val second = store.create("Reward isolation")
+        fun reopen(project: SavedProject): ProjectRewards {
+            val reopened = ProjectStore(targetContext)
+            return ProjectRewards({ reopened.rewardUnlocked(project.id, it) }, { reopened.unlockReward(project.id, it) })
+        }
+        try {
+            val before = JSONObject().editorSnapshot().copy(overlayText = "Draft reward checkpoint")
+            store.saveEdit(first.id, before, before.toJson().toString())
+            val gate = reopen(first)
+            check(RewardPlacement.entries.all(gate::needsReward))
+            for (placement in listOf(RewardPlacement.Effects, RewardPlacement.Adjust)) {
+                val dismissed = RewardCallback()
+                check(!gate.unlockIfEarned(placement, checkNotNull(dismissed.finish())))
+                check(reopen(first).needsReward(placement))
+                val earned = RewardCallback().apply { earned() }
+                check(gate.unlockIfEarned(placement, checkNotNull(earned.finish())))
+                check(!reopen(first).needsReward(placement))
+                check(reopen(second).needsReward(placement))
+            }
+            check(!gate.unlockIfEarned(RewardPlacement.Export, RewardResult.Unavailable))
+            check(gate.needsReward(RewardPlacement.Export))
+            check(gate.unlockIfEarned(RewardPlacement.Export, RewardResult.Earned))
+            repeat(3) { check(!gate.needsReward(RewardPlacement.Export)) }
+            check(reopen(first).needsReward(RewardPlacement.Export))
+            gate.exportSaved()
+            check(gate.needsReward(RewardPlacement.Export))
+            check(store.readEdit(first.id)?.overlayText == before.overlayText)
+            val demo = "ca-app-pub-3940256099942544/5224354917"
+            check(listOf(R.string.admob_rewarded_effects, R.string.admob_rewarded_export, R.string.admob_rewarded_adjust)
+                .all { targetContext.getString(it) == demo })
+        } finally {
+            store.delete(first.id)
+            store.delete(second.id)
         }
     }
 
@@ -102,6 +142,7 @@ class ReleaseSmokeRunner : Instrumentation() {
                 val video = tracks.single { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                 val audioUs = audio.getLong(MediaFormat.KEY_DURATION)
                 val videoUs = video.getLong(MediaFormat.KEY_DURATION)
+                println("LIGHTCUT_TRACK_US audio=$audioUs video=$videoUs expected=$expectedUs")
                 check(abs(audioUs - videoUs) < 125_000L) {
                     "Audio/video track duration drift: audio=$audioUs, video=$videoUs, expected=$expectedUs μs"
                 }

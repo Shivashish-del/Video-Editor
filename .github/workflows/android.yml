@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   build:
+    needs: device-smoke
+    if: ${{ !cancelled() && (needs.device-smoke.result == 'success' || needs.device-smoke.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
