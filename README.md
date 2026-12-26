@@ -1,4 +1,4 @@
-# Frame Video Editor
+# PulseSplice
 
 Kotlin + Jetpack Compose + AndroidX Media3 offline video editor.
 
@@ -15,7 +15,7 @@ Run:
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The GitHub Actions workflow produces Frame-Video-Editor-debug under the Actions run artifacts.
+The GitHub Actions workflow produces PulseSplice-debug under the Actions run artifacts.
 
 ## Stage 2 foundation complete
 
