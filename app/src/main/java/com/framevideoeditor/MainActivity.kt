@@ -231,9 +231,7 @@ private fun LumaScope(uri: Uri?, frameTimeMs: Long) {
 
 private data class SpeedPoint(val progress: Float, val speed: Float)
 
-private data class EffectKeyframe(val progress: Float, val x: Float, val y: Float, val scale: Float, val rotation: Float)
-
-private fun interpolateEffect(points: List<EffectKeyframe>, progress: Float): EffectKeyframe {
+internal fun interpolateEffect(points: List<EffectKeyframe>, progress: Float): EffectKeyframe {
     if (points.isEmpty()) return EffectKeyframe(progress, 0f, 0f, 1f, 0f)
     val sorted = points.sortedBy { it.progress }
     if (progress <= sorted.first().progress) return sorted.first()
@@ -470,7 +468,7 @@ fun FrameEditorScreen() {
     }
     fun appliedEffects() = effectStack.mapNotNull(::createAppliedEffect)
     val activeClip = clips.getOrNull(selected)
-    val effectProgress = ((positionMs - startMs).toFloat() / ((endMs.takeIf { it > startMs } ?: durationMs) - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    val effectProgress = keyframeProgressFromTimelineMs(positionMs, startMs, endMs.takeIf { it > startMs } ?: durationMs)
     val animatedEffect = interpolateEffect(effectKeyframes, effectProgress)
     val activeCaption = activeCaptionAt(captions, positionMs)
     val player = remember {
@@ -903,7 +901,7 @@ fun FrameEditorScreen() {
                         val transparent = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { setPixel(0, 0, android.graphics.Color.TRANSPARENT) }
                         visualOverlays.add(object : BitmapOverlay() {
                             private fun layerTransform(presentationTimeUs: Long): StickerTransform {
-                                val progress = ((presentationTimeUs / 1000L).toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
+                                val progress = keyframeProgressFromPresentationTimeUs(presentationTimeUs, sourceDurationUs)
                                 return interpolateStickerTransform(baseTransform, stickerKeyframes.getOrNull(layerIndex).orEmpty(), progress)
                             }
                             override fun getBitmap(presentationTimeUs: Long): Bitmap {
@@ -933,7 +931,7 @@ fun FrameEditorScreen() {
                         return value
                     }
                     override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
-                        val progress = (presentationTimeUs.toFloat() / sourceDurationUs.toFloat()).coerceIn(0f, 1f)
+                        val progress = keyframeProgressFromPresentationTimeUs(presentationTimeUs, sourceDurationUs)
                         val key = interpolateEffect(effectKeyframes, progress)
                         val followsNull = nullCreated && nullGroups.text
                         val scale = (key.scale * (if (followsNull) perspectiveDepthScale(nullZ) else 1f)).coerceIn(0.2f, 4f)
@@ -1193,16 +1191,16 @@ fun FrameEditorScreen() {
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .offset(x = ((animatedEffect.x + if (effectKeyframes.isNotEmpty()) 0f else overlayX + if (nullCreated && nullGroups.text) nullX else 0f) * maxWidth.value).dp, y = ((animatedEffect.y + if (effectKeyframes.isNotEmpty()) 0f else overlayY + if (nullCreated && nullGroups.text) nullY else 0f) * maxHeight.value).dp)
+                                        .offset(x = ((animatedEffect.x + (if (effectKeyframes.isEmpty()) overlayX else 0f) + if (nullCreated && nullGroups.text) nullX else 0f) * maxWidth.value).dp, y = ((animatedEffect.y + (if (effectKeyframes.isEmpty()) overlayY else 0f) + if (nullCreated && nullGroups.text) nullY else 0f) * maxHeight.value).dp)
                                         .graphicsLayer {
                                             val followsNull = nullCreated && nullGroups.text
-                                            val depthScale = if (followsNull) perspectiveDepthScale(nullZ) else 1f
+                                            val depthScale = animatedEffect.scale * if (followsNull) perspectiveDepthScale(nullZ) else 1f
                                             cameraDistance = 8f * density / depthScale
                                             rotationX = if (followsNull) nullRotationX else 0f
                                             rotationY = if (followsNull) nullRotationY else 0f
                                             scaleX = depthScale
                                             scaleY = depthScale
-                                            rotationZ = if (followsNull) nullRotationZ else 0f
+                                            rotationZ = animatedEffect.rotation + if (followsNull) nullRotationZ else 0f
                                             shadowElevation = if (nullCreated) kotlin.math.abs(nullZ) * 24f else 0f
                                         }
                                         .background(Color(0x55000000), RoundedCornerShape(4.dp))
@@ -1364,35 +1362,40 @@ fun FrameEditorScreen() {
                     "Text" -> {
                         Text("Text overlay · keyframe graph", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Add transform keyframes at the playhead. Position, scale and rotation interpolate in preview and export.", color = Color(0xFF9295A1), style = MaterialTheme.typography.bodySmall)
-                        var draggedKeyIndex by remember { mutableIntStateOf(-1) }
+                        var draggedKeyId by remember { mutableLongStateOf(-1L) }
+                        var didStartKeyframeEdit by remember { mutableStateOf(false) }
+                        val currentEffectKeyframes = androidx.compose.runtime.rememberUpdatedState(effectKeyframes)
                         Canvas(
                             Modifier.fillMaxWidth().height(112.dp)
                                 .background(Color(0xFF171920), RoundedCornerShape(8.dp))
-                                .pointerInput(effectKeyframes) {
+                                .pointerInput(Unit) {
                                     detectDragGestures(
                                         onDragStart = { touch ->
                                             val w = size.width.toFloat().coerceAtLeast(1f)
                                             val h = size.height.toFloat().coerceAtLeast(1f)
-                                            draggedKeyIndex = effectKeyframes.indices.minByOrNull { index ->
-                                                val point = effectKeyframes[index]
+                                            val keys = currentEffectKeyframes.value
+                                            draggedKeyId = keys.minByOrNull { point ->
                                                 val dx = point.progress * w - touch.x
                                                 val dy = h - ((point.scale - 0.2f) / 2.3f).coerceIn(0f, 1f) * h - touch.y
                                                 dx * dx + dy * dy
-                                            } ?: -1
+                                            }?.id ?: -1L
+                                            didStartKeyframeEdit = false
                                         },
                                         onDrag = { change, _ ->
-                                            val index = draggedKeyIndex
-                                            if (index in effectKeyframes.indices) {
+                                            val id = draggedKeyId
+                                            if (id >= 0L && currentEffectKeyframes.value.any { it.id == id }) {
                                                 val progress = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                                                 val scale = (0.2f + (1f - change.position.y / size.height.toFloat()).coerceIn(0f, 1f) * 2.3f).coerceIn(0.2f, 2.5f)
-                                                effectKeyframes = effectKeyframes.toMutableList().also { keys ->
-                                                    keys[index] = keys[index].copy(progress = progress, scale = scale)
-                                                }.sortedBy { it.progress }
+                                                if (!didStartKeyframeEdit) {
+                                                    rememberEdit()
+                                                    didStartKeyframeEdit = true
+                                                }
+                                                effectKeyframes = moveEffectKeyframe(currentEffectKeyframes.value, id, progress, scale)
                                                 change.consume()
                                             }
                                         },
-                                        onDragEnd = { draggedKeyIndex = -1; rememberEdit() },
-                                        onDragCancel = { draggedKeyIndex = -1 }
+                                        onDragEnd = { draggedKeyId = -1L; didStartKeyframeEdit = false },
+                                        onDragCancel = { draggedKeyId = -1L; didStartKeyframeEdit = false }
                                     )
                                 }.padding(8.dp)
                         ) {
@@ -1406,7 +1409,7 @@ fun FrameEditorScreen() {
                                     val x = point.progress * w
                                     val y = h - ((point.scale - 0.2f) / 2.3f).coerceIn(0f, 1f) * h
                                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                                    drawCircle(if (i == draggedKeyIndex) Color.White else Color(0xFF35D8C4), 6.dp.toPx(), Offset(x, y))
+                                    drawCircle(if (point.id == draggedKeyId) Color.White else Color(0xFF35D8C4), 6.dp.toPx(), Offset(x, y))
                                 }
                                 drawPath(path, Color(0xFF35D8C4), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
                             }
