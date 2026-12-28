@@ -87,16 +87,20 @@ def edit():
     tap("Edit")
     tap("Trim")
     snap("trim")
-    tap("Play")
+    row=find("Set start").get().bounds
+    y=row[1]-55
+    d.swipe(475,y,397,y,.55)
     time.sleep(1)
-    tap("Pause")
+    snap("seek")
     tap("Set start")
     snap("trimmed")
-    tap("Play")
-    time.sleep(.8)
-    tap("Pause")
+    d.swipe(475,y,375,y,.55)
+    time.sleep(1)
     tap("Split")
     snap("split")
+    back()
+    snap("after-split")
+    assert find("2 clips").exists
 
 def export():
     tap("Export")
@@ -104,6 +108,9 @@ def export():
     if find("720p").exists:
         tap("720p")
     tap("Watch ad & export")
+    tap("Cancel")
+    tap("Watch ad & export")
+    snap("export-declined")
     if find("Watch Ad and Export").wait(timeout=3): tap("Watch Ad and Export")
     find("Video ready").wait(timeout=100)
     snap("result")
@@ -140,6 +147,17 @@ try:
     tap("Browse device")
     time.sleep(2)
     snap("documents")
+    if not d(textContains="sample").exists(timeout=3):
+        tap("Show roots")
+        snap("roots")
+        if d(text="Videos").exists:
+            d(text="Videos").click()
+            time.sleep(1)
+            if d(text="Movies").exists:
+                d(text="Movies").click()
+            time.sleep(1)
+        else:
+            d.press("back")
     if d(textContains="sample").exists(timeout=5):
         d(textContains="sample").click()
         time.sleep(1)
@@ -156,12 +174,13 @@ try:
     snap("timeline")
     tap("Zoom timeline in")
     snap("zoom")
+    tap("Zoom timeline out")
     time.sleep(1)
     back()
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
     adb("shell","cmd","connectivity","airplane-mode","enable")
-    for fn in [effects]:
+    for fn in [edit,keys,export]:
         attempt(fn.__name__,fn)
 except Exception:
     snap("failure")

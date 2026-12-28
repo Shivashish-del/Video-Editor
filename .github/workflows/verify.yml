@@ -31,7 +31,6 @@ jobs:
         with:
           api-level: 30
           ram-size: 3072M
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none
           arch: x86_64
           target: google_apis
           emulator-boot-timeout: 300
