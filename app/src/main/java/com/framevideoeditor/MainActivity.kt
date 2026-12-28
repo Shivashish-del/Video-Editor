@@ -219,8 +219,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         rewardedAds = RewardedAds(this)
-        rewardedAds.refreshConsent()
         setContent {
+            LaunchedEffect(rewardedAds) {
+                withFrameNanos { }
+                rewardedAds.refreshConsent()
+            }
             CompositionLocalProvider(LocalRewardedAds provides rewardedAds) {
                 EditorTheme { EditorRoot() }
             }
@@ -704,14 +707,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (!continueJoinPreview) joinPreviewEnd = null
         previewError = null
         selected = index
-        durationMs = 0L
-        positionMs = fromMs ?: clip.startMs
-        player.setMediaItem(MediaItem.fromUri(clip.uri), positionMs)
-        player.prepare()
-        player.setPlaybackSpeed(clip.speed)
-        player.playWhenReady = autoplay
         startMs = clip.startMs
         endMs = clip.endMs
+        positionMs = fromMs ?: startMs
+        // Split segments share a decoder and source time base. Replacing the item
+        // here would clear the paused frame and reset the duration until STATE_READY.
+        val reuseSource = player.currentMediaItem?.localConfiguration?.uri == clip.uri &&
+            player.playbackState != Player.STATE_IDLE && player.duration > 0
+        if (reuseSource) {
+            durationMs = player.duration
+            if (endMs == 0L) endMs = durationMs
+            player.seekTo(positionMs)
+        } else {
+            durationMs = 0L
+            player.setMediaItem(MediaItem.fromUri(clip.uri), positionMs)
+            player.prepare()
+        }
+        player.setPlaybackSpeed(clip.speed)
+        player.playWhenReady = autoplay
     }
 
     LaunchedEffect(player, selected, activeClip) {

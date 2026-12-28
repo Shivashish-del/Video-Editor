@@ -10,6 +10,8 @@ import android.opengl.EGLContext
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -20,6 +22,11 @@ import androidx.media3.effect.BaseGlShaderProgram
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -51,24 +58,48 @@ internal enum class EffectGalleryFilter(val label: String) {
     }
 }
 
+private val thumbnailRenderer = Mutex()
+
 @Composable
 internal fun EffectsGallery(clip: Clip?, selected: FinishEffect?, effects: List<FinishEffect>, strength: (FinishEffect) -> Float, onSelect: (FinishEffect) -> Unit) {
     val context = LocalContext.current
     val sample = rememberClipFrame(clip?.uri, clip?.let { it.startMs + it.length() / 4 } ?: 0L)
     val previews = remember(sample) { mutableStateMapOf<FinishEffect, ImageBitmap>() }
-    LaunchedEffect(sample, effects) {
+    val visible = remember(effects) { mutableStateMapOf<FinishEffect, Boolean>() }
+    LaunchedEffect(sample, visible, effects) {
         val frame = sample ?: return@LaunchedEffect
-        val missing = effects.filterNot(previews::containsKey)
-        if (missing.isNotEmpty()) {
-            val results = withContext(Dispatchers.Default) {
-                runCatching { renderEffectPreviews(context, frame, missing) }.getOrDefault(emptyMap())
+        snapshotFlow { effects.filter { visible[it] == true } }.conflate().collect { onScreen ->
+            // Match the shader variants used by individual clips. Combining every
+            // catalog into one program can exhaust the GPU compiler on mobile.
+            val batches = onScreen.filterNot(previews::containsKey).groupBy { effect ->
+                when (effect) {
+                    in motionCatalogEffects, in outputEffects -> effect.category.name
+                    in catalogVideoEffects -> "catalog"
+                    else -> "standard"
+                }
             }
-            previews.putAll(results)
+            for (batch in batches.values) {
+                val results = thumbnailRenderer.withLock {
+                    withContext(Dispatchers.Default) {
+                        try {
+                            renderEffectPreviews(context, frame, batch)
+                        } catch (error: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            android.util.Log.w("EffectsGallery", "Unable to render thumbnails", error)
+                            emptyMap()
+                        }
+                    }
+                }
+                previews.putAll(results)
+            }
         }
     }
     GalleryGrid(effects) { effect, modifier ->
+        val card = modifier.onGloballyPositioned { coordinates ->
+            visible[effect] = !coordinates.boundsInWindow().isEmpty
+        }
         val amount = strength(effect)
-        GalleryCard(effect.label, previews[effect] ?: sample, selected == effect, modifier,
+        GalleryCard(effect.label, previews[effect] ?: sample, selected == effect, card,
             value = if (amount > 0f) "${(amount * 100).roundToInt()}%" else null, labelLines = 2) { onSelect(effect) }
     }
 }
@@ -77,7 +108,7 @@ private val toLinear = IntArray(256) { ((it / 255f).pow(2.2f) * 255f).roundToInt
 private val toDisplay = IntArray(256) { ((it / 255f).pow(1f / 2.2f) * 255f).roundToInt() }
 
 @UnstableApi
-private fun renderEffectPreviews(
+private suspend fun renderEffectPreviews(
     context: Context, frame: ImageBitmap, effects: List<FinishEffect>
 ): Map<FinishEffect, ImageBitmap> {
     val source = frame.asAndroidBitmap()
@@ -115,6 +146,7 @@ private fun renderEffectPreviews(
         shader.configure(width, height)
         val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         return effects.associateWith { effect ->
+            currentCoroutineContext().ensureActive()
             val usesLabel = effect in textEffects || effect in temporalEffects || effect == FinishEffect.ParentingHelper
             val look = if (usesLabel) VideoLook()
                 else VideoLook().withValue(EditChannel.valueOf(effect.name), EFFECT_SAMPLE_STRENGTH)

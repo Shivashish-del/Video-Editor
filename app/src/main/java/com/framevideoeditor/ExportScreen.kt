@@ -70,7 +70,7 @@ internal fun ExportScreen(
                 }
                 savedVideo != null -> {
                     Text("Video ready", style = MaterialTheme.typography.headlineSmall)
-                    Text("Saved to Movies/FrameEditor.")
+                    Text("Saved to Movies/PulseSplice.")
                     Button(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "video/mp4"
