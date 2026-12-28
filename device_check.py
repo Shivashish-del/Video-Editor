@@ -135,7 +135,10 @@ try:
     time.sleep(1)
     snap("launcher")
     print(adb("shell","am","start","-W","-n",package+"/.MainActivity"))
-    find("New project").wait(timeout=20)
+    if not find("New project").wait(timeout=15):
+        adb("shell","am","force-stop",package)
+        adb("shell","am","start","-W","-n",package+"/.MainActivity")
+        find("New project").wait(timeout=30)
     snap("home")
     tap("New project")
     time.sleep(2)
