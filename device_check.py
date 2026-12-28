@@ -154,28 +154,10 @@ try:
     tap("Zoom timeline out")
     time.sleep(1)
     back()
-    tap("Adjust")
-    tap("Cancel")
-    tap("Adjust")
-    snap("decline-confirmed")
-    tap("Watch Ad and Unlock")
-    time.sleep(4)
-    snap("ad-state")
-    if d.app_current()["activity"].endswith("AdActivity"):
-        d.press("back")
-        time.sleep(1)
-        snap("ad-back")
-        if d(textMatches="(?i)close|skip|lose reward|yes, close").exists:
-            d(textMatches="(?i)close|skip|lose reward|yes, close").click()
-    time.sleep(4)
-    snap("ad-outcome")
-    if find("Loading rewarded ad").exists:
-        tap("Cancel")
-    back()
-    if find("Effects").exists:
-        adb("shell","svc","wifi","disable")
-        adb("shell","svc","data","disable")
-        effects()
+    adb("shell","svc","wifi","disable")
+    adb("shell","svc","data","disable")
+    adb("shell","cmd","connectivity","airplane-mode","enable")
+    effects()
 except Exception:
     snap("failure")
     raise
