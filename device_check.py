@@ -144,31 +144,8 @@ try:
         tap("Add media")
     time.sleep(2)
     snap("picker")
-    tap("Browse device")
-    time.sleep(2)
-    snap("documents")
-    if not d(textContains="sample").exists(timeout=3):
-        tap("Show roots")
-        snap("roots")
-        if d(text="Videos").exists:
-            d(text="Videos").click()
-            time.sleep(1)
-            if d(text="Movies").exists:
-                d(text="Movies").click()
-            time.sleep(1)
-        else:
-            d.press("back")
-    if d(textContains="sample").exists(timeout=5):
-        d(textContains="sample").click()
-        time.sleep(1)
-        if d(textMatches="(?i)open|select").exists:
-            d(textMatches="(?i)open|select").click()
-    if not find("Add (1)").wait(timeout=6):
-        d.press("back")
-        if not find("Stock").exists:
-            tap("Add media")
-        tap("Stock")
-        tap("Media preview")
+    tap("Stock")
+    tap("Media preview")
     tap("Add (1)")
     time.sleep(4)
     snap("timeline")
@@ -177,11 +154,28 @@ try:
     tap("Zoom timeline out")
     time.sleep(1)
     back()
-    adb("shell","svc","wifi","disable")
-    adb("shell","svc","data","disable")
-    adb("shell","cmd","connectivity","airplane-mode","enable")
-    for fn in [edit,keys,export]:
-        attempt(fn.__name__,fn)
+    tap("Adjust")
+    tap("Cancel")
+    tap("Adjust")
+    snap("decline-confirmed")
+    tap("Watch Ad and Unlock")
+    time.sleep(4)
+    snap("ad-state")
+    if d.app_current()["activity"].endswith("AdActivity"):
+        d.press("back")
+        time.sleep(1)
+        snap("ad-back")
+        if d(textMatches="(?i)close|skip|lose reward|yes, close").exists:
+            d(textMatches="(?i)close|skip|lose reward|yes, close").click()
+    time.sleep(4)
+    snap("ad-outcome")
+    if find("Loading rewarded ad").exists:
+        tap("Cancel")
+    back()
+    if find("Effects").exists:
+        adb("shell","svc","wifi","disable")
+        adb("shell","svc","data","disable")
+        effects()
 except Exception:
     snap("failure")
     raise
