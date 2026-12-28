@@ -113,6 +113,18 @@ def export():
     tap(mode)
     snap("export")
     print("selected",mode,find(mode).get().attrib,flush=True)
+    target = mode
+    if mode == "4K" and d(textContains="cannot encode").exists(timeout=2):
+        assert d(textContains="3840 × 2160").exists
+        tap("Watch ad & export")
+        assert not find("Watch Ad and Export").exists
+        assert not find("Video ready").exists
+        assert "PulseSplice_" not in adb("shell","find","/sdcard/Movies","-type","f")
+        snap("unsupported")
+        print("4K blocked before ad and publication", flush=True)
+        tap("1080p")
+        assert not d(textContains="cannot encode").exists
+        target="1080p"
     tap("Watch ad & export")
     tap("Cancel")
     tap("Watch ad & export")
@@ -135,7 +147,7 @@ def export():
     probe = sp.run([ff, "-hide_banner", "-i", "exported.mp4"], capture_output=True,text=True).stderr
     print("Decoded audio + video",probe,flush=True)
     (out/"probe.txt").write_text(probe)
-    expected = "3840x2160" if mode=="4K" else "1920x1080"
+    expected = "3840x2160" if target=="4K" else "1920x1080"
     assert any(expected in line and "Video:" in line for line in probe.splitlines()), probe
     if find("Done").exists:
         tap("Done")

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33]
+        api: [30, 33]
         mode: [1080p, 4K]
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -19,13 +19,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 52246368512
+          run-id: 52254339577
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 96712212 app-release-unsigned.apk > PulseSplice.apk
+          head -c 96728596 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '922c96405cffd1361c8012e809846d061777e6678ce4a759078e3f08ba99a298  PulseSplice.apk' | sha256sum -c -
+          echo 'b1aa7330af7cbe8a630c3622ce7e9ec2664408ba4fb8775ffd9faf66cff8ce74  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
