@@ -14,7 +14,7 @@ def adb(*args):
     return run("adb", *args)
 
 ff = get_ffmpeg_exe()
-run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=360x640:rate=24","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-af","volume='if(lt(mod(t,1),0.5),7,0.03)':eval=frame","-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","sample.mp4")
+run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=640x360:rate=24","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-af","volume='if(lt(mod(t,1),0.5),7,0.03)':eval=frame","-t","3","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","sample.mp4")
 print(adb("install","-r","PulseSplice.apk"), flush=True)
 installed = adb("shell","pm","path",package).split("package:")[1].strip()
 assert adb("shell","sha256sum",installed).split()[0] == hashlib.sha256(open("PulseSplice.apk","rb").read()).hexdigest()
@@ -110,22 +110,32 @@ def edit():
 
 def export():
     tap("Export")
+    tap(mode)
     snap("export")
-    if find("720p").exists:
-        tap("720p")
     tap("Watch ad & export")
     tap("Cancel")
     tap("Watch ad & export")
     snap("export-declined")
     if find("Watch Ad and Export").wait(timeout=3): tap("Watch Ad and Export")
-    assert find("Video ready").wait(timeout=145)
+    for _ in range(150):
+        if find("Video ready").exists:
+            break
+        if find("Try again").exists or find("Watch ad & export").exists:
+            snap("export-error")
+            raise RuntimeError("Export returned to settings")
+        time.sleep(2)
+    assert find("Video ready").exists
     snap("result")
     files=adb("shell","find","/sdcard/Movies","-type","f").splitlines()
     print(files,flush=True)
     path=next(p for p in files if p.endswith(".mp4") and not p.endswith("sample.mp4"))
     adb("pull",path,"exported.mp4")
     sp.run([ff,"-v","error","-xerror","-i","exported.mp4","-map","0:v","-map","0:a","-f","null","-"],check=True)
-    print("Decoded audio + video",flush=True)
+    probe = sp.run([ff, "-hide_banner", "-i", "exported.mp4"], capture_output=True,text=True).stderr
+    print("Decoded audio + video",probe,flush=True)
+    (out/"probe.txt").write_text(probe)
+    expected = "3840x2160" if mode=="4K" else "1920x1080"
+    assert any(expected in line and "Video:" in line for line in probe.splitlines()), probe
     if find("Done").exists:
         tap("Done")
     media=adb("shell","content","query","--uri","content://media/external/video/media","--projection","_id:_display_name")
@@ -154,7 +164,7 @@ try:
         tap("Add media")
     time.sleep(2)
     snap("picker")
-    if mode=="edit":
+    if mode in ("edit","1080p","4K"):
         tap("Browse device")
         time.sleep(2)
         snap("documents")
@@ -194,7 +204,9 @@ try:
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
     adb("shell","cmd","connectivity","airplane-mode","enable")
-    if mode=="edit":
+    if mode in ("1080p","4K"):
+        export()
+    elif mode=="edit":
         edit()
         keys()
         back()
