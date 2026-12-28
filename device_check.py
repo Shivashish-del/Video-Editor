@@ -91,13 +91,13 @@ def edit():
     tap("Trim")
     snap("trim")
     row=find("Set start").get().bounds
-    y=row[1]-55
+    y=row[1]-83
     d.swipe(475,y,397,y,.55)
     time.sleep(1)
     snap("seek")
     tap("Set start")
     snap("trimmed")
-    d.swipe(475,y,375,y,.55)
+    d.swipe(475,y,385,y,.55)
     time.sleep(1)
     tap("Split")
     snap("split")
@@ -184,7 +184,7 @@ try:
         tap("Stock")
         tap("Media preview")
     tap("Add (1)")
-    time.sleep(4)
+    time.sleep(8)
     snap("timeline")
     tap("Zoom timeline in")
     snap("zoom")

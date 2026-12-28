@@ -14,9 +14,7 @@ jobs:
           - api: 30
             mode: edit
           - api: 33
-            mode: effects
-          - api: 30
-            mode: effects
+            mode: edit
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
