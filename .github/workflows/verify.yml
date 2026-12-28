@@ -7,6 +7,16 @@ permissions:
   actions: read
 jobs:
   device:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 30
+            mode: edit
+          - api: 33
+            mode: effects
+          - api: 30
+            mode: effects
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -14,13 +24,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 51975548698
+          run-id: 52246368512
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
           head -c 96712212 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '80b6361a666d474368d2f310947fc219c700006ba43c899afc369effdb43b8e5  PulseSplice.apk' | sha256sum -c -
+          echo 'bf7501896d8b75e1a2e4cac2c812e7c7e820b8ef3e7bd757499d15af8a07ea8c  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
@@ -29,16 +39,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: ${{ matrix.api }}
           ram-size: 3072M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           arch: x86_64
           target: google_apis
           emulator-boot-timeout: 300
           disable-animations: true
-          script: timeout 420 python -u device_check.py
+          script: timeout 420 python -u device_check.py ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: verification
+          name: verification-${{ matrix.api }}-${{ matrix.mode }}
           path: evidence/

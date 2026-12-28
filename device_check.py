@@ -1,5 +1,8 @@
 import subprocess as sp, time, traceback, re, hashlib, pathlib, os
 import uiautomator2 as u
+import sys
+from PIL import Image
+mode=sys.argv[1]
 from imageio_ffmpeg import get_ffmpeg_exe
 from xml.etree import ElementTree as ET
 
@@ -69,7 +72,7 @@ def effects():
     tap("Effects")
     snap("effects-declined")
     tap("Watch Ad and Unlock")
-    find("All effects").wait(timeout=45)
+    assert find("All effects").wait(timeout=45)
     snap("effects")
     for name in ["Vignette","Glow","Gaussian Blur","Blur"]:
         if find(name).exists:
@@ -101,6 +104,9 @@ def edit():
     back()
     snap("after-split")
     assert find("2 clips").exists
+    assert not find("0:00 / 0:00").exists
+    with Image.open(out/"after-split.png") as img:
+        assert max(hi-lo for lo,hi in img.convert("RGB").crop((260,215,460,680)).getextrema()) > 45
 
 def export():
     tap("Export")
@@ -112,7 +118,7 @@ def export():
     tap("Watch ad & export")
     snap("export-declined")
     if find("Watch Ad and Export").wait(timeout=3): tap("Watch Ad and Export")
-    find("Video ready").wait(timeout=100)
+    assert find("Video ready").wait(timeout=145)
     snap("result")
     files=adb("shell","find","/sdcard/Movies","-type","f").splitlines()
     print(files,flush=True)
@@ -140,6 +146,7 @@ try:
         adb("shell","am","start","-W","-n",package+"/.MainActivity")
         find("New project").wait(timeout=30)
     snap("home")
+    assert find("New project").exists
     tap("New project")
     time.sleep(2)
     snap("new")
@@ -147,8 +154,35 @@ try:
         tap("Add media")
     time.sleep(2)
     snap("picker")
-    tap("Stock")
-    tap("Media preview")
+    if mode=="edit":
+        tap("Browse device")
+        time.sleep(2)
+        snap("documents")
+        if not d(textContains="sample").exists(timeout=3):
+            tap("Show roots")
+            snap("roots")
+            if d(text="Videos").exists:
+                d(text="Videos").click()
+                time.sleep(1)
+                if d(text="Movies").exists:
+                    d(text="Movies").click()
+                time.sleep(1)
+            else:
+                d.press("back")
+        if d(textContains="sample").exists(timeout=5):
+            d(textContains="sample").click()
+            time.sleep(1)
+            if d(textMatches="(?i)open|select").exists:
+                d(textMatches="(?i)open|select").click()
+        if not find("Add (1)").wait(timeout=6):
+            d.press("back")
+            if not find("Stock").exists:
+                tap("Add media")
+            tap("Stock")
+            tap("Media preview")
+    else:
+        tap("Stock")
+        tap("Media preview")
     tap("Add (1)")
     time.sleep(4)
     snap("timeline")
@@ -160,9 +194,21 @@ try:
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
     adb("shell","cmd","connectivity","airplane-mode","enable")
-    effects()
+    if mode=="edit":
+        edit()
+        keys()
+        back()
+        adjust()
+        back()
+        export()
+    else:
+        effects()
+        assert find("Add keyframe").wait(timeout=10) or find("Remove keyframe").exists
+        time.sleep(3)
+        snap("effect-settled")
+        assert d.app_current()["package"] == package
 except Exception:
     snap("failure")
     raise
 finally:
-    (out/"logcat.txt").write_text(adb("logcat","-d","AndroidRuntime:E","LightCutAds:V","Ads:V","ActivityTaskManager:I","*:S"))
+    (out/"logcat.txt").write_text(adb("logcat","-d","EffectsGallery:V","AndroidRuntime:E","LightCutAds:V","Ads:V","ActivityTaskManager:I","*:S"))
