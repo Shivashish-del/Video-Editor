@@ -15,7 +15,7 @@ run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=360x640:rate=24","-f
 print(adb("install","-r","PulseSplice.apk"), flush=True)
 installed = adb("shell","pm","path",package).split("package:")[1].strip()
 assert adb("shell","sha256sum",installed).split()[0] == hashlib.sha256(open("PulseSplice.apk","rb").read()).hexdigest()
-adb("shell","pm","grant",package,"android.permission.READ_EXTERNAL_STORAGE")
+
 adb("push","sample.mp4","/sdcard/Movies/sample.mp4")
 adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Movies/sample.mp4")
 d = u.connect()
@@ -100,7 +100,7 @@ def export():
     if find("720p").exists:
         tap("720p")
     tap("Watch ad & export")
-    tap("Watch Ad and Export")
+    if find("Watch Ad and Export").wait(timeout=3): tap("Watch Ad and Export")
     find("Video ready").wait(timeout=100)
     snap("result")
     files=adb("shell","find","/sdcard/Movies","-type","f").splitlines()
@@ -124,14 +124,28 @@ try:
     tap("New project")
     time.sleep(2)
     snap("new")
-    if find("Add media").exists:
+    if not find("Import clips").exists and find("Add media").exists:
         tap("Add media")
     time.sleep(2)
     snap("picker")
-    tap("Media preview")
+    tap("Browse device")
+    time.sleep(2)
+    snap("documents")
+    if d(textContains="sample").exists(timeout=5):
+        d(textContains="sample").click()
+        time.sleep(1)
+        if d(textMatches="(?i)open|select").exists:
+            d(textMatches="(?i)open|select").click()
+    if not find("Add (1)").wait(timeout=6):
+        d.press("back")
+        if not find("Stock").exists:
+            tap("Add media")
+        tap("Stock")
+        tap("Media preview")
     tap("Add (1)")
     time.sleep(4)
     snap("timeline")
+    time.sleep(1)
     back()
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
