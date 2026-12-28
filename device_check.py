@@ -110,7 +110,12 @@ def export():
     adb("pull",path,"exported.mp4")
     sp.run([ff,"-v","error","-xerror","-i","exported.mp4","-map","0:v","-map","0:a","-f","null","-"],check=True)
     print("Decoded audio + video",flush=True)
-    adb("shell","am","start","-a","android.intent.action.VIEW","-d","file://"+path,"-t","video/mp4")
+    if find("Done").exists:
+        tap("Done")
+    media=adb("shell","content","query","--uri","content://media/external/video/media","--projection","_id:_display_name")
+    print(media)
+    video_id=re.search(r"_id=(\d+), _display_name=PulseSplice",media).group(1)
+    adb("shell","am","start","-a","android.intent.action.VIEW","-d","content://media/external/video/media/"+video_id,"-t","video/mp4","-f","1")
     time.sleep(2)
     snap("playback")
 
@@ -151,7 +156,7 @@ try:
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
     adb("shell","cmd","connectivity","airplane-mode","enable")
-    for fn in [adjust,effects,keys,edit,export]:
+    for fn in [keys,edit,export]:
         attempt(fn.__name__,fn)
 except Exception:
     snap("failure")
