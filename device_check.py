@@ -20,8 +20,9 @@ adb("push","sample.mp4","/sdcard/Movies/sample.mp4")
 adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Movies/sample.mp4")
 d = u.connect()
 d.set_orientation("natural")
-adb("shell","wm","size","900x1800")
-adb("shell","wm","density","300")
+d.settings["wait_timeout"] = 5
+adb("shell","wm","size","720x1500")
+adb("shell","wm","density","240")
 time.sleep(2)
 
 def snap(name):
