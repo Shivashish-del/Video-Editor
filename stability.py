@@ -121,7 +121,7 @@ def exports(count):
     seen = set()
     for i in range(1,count+1):
         tap('Export')
-        tap('360p')
+        tap('1080p' if mode=='layers1080' else '360p')
         tap('Watch ad & export')
         tap('Watch Ad and Export')
         assert find('Video ready').wait(timeout=130), 'encode failed'
@@ -131,6 +131,9 @@ def exports(count):
         seen = files
         adb('pull',new.pop(),'check.mp4')
         subprocess.run([ff,'-v','error','-xerror','-i','check.mp4','-map','0:v','-map','0:a','-f','null','-'],check=True)
+        if mode=='layers1080':
+            streams = subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
+            assert '1920x1080' in streams or '1080x1920' in streams, streams
         print('DECODED', i)
         tap('Done')
         memory('export-'+str(i))
@@ -155,7 +158,7 @@ def exercise():
         tap('Keyframes')
         assert find('Remove keyframe').wait(timeout=8)
         snap('restored-key')
-    elif mode=='layers':
+    elif mode in ('layers','layers1080'):
         tap('+ Add video overlay')
         stock('Afterglow')
         assert find('Remove video overlay').wait(timeout=40)
@@ -210,6 +213,8 @@ use_picker = mode in ('long','uhd','missing')
 if use_picker:
     prepare_media()
 try:
+    if mode.startswith('layers'):
+        time.sleep(65)
     launch()
     tap('New project')
     time.sleep(2)

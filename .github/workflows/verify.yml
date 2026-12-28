@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: layers}
+          - {api: 30, mode: layers1080}
           - {api: 33, mode: layers}
     runs-on: ubuntu-latest
     timeout-minutes: 27
