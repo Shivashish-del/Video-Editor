@@ -163,7 +163,9 @@ def exercise():
         back()
         tap('Effects')
         tap('Watch Ad and Unlock')
-        tap('Vignette',50)
+        assert find('All effects').wait(timeout=50)
+        snap('effects')
+        tap('Vignette',10)
         tap('Glow')
         snap('layers')
         back()
@@ -230,4 +232,6 @@ except Exception:
     snap('failure')
     raise
 finally:
-    (out/'logcat.txt').write_text(adb('logcat','-d','AndroidRuntime:E','ActivityTaskManager:I','MediaCodec:E','ExoPlayerImplInternal:E','*:S'))
+    (out/'exit.txt').write_text(adb('shell','dumpsys','activity','exit-info',package))
+    (out/'crash.txt').write_text(adb('logcat','-b','crash','-d'))
+    (out/'logcat.txt').write_text(adb('logcat','-d','ActivityManager:I','libc:E','lmkd:I','AndroidRuntime:E','ActivityTaskManager:I','MediaCodec:E','ExoPlayerImplInternal:E','*:S'))
