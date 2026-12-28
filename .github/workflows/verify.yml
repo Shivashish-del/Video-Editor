@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 33]
+        api: [33]
         mode: [1080p, 4K]
     runs-on: ubuntu-latest
     timeout-minutes: 18

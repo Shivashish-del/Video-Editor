@@ -112,6 +112,7 @@ def export():
     tap("Export")
     tap(mode)
     snap("export")
+    print("selected",mode,find(mode).get().attrib,flush=True)
     tap("Watch ad & export")
     tap("Cancel")
     tap("Watch ad & export")
@@ -195,6 +196,7 @@ try:
         tap("Media preview")
     tap("Add (1)")
     time.sleep(8)
+    assert find("0:00 / 0:03").wait(timeout=60), "Source metadata did not load"
     snap("timeline")
     tap("Zoom timeline in")
     snap("zoom")
