@@ -30,7 +30,7 @@ jobs:
         run: |
           head -c 96712212 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo 'bf7501896d8b75e1a2e4cac2c812e7c7e820b8ef3e7bd757499d15af8a07ea8c  PulseSplice.apk' | sha256sum -c -
+          echo '922c96405cffd1361c8012e809846d061777e6678ce4a759078e3f08ba99a298  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
