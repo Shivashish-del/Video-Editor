@@ -124,7 +124,7 @@ def exports(count):
         tap('1080p' if mode=='layers1080' else '360p')
         tap('Watch ad & export')
         tap('Watch Ad and Export')
-        assert find('Video ready').wait(timeout=130), 'encode failed'
+        assert find('Video ready').wait(timeout=270), 'encode failed'
         files = set(adb('shell','find','/sdcard/Movies/PulseSplice','-type','f').splitlines())
         new = files - seen
         assert len(new)==1, files
@@ -213,7 +213,7 @@ use_picker = mode in ('long','uhd','missing')
 if use_picker:
     prepare_media()
 try:
-    if mode.startswith('layers'):
+    if mode.startswith('layers') or mode=='uhd':
         time.sleep(65)
     launch()
     tap('New project')

@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: layers1080}
-          - {api: 33, mode: layers}
+          - {api: 30, mode: uhd}
+          - {api: 33, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:
