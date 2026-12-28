@@ -1,0 +1,30 @@
+name: Download signed PulseSplice d357ad4
+on:
+  push:
+    branches: [delivery/pulsesplice-d357ad4]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PulseSplice-release-unsigned
+          run-id: 52254339577
+          github-token: ${{ github.token }}
+      - name: Validate signed package
+        run: |
+          head -c 96728596 app-release-unsigned.apk > PulseSplice.apk
+          cat signed.tail >> PulseSplice.apk
+          echo 'b1aa7330af7cbe8a630c3622ce7e9ec2664408ba4fb8775ffd9faf66cff8ce74  PulseSplice.apk' | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk > certificate.txt
+          grep -F 'certificate SHA-256 digest: df83f53d3a94340e0e00b045a3032ed74ff99eec67fa71f30218da10a964144b' certificate.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PulseSplice-d357ad4-signed
+          path: PulseSplice.apk
+          if-no-files-found: error
+          retention-days: 90
