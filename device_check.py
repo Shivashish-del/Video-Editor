@@ -11,7 +11,7 @@ def adb(*args):
     return run("adb", *args)
 
 ff = get_ffmpeg_exe()
-run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=360x640:rate=24","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-af","volume='if(lt(mod(t,1),0.5),1,0.03)':eval=frame","-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","sample.mp4")
+run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=360x640:rate=24","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-af","volume='if(lt(mod(t,1),0.5),7,0.03)':eval=frame","-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","sample.mp4")
 print(adb("install","-r","PulseSplice.apk"), flush=True)
 installed = adb("shell","pm","path",package).split("package:")[1].strip()
 assert adb("shell","sha256sum",installed).split()[0] == hashlib.sha256(open("PulseSplice.apk","rb").read()).hexdigest()
@@ -65,10 +65,13 @@ def adjust():
 
 def effects():
     tap("Effects")
+    tap("Cancel")
+    tap("Effects")
+    snap("effects-declined")
     tap("Watch Ad and Unlock")
-    time.sleep(4)
+    find("All effects").wait(timeout=45)
     snap("effects")
-    for name in ["Blur","Gaussian Blur","Glow","Vignette"]:
+    for name in ["Vignette","Glow","Gaussian Blur","Blur"]:
         if find(name).exists:
             tap(name)
             snap("effect-applied")
@@ -151,12 +154,14 @@ try:
     tap("Add (1)")
     time.sleep(4)
     snap("timeline")
+    tap("Zoom timeline in")
+    snap("zoom")
     time.sleep(1)
     back()
     adb("shell","svc","wifi","disable")
     adb("shell","svc","data","disable")
     adb("shell","cmd","connectivity","airplane-mode","enable")
-    for fn in [keys,edit,export]:
+    for fn in [effects]:
         attempt(fn.__name__,fn)
 except Exception:
     snap("failure")
