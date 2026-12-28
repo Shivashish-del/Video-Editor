@@ -134,7 +134,7 @@ try:
     d.swipe(.5,.9,.5,.12,.3)
     time.sleep(1)
     snap("launcher")
-    d.app_start(package)
+    print(adb("shell","am","start","-W","-n",package+"/.MainActivity"))
     find("New project").wait(timeout=20)
     snap("home")
     tap("New project")
@@ -180,4 +180,4 @@ except Exception:
     snap("failure")
     raise
 finally:
-    (out/"logcat.txt").write_text(adb("logcat","-d","-t","500"))
+    (out/"logcat.txt").write_text(adb("logcat","-d","AndroidRuntime:E","LightCutAds:V","Ads:V","ActivityTaskManager:I","*:S"))
