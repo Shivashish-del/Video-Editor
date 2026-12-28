@@ -1,0 +1,145 @@
+import subprocess as sp, time, traceback, re, hashlib, pathlib, os
+import uiautomator2 as u
+from imageio_ffmpeg import get_ffmpeg_exe
+from xml.etree import ElementTree as ET
+
+out = pathlib.Path("evidence")
+package = "com.framevideoeditor"
+def run(*args):
+    return sp.check_output(args, text=True).strip()
+def adb(*args):
+    return run("adb", *args)
+
+ff = get_ffmpeg_exe()
+run(ff,"-loglevel","error","-f","lavfi","-i","testsrc2=size=360x640:rate=24","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-af","volume='if(lt(mod(t,1),0.5),1,0.03)':eval=frame","-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","sample.mp4")
+print(adb("install","-r","PulseSplice.apk"), flush=True)
+installed = adb("shell","pm","path",package).split("package:")[1].strip()
+assert adb("shell","sha256sum",installed).split()[0] == hashlib.sha256(open("PulseSplice.apk","rb").read()).hexdigest()
+adb("shell","pm","grant",package,"android.permission.READ_EXTERNAL_STORAGE")
+adb("push","sample.mp4","/sdcard/Movies/sample.mp4")
+adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Movies/sample.mp4")
+d = u.connect()
+d.set_orientation("natural")
+adb("shell","wm","size","900x1800")
+adb("shell","wm","density","300")
+time.sleep(2)
+
+def snap(name):
+    time.sleep(.8)
+    (out/(name+".png")).write_bytes(sp.check_output(["adb","exec-out","screencap","-p"]))
+    xml=d.dump_hierarchy()
+    (out/(name+".xml")).write_text(xml)
+    print(name, [n.get("text") or n.get("content-desc") for n in ET.fromstring(xml).iter("node") if n.get("text") or n.get("content-desc")],flush=True)
+
+def find(label):
+    return d.xpath('//*[@text="'+label+'" or @content-desc="'+label+'"]')
+def tap(label, timeout=5):
+    find(label).click(timeout=timeout)
+    time.sleep(.6)
+def back():
+    if find("All editing tools").exists:
+        tap("All editing tools")
+
+def attempt(name, fn):
+    try:
+        fn()
+    except Exception:
+        traceback.print_exc()
+        snap(name+"-error")
+        if find("Cancel").exists:
+            tap("Cancel")
+    back()
+
+def adjust():
+    tap("Adjust")
+    tap("Cancel")
+    tap("Adjust")
+    snap("declined")
+    tap("Watch Ad and Unlock")
+    assert find("Brightness").wait(timeout=35)
+    sliders=d(className="android.widget.SeekBar")
+    if sliders.count:
+        sliders[sliders.count-1].click(offset=(.74,.5))
+    snap("adjust")
+
+def effects():
+    tap("Effects")
+    tap("Watch Ad and Unlock")
+    time.sleep(4)
+    snap("effects")
+    for name in ["Blur","Gaussian Blur","Glow","Vignette"]:
+        if find(name).exists:
+            tap(name)
+            snap("effect-applied")
+            break
+
+def keys():
+    tap("Keyframes")
+    tap("Add keyframe")
+    snap("keyframes")
+    assert find("Remove keyframe").exists
+
+def edit():
+    tap("Edit")
+    tap("Trim")
+    snap("trim")
+    tap("Play")
+    time.sleep(1)
+    tap("Pause")
+    tap("Set start")
+    snap("trimmed")
+    tap("Play")
+    time.sleep(.8)
+    tap("Pause")
+    tap("Split")
+    snap("split")
+
+def export():
+    tap("Export")
+    snap("export")
+    if find("720p").exists:
+        tap("720p")
+    tap("Watch ad & export")
+    tap("Watch Ad and Export")
+    find("Video ready").wait(timeout=100)
+    snap("result")
+    files=adb("shell","find","/sdcard/Movies","-type","f").splitlines()
+    print(files,flush=True)
+    path=next(p for p in files if p.endswith(".mp4") and not p.endswith("sample.mp4"))
+    adb("pull",path,"exported.mp4")
+    sp.run([ff,"-v","error","-xerror","-i","exported.mp4","-map","0:v","-map","0:a","-f","null","-"],check=True)
+    print("Decoded audio + video",flush=True)
+    adb("shell","am","start","-a","android.intent.action.VIEW","-d","file://"+path,"-t","video/mp4")
+    time.sleep(2)
+    snap("playback")
+
+try:
+    d.press("home")
+    d.swipe(.5,.9,.5,.12,.3)
+    time.sleep(1)
+    snap("launcher")
+    d.app_start(package)
+    find("New project").wait(timeout=20)
+    snap("home")
+    tap("New project")
+    time.sleep(2)
+    snap("new")
+    if find("Add media").exists:
+        tap("Add media")
+    time.sleep(2)
+    snap("picker")
+    tap("Media preview")
+    tap("Add (1)")
+    time.sleep(4)
+    snap("timeline")
+    back()
+    adb("shell","svc","wifi","disable")
+    adb("shell","svc","data","disable")
+    adb("shell","cmd","connectivity","airplane-mode","enable")
+    for fn in [adjust,effects,keys,edit,export]:
+        attempt(fn.__name__,fn)
+except Exception:
+    snap("failure")
+    raise
+finally:
+    (out/"logcat.txt").write_text(adb("logcat","-d","-t","500"))
