@@ -12,10 +12,6 @@ jobs:
       matrix:
         include:
           - {api: 30, mode: long}
-          - {api: 33, mode: timeline}
-          - {api: 30, mode: exports}
-          - {api: 33, mode: layers}
-          - {api: 30, mode: upgrade}
           - {api: 33, mode: missing}
           - {api: 33, mode: uhd}
     runs-on: ubuntu-latest

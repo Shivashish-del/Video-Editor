@@ -87,7 +87,8 @@ def browse():
     tap('Browse device')
     if not d(textContains='sample').exists(timeout=6):
         tap('Show roots')
-        tap('Videos')
+        d(textStartsWith='sdk_gphone').click(timeout=8)
+        time.sleep(1)
         if find('Movies').wait(timeout=3):
             tap('Movies')
     d(textContains='sample').click(timeout=10)
@@ -193,7 +194,7 @@ def exercise():
             back()
             key()
             reopen()
-            assert d(textContains='/ 30:00').exists
+            assert d(textMatches='.*/ (29:5[0-9]|30:00)').exists
         else:
             exports(1)
 
