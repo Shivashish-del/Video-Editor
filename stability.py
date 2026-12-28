@@ -1,0 +1,232 @@
+"""Black-box release regression tests. Only run on a fresh disposable emulator."""
+import hashlib
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+import uiautomator2 as ui
+from imageio_ffmpeg import get_ffmpeg_exe
+
+mode = sys.argv[1]
+package = 'com.framevideoeditor'
+out = pathlib.Path('evidence')
+ff = get_ffmpeg_exe()
+sample = '/sdcard/Movies/sample.mp4'
+
+
+def adb(*args):
+    return subprocess.check_output(['adb', *args], text=True, timeout=50).strip()
+
+
+def install(name):
+    print(adb('install', '-r', name))
+    installed = adb('shell', 'pm', 'path', package).split('package:')[1].strip()
+    digest = adb('shell', 'sha256sum', installed).split()[0]
+    assert digest == hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
+    print('Installed', digest)
+
+
+def snap(name):
+    time.sleep(.8)
+    (out / (name+'.png')).write_bytes(subprocess.check_output(['adb','exec-out','screencap','-p'], timeout=20))
+    xml = d.dump_hierarchy()
+    (out / (name+'.xml')).write_text(xml)
+    print(name, [n.get('text') or n.get('content-desc') for n in ET.fromstring(xml).iter('node')
+                 if n.get('text') or n.get('content-desc')][:45])
+
+
+def find(label):
+    return d.xpath('//*[@text="'+label+'" or @content-desc="'+label+'"]')
+
+
+def tap(label, timeout=9):
+    find(label).click(timeout=timeout)
+    time.sleep(.6)
+
+
+def back():
+    if find('All editing tools').exists:
+        tap('All editing tools')
+
+
+def memory(label):
+    info = adb('shell','dumpsys','meminfo',package)
+    (out / (label+'.txt')).write_text(info)
+    print(label, [l for l in info.splitlines() if 'TOTAL' in l][:2])
+
+
+def launch():
+    adb('shell','am','start','-W','-n',package+'/.MainActivity')
+    assert find('New project').wait(timeout=30)
+
+
+def stock(name):
+    tap('Stock')
+    tap(name)
+    tap('Add (1)')
+
+
+def prepare_media():
+    size = '3840x2160' if mode=='uhd' else '640x360'
+    subprocess.run([ff,'-loglevel','error','-f','lavfi','-i',f'testsrc2=size={size}:rate=24',
+                    '-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3',
+                    '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','short.mp4'],check=True)
+    if mode=='long':
+        subprocess.run([ff,'-loglevel','error','-stream_loop','-1','-i','short.mp4','-t','1800',
+                        '-c','copy','sample.mp4'],check=True)
+    else:
+        pathlib.Path('short.mp4').rename('sample.mp4')
+    adb('push','sample.mp4',sample)
+    adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+sample)
+
+
+def browse():
+    tap('Browse device')
+    if not d(textContains='sample').exists(timeout=6):
+        tap('Show roots')
+        tap('Videos')
+        if find('Movies').wait(timeout=3):
+            tap('Movies')
+    d(textContains='sample').click(timeout=10)
+    time.sleep(1)
+    if d(textMatches='(?i)open|select').exists:
+        d(textMatches='(?i)open|select').click()
+    tap('Add (1)')
+
+
+def reopen():
+    time.sleep(3)
+    adb('shell','am','force-stop',package)
+    launch()
+    snap('reopened-home')
+    find('New project').all()[-1].click()
+    assert find('Export').wait(timeout=20)
+    time.sleep(4)
+    snap('restored')
+
+
+def key():
+    tap('Keyframes')
+    tap('Add keyframe')
+    assert find('Remove keyframe').wait(timeout=5)
+    snap('key')
+    back()
+
+
+def exports(count):
+    seen = set()
+    for i in range(1,count+1):
+        tap('Export')
+        tap('360p')
+        tap('Watch ad & export')
+        tap('Watch Ad and Export')
+        assert find('Video ready').wait(timeout=130), 'encode failed'
+        files = set(adb('shell','find','/sdcard/Movies/PulseSplice','-type','f').splitlines())
+        new = files - seen
+        assert len(new)==1, files
+        seen = files
+        adb('pull',new.pop(),'check.mp4')
+        subprocess.run([ff,'-v','error','-xerror','-i','check.mp4','-map','0:v','-map','0:a','-f','null','-'],check=True)
+        print('DECODED', i)
+        tap('Done')
+        memory('export-'+str(i))
+    snap('finished')
+
+
+def exercise():
+    if mode in ('upgrade','timeline'):
+        key()
+        tap('Edit')
+        d.swipe(.91,.94,.21,.94,.4)
+        for n in range(2,21 if mode=='timeline' else 3):
+            tap('Duplicate')
+            assert find(f'{n} clips').wait(timeout=4), n
+        back()
+        snap('duplicates')
+        if mode=='upgrade':
+            time.sleep(3)
+            install('PulseSplice.apk')
+        reopen()
+        assert find(f'{n} clips').exists
+        tap('Keyframes')
+        assert find('Remove keyframe').wait(timeout=8)
+        snap('restored-key')
+    elif mode=='layers':
+        tap('+ Add video overlay')
+        stock('Afterglow')
+        assert find('Remove video overlay').wait(timeout=40)
+        snap('overlay')
+        back()
+        tap('Effects')
+        tap('Watch Ad and Unlock')
+        tap('Vignette',50)
+        tap('Glow')
+        snap('layers')
+        back()
+        exports(1)
+    elif mode=='exports':
+        exports(10)
+    elif mode=='missing':
+        key()
+        time.sleep(3)
+        adb('shell','am','force-stop',package)
+        adb('shell','rm',sample)
+        reopen()
+        assert find('1 clips').exists
+        assert find('Retry preview').wait(timeout=20)
+        snap('missing-source')
+    else:
+        tap('Play')
+        time.sleep(1)
+        snap('playing')
+        assert not find('Retry preview').exists
+        if find('Pause').exists:
+            tap('Pause')
+        if mode=='long':
+            tap('Edit')
+            tap('Trim')
+            tap('Set start')
+            snap('trimmed')
+            back()
+            key()
+            reopen()
+            assert d(textContains='/ 30:00').exists
+        else:
+            exports(1)
+
+
+install('previous.apk' if mode=='upgrade' else 'PulseSplice.apk')
+d = ui.connect()
+d.set_orientation('natural')
+adb('shell','wm','size','720x1500')
+adb('shell','wm','density','240')
+use_picker = mode in ('long','uhd','missing')
+if use_picker:
+    prepare_media()
+try:
+    launch()
+    tap('New project')
+    time.sleep(2)
+    if not find('Import clips').exists:
+        tap('Add media')
+    if use_picker:
+        browse()
+    else:
+        stock('Tidal Light')
+    assert find('0:00 / 30:00' if mode=='long' else '0:00 / 0:03').wait(timeout=60)
+    snap('timeline')
+    memory('baseline')
+    adb('shell','svc','wifi','disable')
+    adb('shell','svc','data','disable')
+    adb('shell','cmd','connectivity','airplane-mode','enable')
+    exercise()
+    memory('end')
+    print('PASS',mode)
+except Exception:
+    snap('failure')
+    raise
+finally:
+    (out/'logcat.txt').write_text(adb('logcat','-d','AndroidRuntime:E','ActivityTaskManager:I','MediaCodec:E','ExoPlayerImplInternal:E','*:S'))

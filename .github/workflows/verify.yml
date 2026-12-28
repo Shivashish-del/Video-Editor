@@ -10,10 +10,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 33]
-        mode: [1080p, 4K]
+        include:
+          - {api: 30, mode: long}
+          - {api: 33, mode: timeline}
+          - {api: 30, mode: exports}
+          - {api: 33, mode: layers}
+          - {api: 30, mode: upgrade}
+          - {api: 33, mode: missing}
+          - {api: 33, mode: uhd}
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -21,12 +27,24 @@ jobs:
           name: PulseSplice-release-unsigned
           run-id: 52254339577
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: matrix.mode == 'upgrade'
+        with:
+          name: PulseSplice-release-unsigned
+          run-id: 51975548698
+          path: old
+          github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
           head -c 96728596 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
           echo 'b1aa7330af7cbe8a630c3622ce7e9ec2664408ba4fb8775ffd9faf66cff8ce74  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
+          if [ -d old ]; then
+            head -c 96712212 old/app-release-unsigned.apk > previous.apk
+            cat previous.tail >> previous.apk
+            echo '80b6361a666d474368d2f310947fc219c700006ba43c899afc369effdb43b8e5  previous.apk' | sha256sum -c -
+          fi
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -41,7 +59,7 @@ jobs:
           target: google_apis
           emulator-boot-timeout: 300
           disable-animations: true
-          script: timeout 600 python -u device_check.py ${{ matrix.mode }}
+          script: timeout 1200 python -u stability.py ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
