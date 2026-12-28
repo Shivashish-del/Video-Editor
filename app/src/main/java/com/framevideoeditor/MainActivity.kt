@@ -908,7 +908,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else -> null
     }
 
-    fun exportProject(bitrate: Int, fps: Int?, codec: String) {
+    fun exportProject(bitrate: Int, fps: Int?, codec: String, encoders: List<android.media.MediaCodecInfo>) {
         if (exporting) return
         val settings = currentSnapshot()
         val projectClips = exportClips(settings)
@@ -918,6 +918,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
         player.pause()
         val canvasAspect = projectSourceAspect
+        val requestedSize = ExportSize.forCanvas(settings.exportResolution, settings.canvasRatio.aspect ?: canvasAspect)
         exporting = true
         savedExport = null
         exportError = null
@@ -931,6 +932,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 val output = File(context.cacheDir, "lightcut_${java.util.UUID.randomUUID()}.mp4")
                 exportFile = output
                 val encoder = DefaultEncoderFactory.Builder(context)
+                    .setEnableFallback(false)
+                    .setVideoEncoderSelector { mime ->
+                        com.google.common.collect.ImmutableList.copyOf(encoders.filter { mime in it.supportedTypes })
+                    }
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
                     .build()
                 val transformer = Transformer.Builder(context).setEncoderFactory(encoder).setVideoMimeType(codec)
@@ -943,6 +948,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             exportTask = exportScope.launch {
                                 try {
                                     savedExport = withContext(Dispatchers.IO) {
+                                        requestedSize.verify(output)
                                         publishExport(context, output) { exportProgress = it }
                                     }
                                     rewards.exportSaved()
@@ -1583,17 +1589,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     var showAddTrack by remember { mutableStateOf(false) }
     if (showExport) {
-        ExportScreen(exportResolution, clips.sumOf { it.playbackOffsetUs(it.length()) } / 1_000L,
+        ExportScreen(exportResolution, projectAspect, clips.isNotEmpty() && clips.all { it.length() > 0 },
+            clips.sumOf { it.playbackOffsetUs(it.length()) } / 1_000L,
             exporting, exportPhase, exportProgress, savedExport, exportError, onCancel = { if (exportPhase != ExportPhase.Saving) cancelExport() },
             adBusy = rewardedAds.busy,
             rewardRequired = rewards.needsReward(RewardPlacement.Export),
             onDismiss = { if (!rewardedAds.busy) showExport = false },
-            onExport = { height, bitrate, fps, codec ->
+            onExport = { height, bitrate, fps, codec, encoders ->
                 val error = exportReadiness(exportClips(currentSnapshot()))
                 if (error != null) exportError = error
                 else requestReward(RewardPlacement.Export) {
                     exportResolution = height
-                    exportProject(bitrate, fps, codec)
+                    exportProject(bitrate, fps, codec, encoders)
                 }
             })
     }

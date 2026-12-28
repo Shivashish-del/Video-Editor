@@ -30,7 +30,7 @@ internal suspend fun prepareExport(
 ): Composition {
     val removeOriginalAudio = settings.removeOriginalAudio
     val canvasRatio = settings.canvasRatio
-    val exportResolution = settings.exportResolution
+    val size = ExportSize.forCanvas(settings.exportResolution, canvasRatio.aspect ?: sourceAspect)
     val rotationDegrees = settings.rotationDegrees
     val stickerTransforms = settings.stickerTransforms
     val stickerUris = settings.stickerUris
@@ -90,7 +90,7 @@ internal suspend fun prepareExport(
         if (outputLength > 0) musicSections.add(AudioSection(outputLength, musicBase,
             exportCurves[EditChannel.MusicVolume].orEmpty()) { sourceMs(it * 1_000L) })
         // Scale before expensive shader passes and keep every clip on one project canvas.
-        effects.add(Presentation.createForHeight(exportResolution))
+        effects.add(Presentation.createForHeight(settings.exportResolution))
         if (rotationDegrees != 0) {
             effects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotationDegrees.toFloat()).build())
         }
@@ -122,9 +122,7 @@ internal suspend fun prepareExport(
         }
         val windows = projectClips.transitionWindows(index) { offset -> offset * 1_000L }
         if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows, clock::sourceAt).effects)
-        val outputAspect = canvasRatio.aspect ?: sourceAspect
-        effects.add(Presentation.createForAspectRatio(outputAspect, Presentation.LAYOUT_SCALE_TO_FIT))
-        effects.add(Presentation.createForHeight(exportResolution))
+        effects.add(Presentation.createForWidthAndHeight(size.width, size.height, Presentation.LAYOUT_SCALE_TO_FIT))
         val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         val useBlend = clip.shapes.any { it.blend != LayerBlend.Normal } ||
             stickerTransforms.take(stickerUris.size).any { it.blend != LayerBlend.Normal }
@@ -259,7 +257,7 @@ internal suspend fun prepareExport(
     val sequences = mutableListOf<EditedMediaItemSequence>()
     if (mixedCanvasAspect != null) {
         // Media3 composites its primary (first video) sequence above the other inputs.
-        sequences.add(overlaySequence(exportOverlays, projectTimeUs, mixedCanvasAspect, exportResolution))
+        sequences.add(overlaySequence(exportOverlays, projectTimeUs, mixedCanvasAspect, size.height))
     }
     sequences.add(videoSequence)
     settings.musicUri?.let { uri ->

@@ -3,7 +3,9 @@ package com.framevideoeditor
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import android.media.MediaCodecList
+import android.media.MediaCodecInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.common.MimeTypes
 import java.util.Locale
 import androidx.compose.foundation.layout.*
@@ -23,6 +25,8 @@ internal val exportResolutions = listOf(360, 480, 720, 1080, 1440, 2160)
 @Composable
 internal fun ExportScreen(
     resolution: Int,
+    aspect: Float,
+    clipsReady: Boolean,
     sourceDurationMs: Long,
     exporting: Boolean,
     phase: ExportPhase,
@@ -33,19 +37,27 @@ internal fun ExportScreen(
     adBusy: Boolean,
     rewardRequired: Boolean,
     onDismiss: () -> Unit,
-    onExport: (Int, Int, Int?, String) -> Unit
+    onExport: (Int, Int, Int?, String, List<MediaCodecInfo>) -> Unit
 ) {
     val context = LocalContext.current
     var height by remember { mutableIntStateOf(resolution) }
     var bitrate by remember { mutableFloatStateOf(8f) }
     var fps by remember { mutableStateOf<Int?>(null) }
     var codec by remember { mutableStateOf(MimeTypes.VIDEO_H264) }
-    val supportsHevc = remember {
-        runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
-                it.isEncoder && MimeTypes.VIDEO_H265 in it.supportedTypes
-            }
-        }.getOrDefault(false)
+    val encoders by produceState<List<MediaCodecInfo>?>(null) {
+        value = withContext(Dispatchers.IO) { runCatching { videoEncoders() }.getOrDefault(emptyList()) }
+    }
+    val size = ExportSize.forCanvas(height, aspect)
+    val available = remember(encoders, size, codec) { encoders.orEmpty().supporting(size, codec) }
+    val supportsHevc = encoders.orEmpty().any { MimeTypes.VIDEO_H265 in it.supportedTypes }
+    val problem = when {
+        !clipsReady -> "Waiting for clip duration. Check that the source is accessible."
+        encoders == null -> "Checking encoder support…"
+        available.isEmpty() -> {
+            val format = if (codec == MimeTypes.VIDEO_H264) "H.264" else "HEVC"
+            "This device cannot encode $size with $format. Choose a different codec or resolution."
+        }
+        else -> null
     }
     ModalBottomSheet(
         onDismissRequest = { if (!exporting) onDismiss() },
@@ -84,7 +96,7 @@ internal fun ExportScreen(
                 }
                 else -> {
                     Text("Export settings", style = MaterialTheme.typography.headlineSmall)
-                    Text("Resolution")
+                    Text("Resolution · $size")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         exportResolutions.forEach { value ->
                             FilterChip(selected = height == value, onClick = { height = value },
@@ -109,8 +121,8 @@ internal fun ExportScreen(
                         val estimate = String.format(Locale.getDefault(), "%.1f MB", megabytes)
                         Text("About $estimate for video", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec) }, enabled = !adBusy, modifier = Modifier.fillMaxWidth()) {
+                    (problem ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec, available) }, enabled = !adBusy && problem == null, modifier = Modifier.fillMaxWidth()) {
                         Text(if (rewardRequired) "Watch ad & export" else if (error == null) "Export" else "Try again")
                     }
                 }
