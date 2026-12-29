@@ -1032,6 +1032,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var selectedEffect by remember { mutableStateOf<FinishEffect?>(null) }
     var effectFilter by remember { mutableStateOf(EffectGalleryFilter.All) }
     var maskControl by remember { mutableStateOf(EditChannel.MaskSize) }
+    var pendingMaskGraph by remember(selected) { mutableStateOf<EditChannel?>(null) }
+    LaunchedEffect(activeTool) { if (activeTool != "Mask") pendingMaskGraph = null }
     var colorControl by remember { mutableStateOf(EditChannel.Brightness) }
     var cameraChannel by remember { mutableStateOf(EditChannel.CameraX) }
     var trackFrom by remember(selected) { mutableStateOf<Long?>(null) }
@@ -1177,7 +1179,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var linkClips by remember { mutableStateOf(false) }
     var transformAxis by remember { mutableStateOf(EditChannel.Z) }
     var keyframeGroup by remember { mutableStateOf("Video") }
-    var keyframeChannel by remember { mutableStateOf(EditChannel.Z) }
+    var keyframeChannel by remember { mutableStateOf(EditChannel.Opacity) }
     var positionAxis by remember { mutableStateOf(EditChannel.PositionX) }
     var showPosition by remember { mutableStateOf(false) }
     fun updateChroma(change: (ChromaKey) -> ChromaKey) {
@@ -1428,6 +1430,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val to = graphEnd(channel)
         if (to <= from) return
         val time = positionMs.coerceIn(from, to)
+        player.pause()
+        if (time != positionMs) {
+            positionMs = time
+            player.seekTo(time)
+        }
         val points = pointsFor(clip, channel)
         rememberEdit()
         if (points.any { it.timeMs == time }) {
@@ -1713,7 +1720,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         put("Speed", listOf(EditChannel.Speed))
         if (activeClip?.videoOverlay != null) put("Overlay", EditChannel.entries.filter { it.overlay })
         put("Mask", EditChannel.entries.filter { it.mask })
-        put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
+        put("Effects", videoEffectChannels)
         put("Adjust", EditChannel.entries.filter { it.adjustment })
         put("Filter", listOf(EditChannel.Filter))
         if (selectedShape != null) put("Shape", EditChannel.entries.filter { it.shape })
@@ -1728,12 +1735,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (nullCreated) put("Null", EditChannel.entries.filter { it in EditChannel.NullX..EditChannel.NullRotation })
         if (clipChroma.enabled) put("Chroma", EditChannel.entries.filter { it.chroma })
         if (clipRemoval.enabled) put("Cutout", EditChannel.entries.filter { it.cutout })
-
     }
     fun openGraph(group: String, channel: EditChannel? = null) {
-        if (group !in graphGroups) return
+        if (group !in graphGroups) {
+            Toast.makeText(context, "Enable the tool or select its layer first.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val show = {
             if (group == "Mask" && !clipMask.enabled) {
+                pendingMaskGraph = channel ?: maskControl
                 activeTool = "Mask"
             } else {
                 keyframeGroup = group
@@ -2357,7 +2367,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             "Depth" -> EditChannel.NullDepth
                             else -> EditChannel.NullRotation
                         })
-                        else -> openGraph("Video", EditChannel.Z)
+                        else -> openGraph("Video", EditChannel.Opacity)
                     }
                 }, enabled = activeClip != null && textDraft == null) {
                     val color = if (activeTool == "Keyframes") MaterialTheme.colorScheme.primary else LocalContentColor.current
@@ -2867,6 +2877,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 if (shape != clipMask.shape) {
                                     rememberEdit()
                                     updateMask { it.copy(shape = shape) }
+                                    pendingMaskGraph?.let { property ->
+                                        keyframeGroup = "Mask"
+                                        keyframeChannel = property
+                                        maskControl = property
+                                        pendingMaskGraph = null
+                                        activeTool = "Keyframes"
+                                    }
                                 }
                             }
                         })
@@ -2904,7 +2921,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             style = MaterialTheme.typography.bodySmall)
                     }
                     "Keyframes" -> {
-                        Text("$selectedGraphGroup keyframes", style = MaterialTheme.typography.titleMedium)
+                        GraphPicker(selectedGraphGroup, graphGroups, activeGraph) { group, channel -> openGraph(group, channel) }
                         if (selectedGraphGroup == "Layers" && stickerUris.size > 1) {
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 stickerUris.indices.forEach { index ->
@@ -2915,7 +2932,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (graphChannels.size > 1) {
                             key(selectedGraphGroup) {
                                 val scroll = androidx.compose.foundation.lazy.rememberLazyListState(
-                                    initialFirstVisibleItemIndex = if (graphChannels.size > 8) graphChannels.indexOf(activeGraph).coerceAtLeast(0) else 0)
+                                    initialFirstVisibleItemIndex = if (graphChannels.size > 10) graphChannels.indexOf(activeGraph).coerceAtLeast(0) else 0)
+                                LaunchedEffect(activeGraph) {
+                                    val index = graphChannels.indexOf(activeGraph)
+                                    if (index >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                                        scroll.scrollToItem(index)
+                                    }
+                                }
                                 LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     itemsIndexed(graphChannels) { _, channel ->
                                         FilterChip(activeGraph == channel, { keyframeChannel = channel },
@@ -3227,7 +3250,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             activeTool = "Keyframes"
                         }) { Text("Speed keyframes") }
                         val base = channelValue(EditChannel.Speed)
-                        val ramp = activeClip?.speedPoints?.takeIf { it.size >= 2 }
+                        val ramp = activeClip?.speedPoints?.takeIf { it.isNotEmpty() }
                             ?: listOf(SpeedPoint(0f, base), SpeedPoint(1f, base))
                         var selectedPoint by remember(selected) { mutableIntStateOf(0) }
                         val pointIndex = selectedPoint.coerceIn(ramp.indices)
@@ -3249,7 +3272,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 saveRamp(ramp.toMutableList().also { it[pointIndex] = point.copy(speed = value) })
                             }, reference = 1f)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            val canAdd = effectProgress > 0f && effectProgress < 1f &&
+                            val canAdd = endMs > startMs &&
                                 ramp.none { kotlin.math.abs(it.progress - effectProgress) < .008f }
                             TextButton(enabled = canAdd, onClick = {
                                 rememberEdit()

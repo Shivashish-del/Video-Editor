@@ -283,6 +283,10 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     val mask: Boolean get() = this in MaskX..MaskFeather
 }
 
+internal val videoEffectChannels by lazy {
+    EditChannel.entries.filter { it.effect != null && !it.textEffect }
+}
+
 internal enum class KeyEasing(val label: String) {
     Linear("Linear"), EaseIn("Ease in"), EaseOut("Ease out"), Smooth("Ease in/out"), Hold("Hold");
 

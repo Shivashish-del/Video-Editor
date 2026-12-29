@@ -1,5 +1,11 @@
 package com.framevideoeditor
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -52,5 +58,59 @@ internal fun KeyframeEditor(
             }) { Text("Save keyframe") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+internal fun GraphPicker(
+    group: String,
+    groups: Map<String, List<EditChannel>>,
+    active: EditChannel,
+    onPick: (String, EditChannel) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("$group keyframes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = { open = true }) { Text("All properties") }
+    }
+    if (!open) return
+    var search by remember { mutableStateOf("") }
+    val query = search.trim()
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Keyframe property") },
+        text = {
+            Column {
+                OutlinedTextField(search, { search = it }, label = { Text("Search tools and effects") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                val matches = groups.mapValues { (category, channels) ->
+                    channels.filter { category.contains(query, true) || it.label.contains(query, true) }
+                }.filterValues { it.isNotEmpty() }
+                if (matches.isEmpty()) Text("No matching properties", Modifier.padding(vertical = 16.dp))
+                key(query) {
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        matches.forEach { (category, channels) ->
+                            item {
+                                Text(category, color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(top = 12.dp))
+                            }
+                            items(channels.size) { index ->
+                                val channel = channels[index]
+                                TextButton(onClick = {
+                                    open = false
+                                    onPick(category, channel)
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(channel.label, modifier = Modifier.weight(1f),
+                                        color = MaterialTheme.colorScheme.onSurface)
+                                    if (channel == active) Text("Selected")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } }
     )
 }
