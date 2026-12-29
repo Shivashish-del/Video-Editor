@@ -1249,9 +1249,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
         when {
-            channel == EditChannel.OverlayX -> clip?.videoOverlay?.x ?: channel.neutral
-            EditChannel.OverlayY -> clip?.videoOverlay?.y ?: channel.neutral
-            EditChannel.Speed -> clip?.speedCurves().orEmpty()
+            channel == EditChannel.Speed -> clip?.speedCurves().orEmpty()
             channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
             channel.shape -> selectedShape?.curves.orEmpty()
             channel.textEffect -> effectTextLayer?.curves.orEmpty()
@@ -1301,6 +1299,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (channel.text && selectedTextLayer != null) return selectedTextLayer.baseValue(channel)
         val initialText = if (effectKeyframes.isEmpty()) EffectKeyframe(0f, overlayX, overlayY, 1f, 0f) else interpolateEffect(effectKeyframes, 0f)
         return when (channel) {
+            EditChannel.OverlayX -> clip?.videoOverlay?.x ?: channel.neutral
+            EditChannel.OverlayY -> clip?.videoOverlay?.y ?: channel.neutral
             EditChannel.Speed -> clip?.speed ?: 1f
             EditChannel.ClipVolume -> clip?.volume ?: 1f
             EditChannel.MusicVolume -> clip?.musicGain ?: musicVolume
