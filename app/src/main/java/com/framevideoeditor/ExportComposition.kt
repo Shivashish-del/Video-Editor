@@ -48,7 +48,12 @@ internal suspend fun prepareExport(
         projectClips.forEach { clip ->
             val layer = clip.videoOverlay
             val window = clip.videoOverlayWindow()
-            if (layer != null && window != null) add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window))
+            if (layer != null && window != null) {
+                val clock = clip.timeMap()
+                add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window) { offsetUs ->
+                    layer.at(clip.curves, clip.startMs + clock.sourceAt(offsetUs) / 1_000L)
+                })
+            }
             projectTimeUs += clip.playbackOffsetUs(clip.length())
         }
     }

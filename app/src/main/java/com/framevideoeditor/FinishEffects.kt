@@ -241,7 +241,8 @@ internal data class VideoLook(
     val contrast: Float = 1f,
     val saturation: Float = 1f,
     val filter: VideoFilter = VideoFilter.None,
-    val adjustments: Map<EditChannel, Float> = emptyMap()
+    val adjustments: Map<EditChannel, Float> = emptyMap(),
+    val opacity: Float = 1f
 ) {
     fun withoutEffects() = copy(strengths = emptyMap(), blur = 0f, vignette = 0f)
 }
@@ -276,6 +277,7 @@ uniform vec4 uCreative;
 uniform vec4 uWarp;
 uniform vec4 uBlurs;
 uniform vec3 uStylized;
+uniform float uClipOpacity;
 uniform vec4 uColorStyles;
 uniform vec4 uLightStyles;
 uniform vec4 uTextureStyles;
@@ -713,7 +715,7 @@ void main() {
     }
     // MOTION_MATTE
     // OUTPUT_APPLY
-    gl_FragColor = color;
+    gl_FragColor = color * uClipOpacity;
 }
 """
 
@@ -791,6 +793,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 program.setFloatsUniform("uBlurs", floatArrayOf(values[FinishEffect.GaussianBlur] ?: 0f,
                     values[FinishEffect.DirectionalBlur] ?: 0f, values[FinishEffect.ZoomBlur] ?: 0f,
                     values[FinishEffect.SpinBlur] ?: 0f))
+                program.setFloatUniform("uClipOpacity", current.opacity.coerceIn(0f, 1f))
                 program.setFloatsUniform("uColorStyles", floatArrayOf(values[FinishEffect.Solarize] ?: 0f,
                     values[FinishEffect.Threshold] ?: 0f, values[FinishEffect.HueShift] ?: 0f, values[FinishEffect.CrossProcess] ?: 0f))
                 program.setFloatsUniform("uLightStyles", floatArrayOf(values[FinishEffect.LightRays] ?: 0f,

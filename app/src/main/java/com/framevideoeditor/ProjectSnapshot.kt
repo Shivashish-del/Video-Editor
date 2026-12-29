@@ -17,7 +17,8 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     .put("z", clip.transform.z.toDouble()).put("mirror", clip.transform.mirrored)
                     .put("positionX", clip.transform.positionX.toDouble())
                     .put("positionY", clip.transform.positionY.toDouble())
-                    .put("positionZ", clip.transform.positionZ.toDouble()))
+                    .put("positionZ", clip.transform.positionZ.toDouble())
+                    .put("scale", clip.transform.scale.toDouble()))
                 clip.look?.let { look ->
                     put("look", JSONObject().apply {
                         put("filter", look.filter.label)
@@ -106,7 +107,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     }
                 })
                 put("speedPoints", JSONArray().apply {
-                    clip.speedPoints.forEach { put(JSONObject().put("progress", it.progress.toDouble()).put("speed", it.speed.toDouble())) }
+                    clip.speedPoints.forEach { put(JSONObject().put("progress", it.progress.toDouble()).put("speed", it.speed.toDouble()).put("easing", it.easing.name)) }
                 })
             })
         }
@@ -178,7 +179,8 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     x = axisValue("x", 80f), y = axisValue("y", 80f), z = axisValue("z", 180f),
                     mirrored = transform.optBoolean("mirror"),
                     positionX = axisValue("positionX", 1f), positionY = axisValue("positionY", 1f),
-                    positionZ = axisValue("positionZ", 1f)
+                    positionZ = axisValue("positionZ", 1f),
+                    scale = transform.optDouble("scale", 1.0).toFloat().coerceIn(EditChannel.Scale.range)
                 )
             } ?: VideoTransform(),
             look = optJSONObject("look")?.let { look ->
@@ -258,7 +260,10 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                     mask.withValue(channel, saved.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
                 }
             } ?: ClipMask(),
-            speedPoints = objects("speedPoints") { SpeedPoint(getDouble("progress").toFloat(), getDouble("speed").toFloat()) },
+            speedPoints = objects("speedPoints") { SpeedPoint(
+                getDouble("progress").toFloat(), getDouble("speed").toFloat(),
+                KeyEasing.entries.firstOrNull { it.name == optString("easing") } ?: KeyEasing.Linear
+            ) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
                 ClipTransition.entries.firstOrNull { it.name == optString("transition") } ?: ClipTransition.Cut,

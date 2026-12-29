@@ -54,7 +54,8 @@ internal fun EditorToolbar(group: String, tools: List<EditorTool>, onBack: (() -
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(tool.icon, null, modifier = Modifier.size(20.dp))
+                            if (group == "Keyframes") KeyframeRhombus(LocalContentColor.current, description = null)
+                            else Icon(tool.icon, null, modifier = Modifier.size(20.dp))
                             Text(tool.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }

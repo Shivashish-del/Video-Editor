@@ -35,17 +35,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun KeyframeRhombus(color: Color) {
-    Canvas(Modifier.size(24.dp).semantics { contentDescription = "Keyframes" }) {
-        val inset = 3.dp.toPx()
+internal fun KeyframeRhombus(color: Color, keyed: Boolean = false, description: String? = "Keyframes") {
+    Canvas(Modifier.size(26.dp).semantics { if (description != null) contentDescription = description }) {
+        val unit = size.width / 26f
+        val weight = 1.7f * unit
+        fun line(x: Float, y: Float, x2: Float, y2: Float) {
+            drawLine(color, androidx.compose.ui.geometry.Offset(x * unit, y * unit),
+                androidx.compose.ui.geometry.Offset(x2 * unit, y2 * unit), weight)
+        }
         val outline = Path().apply {
-            moveTo(size.width / 2, inset)
-            lineTo(size.width - inset, size.height / 2)
-            lineTo(size.width / 2, size.height - inset)
-            lineTo(inset, size.height / 2)
+            moveTo(12 * unit, 5 * unit)
+            lineTo(19 * unit, 14 * unit)
+            lineTo(12 * unit, 23 * unit)
+            lineTo(5 * unit, 14 * unit)
             close()
         }
-        drawPath(outline, color, style = Stroke(2.dp.toPx()))
+        drawPath(outline, color, style = Stroke(weight))
+        line(18f, 6f, 24f, 14f)
+        line(24f, 14f, 18f, 22f)
+        line(0f, 5f, 7f, 5f)
+        if (!keyed) line(3.5f, 1.5f, 3.5f, 8.5f)
     }
 }
 

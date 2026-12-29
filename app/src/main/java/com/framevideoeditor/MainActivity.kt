@@ -74,7 +74,7 @@ internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val s
 
 internal fun perspectiveScale(z: Float): Float = (1f / (1f - z.coerceIn(-0.8f, 0.8f) * 0.65f)).coerceIn(0.55f, 2.8f)
 
-internal data class SpeedPoint(val progress: Float, val speed: Float)
+internal data class SpeedPoint(val progress: Float, val speed: Float, val easing: KeyEasing = KeyEasing.Linear)
 
 internal data class Clip(
     val uri: Uri,
@@ -110,7 +110,8 @@ internal data class Clip(
         val right = points.indexOfFirst { it.progress >= p }.coerceAtLeast(1)
         val a = points[right - 1]
         val b = points[right]
-        val t = ((p - a.progress) / (b.progress - a.progress).coerceAtLeast(0.0001f))
+        if (p == b.progress) return b.speed
+        val t = a.easing.apply((p - a.progress) / (b.progress - a.progress))
         return a.speed + (b.speed - a.speed) * t
     }
 }
@@ -775,7 +776,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
 
     fun editVideoOverlay(edit: (VideoOverlayLayer?) -> VideoOverlayLayer?) {
         val clip = clips.getOrNull(selected) ?: return
-        clips = clips.toMutableList().also { it[selected] = clip.copy(videoOverlay = edit(clip.videoOverlay)) }
+        clips = clips.toMutableList().also {
+            val layer = edit(clip.videoOverlay)
+            it[selected] = clip.copy(videoOverlay = layer,
+                curves = if (layer == null) clip.curves.filterKeys { channel -> !channel.overlay } else clip.curves)
+        }
     }
 
     fun addVideoOverlay(uri: Uri) {
@@ -1242,6 +1247,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     fun curvesFor(clip: Clip?, channel: EditChannel): EditCurves =
         when {
+            channel == EditChannel.OverlayX -> clip?.videoOverlay?.x ?: channel.neutral
+            EditChannel.OverlayY -> clip?.videoOverlay?.y ?: channel.neutral
+            EditChannel.Speed -> clip?.speedCurves().orEmpty()
             channel.layer -> clip?.layerCurves?.get(selectedStickerIndex).orEmpty()
             channel.shape -> selectedShape?.curves.orEmpty()
             channel.textEffect -> effectTextLayer?.curves.orEmpty()
@@ -1278,7 +1286,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
         val clip = clips.getOrNull(selected) ?: return
         val updated = update(curvesFor(clip, channel))
-        val changed = if (channel.layer) clip.copy(layerCurves =
+        val changed = if (channel == EditChannel.Speed) {
+            clip.copy(speedPoints = updated[channel].orEmpty().toSpeedPoints(clip.startMs, clip.length()))
+        } else if (channel.layer) clip.copy(layerCurves =
             if (updated.isEmpty()) clip.layerCurves - selectedStickerIndex else clip.layerCurves + (selectedStickerIndex to updated))
             else clip.copy(curves = updated)
         clips = clips.toMutableList().also { it[selected] = changed }
@@ -1289,6 +1299,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (channel.text && selectedTextLayer != null) return selectedTextLayer.baseValue(channel)
         val initialText = if (effectKeyframes.isEmpty()) EffectKeyframe(0f, overlayX, overlayY, 1f, 0f) else interpolateEffect(effectKeyframes, 0f)
         return when (channel) {
+            EditChannel.Speed -> clip?.speed ?: 1f
             EditChannel.ClipVolume -> clip?.volume ?: 1f
             EditChannel.MusicVolume -> clip?.musicGain ?: musicVolume
             EditChannel.TextX -> initialText.x
@@ -1312,6 +1323,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditChannel.CutoutAmount -> clip?.backgroundRemoval?.amount ?: channel.neutral
             EditChannel.CutoutFeather -> clip?.backgroundRemoval?.feather ?: channel.neutral
             else -> when {
+                channel.overlay -> channel.neutral
                 channel.camera -> (clip?.camera ?: CameraPose()).value(channel)
                 channel.mask -> (clip?.mask ?: ClipMask()).value(channel)
                 channel.videoTransform -> (clip?.transform ?: VideoTransform()).value(channel)
@@ -1329,12 +1341,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else -> curvesFor(activeClip, channel).value(channel, positionMs, baseChannelValue(channel, activeClip))
     }
     fun graphStart(channel: EditChannel): Long = when {
+        channel.overlay -> maxOf(startMs, activeClip?.videoOverlay?.startMs ?: startMs)
         channel.textEffect -> maxOf(startMs, effectTextLayer?.startMs ?: endMs)
         channel.text -> maxOf(startMs, selectedTextLayer?.startMs ?: startMs)
         channel.shape -> maxOf(startMs, selectedShape?.startMs ?: startMs)
         else -> startMs
     }
     fun graphEnd(channel: EditChannel): Long = when {
+        channel.overlay -> activeClip?.let { clip ->
+            clip.videoOverlayWindow()?.let { window ->
+                clip.startMs + clip.timeMap().sourceAt(window.offsetUs + window.durationUs) / 1_000L
+            }
+        } ?: endMs
         channel.textEffect -> minOf(endMs, effectTextLayer?.endMs ?: startMs)
         channel.text -> minOf(endMs, selectedTextLayer?.endMs ?: endMs)
         channel.shape -> minOf(endMs, selectedShape?.endMs ?: endMs)
@@ -1356,7 +1374,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val clip = clips.getOrNull(selected) ?: return
         if (channel.adjustment) compareColor = false
         if (channel.effect != null) compareEffects = false
-        if (channel in curvesFor(clip, channel) || channel.text) {
+        if (channel in curvesFor(clip, channel) || channel.text || activeTool == "Keyframes") {
             saveChannelKey(channel, value)
             return
         }
@@ -1380,6 +1398,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         when (channel) {
+            EditChannel.Speed -> updateEditorClip { it.copy(speed = value) }
             EditChannel.ClipVolume -> clips = clips.toMutableList().also { it[selected] = clip.copy(volume = value) }
             EditChannel.MusicVolume -> clips = clips.toMutableList().also { it[selected] = clip.copy(musicGain = value) }
             EditChannel.NullX -> nullX = value
@@ -1431,7 +1450,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val keyed = points.any { it.timeMs == positionMs.coerceIn(from, to.coerceAtLeast(from)) }
         val display = when (channel) {
             EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.TextRotation, EditChannel.LayerRotation,
-            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation, EditChannel.CameraRoll, EditChannel.ShapeRotation -> "${value.roundToInt()}°"
+            EditChannel.NullTiltX, EditChannel.NullTiltY, EditChannel.NullRotation, EditChannel.MaskRotation, EditChannel.CameraRoll, EditChannel.ShapeRotation, EditChannel.OverlayRotation -> "${value.roundToInt()}°"
+            EditChannel.Speed -> "${(value * 100).roundToInt() / 100f}×"
             EditChannel.Filter -> VideoFilter.entries[value.toInt().coerceIn(VideoFilter.entries.indices)].label
             EditChannel.Mirror -> if (value >= .5f) "On" else "Off"
             EditChannel.Brightness, EditChannel.Contrast, EditChannel.Saturation -> "${((value - channel.neutral) * 100).roundToInt()}%"
@@ -1441,8 +1461,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             { changeChannel(channel, it) }, reference = channel.neutral, showSlider = !channel.stepped, keyButton = {
                 IconButton(onClick = { toggleChannelKey(channel) }, modifier = Modifier.size(42.dp),
                     enabled = to > from) {
-                    Icon(Icons.Default.Diamond, if (keyed) "Remove keyframe" else "Add keyframe",
-                        tint = if (keyed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    KeyframeRhombus(if (keyed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        keyed, if (keyed) "Remove keyframe" else "Add keyframe")
                 }
             })
         if (points.isNotEmpty() || activeTool == "Keyframes") {
@@ -1688,17 +1708,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         clips = clips.toMutableList().also { it[index] = clip.copy(join = clip.join.copy(type = type)) }
     }
     val graphGroups = buildMap {
-        put("Video", EditChannel.entries.filter { it.videoTransform })
+        put("Video", listOf(EditChannel.Opacity, EditChannel.Scale) +
+            EditChannel.entries.filter { it.videoTransform && it != EditChannel.Scale })
+        put("Speed", listOf(EditChannel.Speed))
+        if (activeClip?.videoOverlay != null) put("Overlay", EditChannel.entries.filter { it.overlay })
+        put("Mask", EditChannel.entries.filter { it.mask })
+        put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
+        put("Adjust", EditChannel.entries.filter { it.adjustment })
+        put("Filter", listOf(EditChannel.Filter))
         if (selectedShape != null) put("Shape", EditChannel.entries.filter { it.shape })
         if (activeClip?.camera != null) put("Camera", EditChannel.entries.filter { it.camera })
-        if (!rewards.needsReward(RewardPlacement.Adjust)) {
-            put("Color", EditChannel.entries.filter { it.adjustment } + EditChannel.Filter)
-        } else {
-            put("Color", listOf(EditChannel.Filter))
-        }
-        if (!rewards.needsReward(RewardPlacement.Effects)) {
-            put("Effects", EditChannel.entries.filter { it.effect != null && !it.textEffect })
-        }
         val textChannels = EditChannel.entries.filter {
             (it.text && (overlayText.isNotBlank() || selectedTextLayer != null)) ||
                 (it.textEffect && effectTextLayer != null && !rewards.needsReward(RewardPlacement.Effects))
@@ -1709,7 +1728,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (nullCreated) put("Null", EditChannel.entries.filter { it in EditChannel.NullX..EditChannel.NullRotation })
         if (clipChroma.enabled) put("Chroma", EditChannel.entries.filter { it.chroma })
         if (clipRemoval.enabled) put("Cutout", EditChannel.entries.filter { it.cutout })
-        if (clipMask.enabled) put("Mask", EditChannel.entries.filter { it.mask })
+
+    }
+    fun openGraph(group: String, channel: EditChannel? = null) {
+        if (group !in graphGroups) return
+        val show = {
+            if (group == "Mask" && !clipMask.enabled) {
+                activeTool = "Mask"
+            } else {
+                keyframeGroup = group
+                keyframeChannel = channel ?: graphGroups.getValue(group).first()
+                activeTool = "Keyframes"
+            }
+        }
+        when (group) {
+            "Effects" -> requestReward(RewardPlacement.Effects, show)
+            "Adjust" -> requestReward(RewardPlacement.Adjust, show)
+            else -> show()
+        }
     }
     val selectedGraphGroup = keyframeGroup.takeIf { it in graphGroups } ?: "Video"
     val graphChannels = graphGroups.getValue(selectedGraphGroup)
@@ -1910,8 +1946,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         "Keyframes" -> graphGroups.keys.map { group ->
-            EditorTool(group, Icons.Default.Diamond, selectedGraphGroup == group) { keyframeGroup = group }
-        } + EditorTool("Speed", Icons.Default.Speed) { activeTool = "Speed" }
+            EditorTool(group, Icons.Default.Diamond, selectedGraphGroup == group) { openGraph(group) }
+        }
         "Adjust" -> listOf(
             EditorTool("Color", Icons.Default.Tune, activeTool == "Adjust") { activeTool = "Adjust" },
             EditorTool("Scopes", Icons.Default.ShowChart, showScopes) {
@@ -2105,11 +2141,21 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 val window = activeClip.videoOverlayWindow()
                                 val timeUs = activeClip.overlayTimeUs(positionMs)
                                 if (window != null && timeUs in window.offsetUs until (window.offsetUs + window.durationUs)) {
-                                    VideoOverlayPreview(layer, (window.sourceUs + timeUs - window.offsetUs) / 1_000L,
+                                    VideoOverlayPreview(layer.at(clipCurves, positionMs), (window.sourceUs + timeUs - window.offsetUs) / 1_000L,
                                         playing, !fullScreenPreview && activeTool == "Overlay",
                                         onDragStart = { player.pause(); rememberEdit() },
-                                        onMove = { x, y -> editVideoOverlay { it?.copy(
-                                            x = (it.x + x).coerceIn(-.78f, .78f), y = (it.y + y).coerceIn(-.78f, .78f)) } },
+                                        onMove = { x, y ->
+                                            val current = clips.getOrNull(selected)
+                                            val pose = current?.videoOverlay?.at(current.curves, positionMs)
+                                            if (pose != null) {
+                                                val nextX = (pose.x + x).coerceIn(-1f, 1f)
+                                                val nextY = (pose.y + y).coerceIn(-1f, 1f)
+                                                if (EditChannel.OverlayX in current.curves || EditChannel.OverlayY in current.curves) {
+                                                    saveChannelKey(EditChannel.OverlayX, nextX)
+                                                    saveChannelKey(EditChannel.OverlayY, nextY)
+                                                } else editVideoOverlay { it?.copy(x = nextX, y = nextY) }
+                                            }
+                                        },
                                         onError = { overlayError = "Preview couldn’t play this video overlay." })
                                 }
                             }
@@ -2281,33 +2327,43 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
-                    if (activeTool == "Keyframes") activeTool = "Media"
-                    else {
-                        if (activeTool == "Text" && (selectedTextLayer != null || overlayText.isNotBlank())) keyframeGroup = "Text"
-                        if (activeTool == "Effects") selectedEffect?.takeUnless { it == FinishEffect.ParentingHelper }?.let { effect ->
-                            val channel = EditChannel.valueOf(effect.name)
-                            if (!channel.textEffect || effectTextLayer != null) {
-                                keyframeGroup = if (channel.textEffect) "Text" else "Effects"
-                                keyframeChannel = channel
+                    when (activeTool) {
+                        "Keyframes" -> toggleChannelKey(activeGraph)
+                        "Speed" -> openGraph("Speed")
+                        "Overlay" -> openGraph("Overlay")
+                        "Mask" -> openGraph("Mask", maskControl)
+                        "Adjust" -> openGraph("Adjust", colorControl)
+                        "Filters" -> openGraph("Filter")
+                        "Effects" -> {
+                            val effect = selectedEffect?.let { selected ->
+                                EditChannel.entries.firstOrNull { it.name == selected.name }
                             }
+                            if (effect?.textEffect == true && effectTextLayer != null) openGraph("Text", effect)
+                            else openGraph("Effects", effect?.takeUnless { it.textEffect })
                         }
-                        if (activeTool in setOf("Shapes", "Shape Blend") && selectedShape != null) {
-                            keyframeGroup = "Shape"
-                            keyframeChannel = if (activeTool == "Shape Blend") EditChannel.ShapeOpacity else shapeChannel
-                        }
-                        if (activeTool == "Image Blend" && selectedStickerIndex in stickerUris.indices) {
-                            keyframeGroup = "Layers"
-                            keyframeChannel = EditChannel.LayerOpacity
-                        }
-                        if (activeTool == "Camera" && activeClip?.camera != null) {
-                            keyframeGroup = "Camera"
-                            keyframeChannel = cameraChannel
-                        }
-                        activeTool = "Keyframes"
+                        "Advanced transform" -> openGraph("Video", if (showPosition) positionAxis else transformAxis)
+                        "Text" -> openGraph("Text", textChannel)
+                        "Shapes", "Shape Blend", "Shape Fill" -> openGraph("Shape",
+                            if (activeTool == "Shape Blend") EditChannel.ShapeOpacity else shapeChannel)
+                        "Stickers", "Image Fill", "Image Blend" -> openGraph("Layers",
+                            if (activeTool == "Image Blend") EditChannel.LayerOpacity else layerChannel)
+                        "Camera" -> openGraph("Camera", cameraChannel)
+                        "Audio", "Clip volume" -> openGraph("Audio", EditChannel.ClipVolume)
+                        "Audio volume" -> openGraph("Audio", EditChannel.MusicVolume)
+                        "Chroma Key" -> openGraph("Chroma", EditChannel.KeyTolerance)
+                        "Background Remover" -> openGraph("Cutout", EditChannel.CutoutAmount)
+                        "Null", "Null group" -> openGraph("Null", when (nullControl) {
+                            "Move" -> EditChannel.NullX
+                            "Depth" -> EditChannel.NullDepth
+                            else -> EditChannel.NullRotation
+                        })
+                        else -> openGraph("Video", EditChannel.Z)
                     }
                 }, enabled = activeClip != null && textDraft == null) {
                     val color = if (activeTool == "Keyframes") MaterialTheme.colorScheme.primary else LocalContentColor.current
-                    KeyframeRhombus(color)
+                    val keyed = activeTool == "Keyframes" && pointsFor(activeClip, activeGraph).any { it.timeMs == positionMs }
+                    KeyframeRhombus(color, keyed, if (activeTool != "Keyframes") "Keyframes"
+                        else if (keyed) "Remove current keyframe" else "Add current keyframe")
                 }
                 IconButton(onClick = { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty() && textDraft == null) {
                     Icon(Icons.Default.Undo, "Undo")
@@ -2856,9 +2912,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 }
                             }
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            graphChannels.forEach { channel ->
-                                FilterChip(activeGraph == channel, { keyframeChannel = channel }, label = { Text(channel.label) })
+                        if (graphChannels.size > 1) {
+                            key(selectedGraphGroup) {
+                                val scroll = androidx.compose.foundation.lazy.rememberLazyListState(
+                                    initialFirstVisibleItemIndex = if (graphChannels.size > 8) graphChannels.indexOf(activeGraph).coerceAtLeast(0) else 0)
+                                LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    itemsIndexed(graphChannels) { _, channel ->
+                                        FilterChip(activeGraph == channel, { keyframeChannel = channel },
+                                            label = { Text(channel.label) })
+                                    }
+                                }
                             }
                         }
                         key(selectedStickerIndex, activeGraph) { AnimatedValue(activeGraph) }
@@ -3130,7 +3193,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     shape = SegmentedButtonDefaults.itemShape(1, 2)
                                 ) { Text("Position") }
                             }
-                            val axes = if (showPosition) listOf(EditChannel.PositionX, EditChannel.PositionY, EditChannel.PositionZ)
+                            val axes = if (showPosition) listOf(EditChannel.PositionX, EditChannel.PositionY, EditChannel.PositionZ, EditChannel.Scale, EditChannel.Opacity)
                                 else listOf(EditChannel.X, EditChannel.Y, EditChannel.Z, EditChannel.Mirror)
                             val selectedAxis = if (showPosition) positionAxis else transformAxis
                             ControlTiles(axes.map { axis ->
@@ -3145,8 +3208,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 }
                             })
                             key(selectedAxis) { AnimatedValue(selectedAxis) }
-                            if (channelValue(selectedAxis) != 0f) {
-                                TextButton(onClick = { rememberEdit(); changeChannel(selectedAxis, 0f) }) { Text("Reset ${selectedAxis.label}") }
+                            if (channelValue(selectedAxis) != selectedAxis.neutral) {
+                                TextButton(onClick = { rememberEdit(); changeChannel(selectedAxis, selectedAxis.neutral) }) { Text("Reset ${selectedAxis.label}") }
                             }
                         } else {
                             Text("${channelValue(EditChannel.Z).roundToInt()}° · ${if (channelValue(EditChannel.Mirror) >= .5f) "Mirrored" else "Original orientation"}",
@@ -3158,7 +3221,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     "Speed" -> {
                         Text("Speed curve", style = MaterialTheme.typography.titleMedium)
-                        val base = activeClip?.speed ?: 1f
+                        TextButton(onClick = {
+                            keyframeGroup = "Speed"
+                            keyframeChannel = EditChannel.Speed
+                            activeTool = "Keyframes"
+                        }) { Text("Speed keyframes") }
+                        val base = channelValue(EditChannel.Speed)
                         val ramp = activeClip?.speedPoints?.takeIf { it.size >= 2 }
                             ?: listOf(SpeedPoint(0f, base), SpeedPoint(1f, base))
                         var selectedPoint by remember(selected) { mutableIntStateOf(0) }

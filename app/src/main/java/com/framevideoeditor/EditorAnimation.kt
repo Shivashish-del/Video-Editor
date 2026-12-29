@@ -256,15 +256,25 @@ internal enum class EditChannel(val label: String, val range: ClosedFloatingPoin
     ShapeY("Position Y", -1f..1f, 0f),
     ShapeSize("Size", .08f..1.4f, .38f),
     ShapeRotation("Rotation", -180f..180f, 0f),
-    ShapeOpacity("Opacity", 0f..1f, 1f);
+    ShapeOpacity("Opacity", 0f..1f, 1f),
+    Opacity("Opacity", 0f..1f, 1f),
+    Scale("Scale", .05f..4f, 1f),
+    Speed("Speed", .25f..4f, 1f),
+    OverlayX("Overlay X", -1f..1f, .5f),
+    OverlayY("Overlay Y", -1f..1f, .5f),
+    OverlayScale("Overlay scale", .05f..4f, 1f),
+    OverlayRotation("Overlay rotation", -180f..180f, 0f),
+    OverlayOpacity("Overlay opacity", 0f..1f, 1f);
+
+    val overlay: Boolean get() = this in OverlayX..OverlayOpacity
 
     val effect: FinishEffect? get() = FinishEffect.entries.firstOrNull { it.name == name }
     val stepped: Boolean get() = this == Filter || this == Mirror
-    val videoTransform: Boolean get() = this in X..PositionZ
+    val videoTransform: Boolean get() = this in X..PositionZ || this == Scale
     val layer: Boolean get() = this in LayerX..LayerOpacity
     val textEffect: Boolean get() = this in CountUpDown..Timecode
     val text: Boolean get() = this in TextX..TextOpacity
-    val picture: Boolean get() = this in Brightness..TimeQuantization
+    val picture: Boolean get() = this in Brightness..TimeQuantization || this == Opacity
     val adjustment: Boolean get() = this in Brightness..Blacks
     val chroma: Boolean get() = this == KeyTolerance || this == KeySoftness
     val cutout: Boolean get() = this == CutoutAmount || this == CutoutFeather
@@ -312,6 +322,7 @@ internal fun EditCurves.withKey(channel: EditChannel, timeMs: Long, value: Float
 }
 
 internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook = when (channel) {
+    EditChannel.Opacity -> copy(opacity = value)
     EditChannel.Brightness -> copy(brightness = value)
     EditChannel.Contrast -> copy(contrast = value)
     EditChannel.Saturation -> copy(saturation = value)
@@ -324,6 +335,7 @@ internal fun VideoLook.withValue(channel: EditChannel, value: Float): VideoLook 
 }
 
 internal fun VideoLook.value(channel: EditChannel): Float = when (channel) {
+    EditChannel.Opacity -> opacity
     EditChannel.Brightness -> brightness
     EditChannel.Contrast -> contrast
     EditChannel.Saturation -> saturation
@@ -343,6 +355,7 @@ internal fun VideoTransform.withValue(channel: EditChannel, value: Float): Video
     EditChannel.Mirror -> copy(mirrored = value >= .5f)
     EditChannel.PositionX -> copy(positionX = value)
     EditChannel.PositionY -> copy(positionY = value)
+    EditChannel.Scale -> copy(scale = value)
     EditChannel.PositionZ -> copy(positionZ = value)
     else -> this
 }
@@ -354,6 +367,7 @@ internal fun VideoTransform.value(channel: EditChannel): Float = when (channel) 
     EditChannel.Mirror -> if (mirrored) 1f else 0f
     EditChannel.PositionX -> positionX
     EditChannel.PositionY -> positionY
+    EditChannel.Scale -> scale
     EditChannel.PositionZ -> positionZ
     else -> 0f
 }

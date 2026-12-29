@@ -1,5 +1,6 @@
 package com.framevideoeditor
 
+import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -47,8 +48,19 @@ internal data class VideoOverlayLayer(
     val sourceStartMs: Long = 0L,
     val x: Float = .5f,
     val y: Float = .5f,
-    val endMs: Long? = null
-)
+    val endMs: Long? = null,
+    val scale: Float = 1f,
+    val rotation: Float = 0f,
+    val opacity: Float = 1f
+) {
+    fun at(curves: EditCurves, timeMs: Long) = copy(
+        x = curves.value(EditChannel.OverlayX, timeMs, x),
+        y = curves.value(EditChannel.OverlayY, timeMs, y),
+        scale = curves.value(EditChannel.OverlayScale, timeMs, scale),
+        rotation = curves.value(EditChannel.OverlayRotation, timeMs, rotation),
+        opacity = curves.value(EditChannel.OverlayOpacity, timeMs, opacity)
+    )
+}
 
 internal data class VideoOverlayWindow(val offsetUs: Long, val sourceUs: Long, val durationUs: Long)
 
@@ -124,6 +136,12 @@ internal fun VideoOverlayPreview(
         val frame = Modifier
             .offset(canvasWidth * (layer.x / 2), canvasHeight * (-layer.y / 2))
             .size(width, height)
+            .graphicsLayer {
+                scaleX = layer.scale
+                scaleY = layer.scale
+                rotationZ = -layer.rotation
+                alpha = layer.opacity
+            }
             .then(if (editable) Modifier.border(1.dp, MaterialTheme.colorScheme.primary)
                 .pointerInput(canvasWidth, canvasHeight) {
                     val dx = 2f / canvasWidth.toPx().coerceAtLeast(1f)
@@ -144,7 +162,8 @@ internal fun VideoOverlayPreview(
     }
 }
 
-internal data class ExportOverlay(val layer: VideoOverlayLayer, val startUs: Long, val window: VideoOverlayWindow)
+internal data class ExportOverlay(val layer: VideoOverlayLayer, val startUs: Long, val window: VideoOverlayWindow,
+    val poseAt: (Long) -> VideoOverlayLayer)
 
 @UnstableApi
 internal fun overlaySequence(layers: List<ExportOverlay>, durationUs: Long, canvasAspect: Float, outputHeight: Int): EditedMediaItemSequence {
@@ -181,7 +200,13 @@ internal fun overlayCompositor(layers: List<ExportOverlay>): VideoCompositorSett
             val shot = layers.getOrNull(index)
             return StaticOverlaySettings.Builder().apply {
                 if (shot == null || presentationTimeUs >= shot.startUs + shot.window.durationUs) setAlphaScale(0f)
-                else setBackgroundFrameAnchor(shot.layer.x, shot.layer.y)
+                else {
+                    val pose = shot.poseAt(presentationTimeUs - shot.startUs + shot.window.offsetUs)
+                    setBackgroundFrameAnchor(pose.x, pose.y)
+                    setScale(pose.scale, pose.scale)
+                    setRotationDegrees(pose.rotation)
+                    setAlphaScale(pose.opacity)
+                }
             }.build()
         }
     }

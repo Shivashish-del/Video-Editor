@@ -15,7 +15,8 @@ internal data class VideoTransform(
     val mirrored: Boolean = false,
     val positionX: Float = 0f,
     val positionY: Float = 0f,
-    val positionZ: Float = 0f
+    val positionZ: Float = 0f,
+    val scale: Float = 1f
 ) {
     fun corners(aspect: Float): FloatArray {
         val halfWidth = maxOf(1f, aspect)
@@ -33,7 +34,7 @@ internal data class VideoTransform(
             val depthX = v * sin(xAngle)
             val afterY = h * cos(yAngle) + depthX * sin(yAngle)
             val depth = -h * sin(yAngle) + depthX * cos(yAngle)
-            val perspective = distance / (distance - depth - depthOffset)
+            val perspective = scale * distance / (distance - depth - depthOffset)
             result[i * 2] = ((afterY * cos(zAngle) - afterX * sin(zAngle)) * perspective / halfWidth).toFloat() + 2f * positionX
             result[i * 2 + 1] = ((afterY * sin(zAngle) + afterX * cos(zAngle)) * perspective / halfHeight).toFloat() + 2f * positionY
         }

@@ -122,10 +122,16 @@ class ReleaseSmokeRunner : Instrumentation() {
             check(pcm.peak(2_250_000, 2_500_000) < .04f)
 
             val clip = Clip(source, startMs = 250L, endMs = 2250L,
-                speedPoints = listOf(SpeedPoint(0f, 1f), SpeedPoint(1f, 1.4f)),
+                speedPoints = listOf(SpeedPoint(0f, 1f, KeyEasing.Smooth), SpeedPoint(1f, 1.4f)),
+                mask = ClipMask(MaskShape.Oval),
                 join = TransitionJoin(ClipTransition.Dip, 500),
                 look = VideoLook().withValue(EditChannel.Vignette, .25f),
-                curves = mapOf(EditChannel.PositionX to listOf(EditKeyframe(250L, -.2f, KeyEasing.Smooth), EditKeyframe(1800L, .3f))),
+                curves = mapOf(
+                    EditChannel.Opacity to listOf(EditKeyframe(250L, 0f), EditKeyframe(950L, 1f)),
+                    EditChannel.Scale to listOf(EditKeyframe(250L, .8f), EditKeyframe(1050L, 1f)),
+                    EditChannel.MaskSize to listOf(EditKeyframe(250L, .5f), EditKeyframe(1450L, 1.5f)),
+                    EditChannel.Vignette to listOf(EditKeyframe(250L, .1f), EditKeyframe(1800L, .6f)),
+                    EditChannel.PositionX to listOf(EditKeyframe(250L, -.2f, KeyEasing.Smooth), EditKeyframe(1800L, .3f))),
                 textLayers = listOf(TimedTextLayer("smoke", "Light Cut", 500L, 1800L,
                     curves = mapOf(EditChannel.TextOpacity to listOf(EditKeyframe(500L, .1f), EditKeyframe(900L, 1f)))))
             )
@@ -134,6 +140,12 @@ class ReleaseSmokeRunner : Instrumentation() {
                 startMs = clip.startMs, endMs = clip.endMs)
             val restored = draft.toJson().editorSnapshot()
             check(restored.clips.first().curves[EditChannel.PositionX]?.first()?.easing == KeyEasing.Smooth)
+            val saved = restored.clips.first()
+            check(saved.speedCurves()[EditChannel.Speed]?.first()?.easing == KeyEasing.Smooth)
+            check(abs(saved.speedAt(.25f) - 1.0625f) < .001f)
+            check(saved.mask.at(saved.curves, 850L).size == 1f)
+            check(saved.transform.at(saved.curves, 650L).scale == .9f)
+            check(saved.look?.at(saved.curves, 600L)?.opacity == .5f)
             val legacy = draft.toJson()
             legacy.getJSONArray("clips").getJSONObject(0).getJSONObject("curves")
                 .getJSONArray("PositionX").getJSONObject(0).remove("easing")

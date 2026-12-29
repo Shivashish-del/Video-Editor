@@ -277,7 +277,7 @@ internal fun SpeedCurveGraph(
                         (change.position.x / size.width).coerceIn(low + margin, high - margin)
                     }
                     val speed = (4f - change.position.y / size.height * 3.75f).coerceIn(.25f, 4f)
-                    changePoints(current.toMutableList().also { it[dragging] = SpeedPoint(progress, speed) })
+                    changePoints(current.toMutableList().also { it[dragging] = point.copy(progress = progress, speed = speed) })
                     change.consume()
                 }
             }
@@ -285,7 +285,17 @@ internal fun SpeedCurveGraph(
         val oneX = size.height * (4f - 1f) / 3.75f
         drawLine(colors.outline, Offset(0f, oneX), Offset(size.width, oneX), 1.dp.toPx())
         val coordinates = points.map { Offset(it.progress * size.width, (4f - it.speed) / 3.75f * size.height) }
-        coordinates.zipWithNext().forEach { (a, b) -> drawLine(colors.primary, a, b, 2.dp.toPx()) }
+        coordinates.zipWithNext().forEachIndexed { index, (a, b) ->
+            val easing = points[index].easing
+            var previous = a
+            for (step in 1..24) {
+                val t = step / 24f
+                val next = Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * easing.apply(t))
+                drawLine(colors.primary, previous, next, 2.dp.toPx())
+                previous = next
+            }
+            if (easing == KeyEasing.Hold) drawLine(colors.primary, previous, b, 2.dp.toPx())
+        }
         coordinates.forEachIndexed { index, point ->
             drawCircle(if (index == selected) colors.onSurface else colors.primary, 5.dp.toPx(), point)
         }

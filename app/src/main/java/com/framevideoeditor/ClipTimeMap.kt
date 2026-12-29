@@ -53,6 +53,24 @@ internal fun Clip.withTrim(fromMs: Long, toMs: Long): Clip {
     val remaining = speedPoints.asSequence().filter { it.progress > from && it.progress < to }
         .map { it.copy(progress = ((it.progress - from) / (to - from)).toFloat()) }
         .filter { it.progress > 0f && it.progress < 1f }.toList()
-    val points = listOf(SpeedPoint(0f, speedAt(from.toFloat()))) + remaining + SpeedPoint(1f, speedAt(to.toFloat()))
+    val easing = speedPoints.lastOrNull { it.progress <= from.toFloat() }?.easing ?: KeyEasing.Linear
+    val points = listOf(SpeedPoint(0f, speedAt(from.toFloat()), easing)) + remaining + SpeedPoint(1f, speedAt(to.toFloat()))
     return copy(startMs = fromMs, endMs = toMs, speedPoints = points)
+}
+
+// Use the existing ramp as the single source for the graph, playback, waveform and export.
+internal fun Clip.speedCurves(): EditCurves {
+    if (speedPoints.isEmpty() || length() <= 0) return emptyMap()
+    return mapOf(EditChannel.Speed to speedPoints.map {
+        EditKeyframe(startMs + (it.progress.coerceIn(0f, 1f).toDouble() * length()).roundToLong(),
+            it.speed, it.easing)
+    }.sortedBy { it.timeMs }.distinctBy { it.timeMs })
+}
+
+internal fun List<EditKeyframe>.toSpeedPoints(startMs: Long, durationMs: Long): List<SpeedPoint> {
+    if (durationMs <= 0) return emptyList()
+    return map { key ->
+        SpeedPoint(((key.timeMs - startMs).toDouble() / durationMs).toFloat().coerceIn(0f, 1f),
+            key.value.coerceIn(EditChannel.Speed.range), key.easing)
+    }
 }
