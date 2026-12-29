@@ -11,7 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: uhd}
+          - {api: 30, mode: layers1080}
+          - {api: 30, mode: upgrade}
+          - {api: 33, mode: layers}
+          - {api: 33, mode: layers1080}
           - {api: 33, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27
@@ -20,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 52254339577
+          run-id: 52433643093
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         if: matrix.mode == 'upgrade'
@@ -31,15 +34,17 @@ jobs:
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 96728596 app-release-unsigned.apk > PulseSplice.apk
+          head -c 96728556 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo 'b1aa7330af7cbe8a630c3622ce7e9ec2664408ba4fb8775ffd9faf66cff8ce74  PulseSplice.apk' | sha256sum -c -
+          echo '6da864ccbcd953f7fe784e5d75f9feb2e79e011600a733557a2fe8062a604b21  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           if [ -d old ]; then
             head -c 96712212 old/app-release-unsigned.apk > previous.apk
             cat previous.tail >> previous.apk
             echo '80b6361a666d474368d2f310947fc219c700006ba43c899afc369effdb43b8e5  previous.apk' | sha256sum -c -
           fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk > cert.txt
+          grep -F 'certificate SHA-256 digest: df83f53d3a94340e0e00b045a3032ed74ff99eec67fa71f30218da10a964144b' cert.txt
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -60,3 +65,10 @@ jobs:
         with:
           name: verification-${{ matrix.api }}-${{ matrix.mode }}
           path: evidence/
+
+      - uses: actions/upload-artifact@v4
+        if: success() && matrix.api == 30 && matrix.mode == 'upgrade'
+        with:
+          name: PulseSplice-320133f-signed
+          path: PulseSplice.apk
+          if-no-files-found: error

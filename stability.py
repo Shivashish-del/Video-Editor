@@ -213,8 +213,6 @@ use_picker = mode in ('long','uhd','missing')
 if use_picker:
     prepare_media()
 try:
-    if mode.startswith('layers') or mode=='uhd':
-        time.sleep(65)
     launch()
     tap('New project')
     time.sleep(2)
@@ -227,6 +225,11 @@ try:
     assert find('0:00 / 30:00' if mode=='long' else '0:00 / 0:03').wait(timeout=60)
     snap('timeline')
     memory('baseline')
+    providers = adb('shell','dumpsys','activity','providers')
+    (out/'providers.txt').write_text(providers)
+    if int(adb('shell','getprop','ro.build.version.sdk')) >= 31:
+        font_clients = [line for line in providers.splitlines() if package in line and 'FontsProvider' in line]
+        assert not font_clients, font_clients
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')
