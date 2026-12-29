@@ -11,10 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: upgrade}
           - {api: 30, mode: transform}
-          - {api: 30, mode: mask}
-          - {api: 30, mode: adjust}
+          - {api: 30, mode: fade}
+          - {api: 30, mode: ramp}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:

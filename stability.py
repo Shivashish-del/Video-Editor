@@ -225,7 +225,8 @@ def property_test():
         # Match the button below the search input, not the text field itself.
         rows = [item for item in find(name).all() if item.attrib.get('class') != 'android.widget.EditText']
         assert rows, name
-        rows[-1].click()
+        # Mirror also exists in Effects. Select the first match under Video.
+        rows[0].click()
         time.sleep(.6)
         if mode=='mask' and i==0:
             tap('Oval')
@@ -240,7 +241,50 @@ def property_test():
     exports(1)
 
 
+def animated_test():
+    tap('Keyframes')
+    if mode=='ramp':
+        tap('Speed')
+    tap('Add current keyframe')
+    tap('Edit keyframe')
+    tap('Ease in/out')
+    tap('Save keyframe')
+    d(className='android.widget.SeekBar')[0].click(offset=(.65,.5))
+    time.sleep(1)
+    tap('Add current keyframe')
+    tap('Edit keyframe')
+    fields=d(className='android.widget.EditText')
+    assert fields.count==2
+    fields[0].set_text('1500')
+    fields[1].set_text('2' if mode=='ramp' else '0')
+    time.sleep(.6)
+    tap('Save keyframe')
+    tap('Previous')
+    assert find('1.0×' if mode=='ramp' else '100%').wait(timeout=5)
+    tap('Next')
+    assert find('2.0×' if mode=='ramp' else '0%').wait(timeout=5)
+    snap('edited')
+    back()
+    exports(1)
+    probe=subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
+    duration=re.search(r'Duration: 00:00:([0-9.]+)',probe)
+    assert duration,probe
+    seconds=float(duration[1])
+    print('DURATION',seconds)
+    if mode=='ramp':
+        assert 1.6<seconds<2.15,seconds
+    else:
+        def brightness(t):
+            data=subprocess.check_output([ff,'-v','error','-ss',str(t),'-i','check.mp4','-frames:v','1','-pix_fmt','gray','-f','rawvideo','-'])
+            return sum(data)/len(data)
+        levels=[brightness(t) for t in (.04,.75,2.1)]
+        print('LEVELS',levels)
+        assert levels[0]>levels[1]>levels[2] and levels[0]>40 and levels[2]<5,levels
+
+
 def exercise():
+    if mode in ('ramp','fade'):
+        return animated_test()
     if mode in ('transform','mask','adjust'):
         return property_test()
     if mode=='graphs':
