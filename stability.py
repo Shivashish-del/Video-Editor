@@ -226,7 +226,7 @@ def property_test():
         rows = [item for item in find(name).all() if item.attrib.get('class') != 'android.widget.EditText']
         assert rows, name
         # Mirror also exists in Effects. Select the first match under Video.
-        rows[0].click()
+        rows[-2 if name=='Mirror' else -1].click()
         time.sleep(.6)
         if mode=='mask' and i==0:
             tap('Oval')
