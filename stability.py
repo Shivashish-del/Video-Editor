@@ -211,7 +211,38 @@ def effect_graph_tests():
     exports(1)
 
 
+def property_test():
+    tap('Keyframes')
+    names = {
+        'transform': ['Scale','X tilt','Y tilt','Z rotation','Mirror','X position','Y position','Z depth','Clip volume'],
+        'mask': ['Mask X','Mask Y','Mask size','Mask angle','Mask feather'],
+        'adjust': ['Brightness','Contrast','Saturation','Exposure','Warmth','Highlights','Shadow lift','Tint','Vibrance','Midtones','Whites','Blacks'],
+    }[mode]
+    for i, name in enumerate(names):
+        tap('All properties')
+        d(className='android.widget.EditText').set_text(name)
+        time.sleep(.6)
+        # Match the button below the search input, not the text field itself.
+        rows = [item for item in find(name).all() if item.attrib.get('class') != 'android.widget.EditText']
+        assert rows, name
+        rows[-1].click()
+        time.sleep(.6)
+        if mode=='mask' and i==0:
+            tap('Oval')
+        if mode=='adjust' and i==0:
+            tap('Watch Ad and Unlock')
+        tap('Add current keyframe',25)
+        assert find('Remove keyframe').wait(timeout=5), name
+        assert find(name).exists, name
+        print('KEYED',name)
+        if i==0 or i==len(names)-1: snap(mode+str(i))
+    back()
+    exports(1)
+
+
 def exercise():
+    if mode in ('transform','mask','adjust'):
+        return property_test()
     if mode=='graphs':
         return graph_tests()
     if mode=='effects':
@@ -231,6 +262,9 @@ def exercise():
         reopen()
         assert find(f'{n} clips').exists
         tap('Keyframes')
+        if mode=='upgrade':
+            # The old version defaults to Z rotation. The new version opens opacity.
+            tap('Z rotation')
         assert find('Remove keyframe').wait(timeout=8)
         snap('restored-key')
     elif mode in ('layers','layers1080'):
