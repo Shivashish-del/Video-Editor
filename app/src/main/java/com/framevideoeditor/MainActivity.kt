@@ -218,6 +218,12 @@ class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 12+ updates emoji through the OS. Avoid tying the editor process
+        // to the lifetime of the downloadable Google Play services font provider.
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            androidx.startup.AppInitializer.getInstance(applicationContext)
+                .initializeComponent(androidx.emoji2.text.EmojiCompatInitializer::class.java)
+        }
         rewardedAds = RewardedAds(this)
         setContent {
             LaunchedEffect(rewardedAds) {
