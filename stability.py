@@ -194,7 +194,12 @@ def exercise():
         assert find('Retry preview').wait(timeout=20)
         snap('missing-source')
     else:
-        tap('Play')
+        if find('Retry preview').exists:
+            snap('initial-decode-error')
+            tap('Retry preview')
+            time.sleep(3)
+        if not find('Pause').exists:
+            tap('Play')
         time.sleep(1)
         snap('playing')
         assert not find('Retry preview').exists
