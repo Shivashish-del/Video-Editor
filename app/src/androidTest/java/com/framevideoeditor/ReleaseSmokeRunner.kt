@@ -118,6 +118,7 @@ class ReleaseSmokeRunner : Instrumentation() {
         try {
             val source = Uri.fromFile(input)
             coverage = checkKeyframeChannels(source)
+            coverage += "\n" + checkPictureKeyframes(targetContext)
             val pcm = runBlocking { requireNotNull(decodeWaveform(targetContext, source)) }
             check(pcm.peak(200_000, 500_000) < .04f)
             check(pcm.peak(1_000_000, 1_250_000) > .3f)
