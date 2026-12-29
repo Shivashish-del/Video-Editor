@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RewardedPreloadsTest {
+    @Test fun offlineCheckDoesNotConsumeOrReuseExpiredRewards() {
+        var now = 0L
+        val cache = RewardedPreloads<String> { now }
+        for (placement in RewardPlacement.entries) {
+            assertFalse(cache.hasReady(placement))
+            cache.warm(placement, { it("cached") })
+            assertTrue(cache.hasReady(placement))
+            assertEquals("cached", cache.take(placement))
+            assertFalse(cache.hasReady(placement))
+            cache.warm(placement, { it("expired") })
+            now += 60 * 60_000L
+            assertFalse(cache.hasReady(placement))
+            assertNull(cache.take(placement))
+        }
+    }
+
     @Test fun warmAndConfirmationShareOneLoadAndConsumeItOnce() {
         val cache = RewardedPreloads<String> { 0L }
         var complete: ((String?) -> Unit)? = null

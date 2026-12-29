@@ -30,6 +30,8 @@ internal class RewardedPreloads<T : Any>(private val nowMillis: () -> Long) {
         }
     }
 
+    fun hasReady(placement: RewardPlacement): Boolean = validAd(placement) != null
+
     fun take(placement: RewardPlacement): T? {
         val ad = validAd(placement)
         loaded.remove(placement)

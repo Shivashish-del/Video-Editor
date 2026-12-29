@@ -1,5 +1,6 @@
 package com.framevideoeditor
 
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
@@ -92,9 +93,21 @@ internal class RewardedAds(private val activity: ComponentActivity) {
         }
     }
 
+    // Missing connectivity is a no-fill only when there is no usable cached ad.
+    // Let the SDK decide on networks with uncertain validation or captive portals.
+    private fun offlineWithoutAd(placement: RewardPlacement): Boolean {
+        if (preloads.hasReady(placement)) return false
+        val manager = activity.getSystemService(ConnectivityManager::class.java) ?: return false
+        return try {
+            manager.activeNetwork == null
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     fun watch(placement: RewardPlacement, onResult: (RewardResult) -> Unit) {
         if (closed || busy) return
-        if (privacyFormOpen) {
+        if (privacyFormOpen || offlineWithoutAd(placement)) {
             onResult(RewardResult.Unavailable)
             return
         }
@@ -168,6 +181,10 @@ internal class RewardedAds(private val activity: ComponentActivity) {
 
     // Invoked while the user reads the confirmation. It never displays an ad or a consent form.
     fun preload(placement: RewardPlacement, ready: (Boolean) -> Unit = {}) {
+        if (closed || offlineWithoutAd(placement)) {
+            ready(false)
+            return
+        }
         refreshConsent {
             if (closed || privacyFormOpen || !consent.canRequestAds() ||
                 consent.consentStatus == ConsentInformation.ConsentStatus.REQUIRED
