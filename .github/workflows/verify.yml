@@ -23,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 52433643093
+          run-id: 52436385962
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         if: matrix.mode == 'upgrade'
@@ -34,9 +34,9 @@ jobs:
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 96728556 app-release-unsigned.apk > PulseSplice.apk
+          head -c 96728596 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '6da864ccbcd953f7fe784e5d75f9feb2e79e011600a733557a2fe8062a604b21  PulseSplice.apk' | sha256sum -c -
+          echo 'ef065d8fec543cbdd66b42bfc854a2f8da6ee70d86d2bfa103e5a8255290f5cc  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           if [ -d old ]; then
             head -c 96712212 old/app-release-unsigned.apk > previous.apk
@@ -69,6 +69,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() && matrix.api == 30 && matrix.mode == 'upgrade'
         with:
-          name: PulseSplice-320133f-signed
+          name: PulseSplice-41b5fa7-signed
           path: PulseSplice.apk
           if-no-files-found: error

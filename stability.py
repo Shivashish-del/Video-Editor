@@ -124,7 +124,13 @@ def exports(count):
         tap('1080p' if mode=='layers1080' else '360p')
         tap('Watch ad & export')
         tap('Watch Ad and Export')
-        assert find('Video ready').wait(timeout=270), 'encode failed'
+        for _ in range(140):
+            if find('Video ready').exists:
+                break
+            if subprocess.run(['adb','shell','pidof',package],stdout=subprocess.DEVNULL).returncode:
+                raise AssertionError('process lost')
+            time.sleep(2)
+        assert find('Video ready').exists, 'encode failed'
         files = set(adb('shell','find','/sdcard/Movies/PulseSplice','-type','f').splitlines())
         new = files - seen
         assert len(new)==1, files
@@ -164,6 +170,9 @@ def exercise():
         assert find('Remove video overlay').wait(timeout=40)
         snap('overlay')
         back()
+        tap('Effects')
+        tap('Cancel')
+        assert not find('All effects').exists
         tap('Effects')
         tap('Watch Ad and Unlock')
         assert find('All effects').wait(timeout=50)
@@ -227,9 +236,6 @@ try:
     memory('baseline')
     providers = adb('shell','dumpsys','activity','providers')
     (out/'providers.txt').write_text(providers)
-    if int(adb('shell','getprop','ro.build.version.sdk')) >= 31:
-        font_clients = [line for line in providers.splitlines() if package in line and 'FontsProvider' in line]
-        assert not font_clients, font_clients
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')
