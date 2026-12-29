@@ -287,8 +287,42 @@ internal val videoEffectChannels by lazy {
     EditChannel.entries.filter { it.effect != null && !it.textEffect }
 }
 
-internal enum class KeyEasing(val label: String) {
-    Linear("Linear"), EaseIn("Ease in"), EaseOut("Ease out"), Smooth("Ease in/out"), Hold("Hold");
+internal sealed class KeyEasing(val name: String, val label: String) {
+    object Linear : KeyEasing("Linear", "Linear")
+    object EaseIn : KeyEasing("EaseIn", "Ease in")
+    object EaseOut : KeyEasing("EaseOut", "Ease out")
+    object Smooth : KeyEasing("Smooth", "Ease in/out")
+    object Hold : KeyEasing("Hold", "Hold")
+
+    companion object {
+        val entries by lazy { listOf(Linear, EaseIn, EaseOut, Smooth, Hold) }
+    }
+
+    data class Custom(
+        val x1: Float = .33f, val y1: Float = .1f,
+        val x2: Float = .67f, val y2: Float = .9f
+    ) : KeyEasing("Custom", "Custom") {
+        init {
+            require(x1 in 0f..1f && y1 in 0f..1f && x2 in 0f..1f && y2 in 0f..1f)
+        }
+
+        private fun axis(u: Double, a: Float, b: Float): Double {
+            val v = 1.0 - u
+            return 3 * v * v * u * a + 3 * v * u * u * b + u * u * u
+        }
+
+        // The horizontal coordinate is elapsed time, not the Bézier parameter.
+        fun progress(time: Float): Float {
+            if (time <= 0f || time >= 1f) return time.coerceIn(0f, 1f)
+            var left = 0.0
+            var right = 1.0
+            repeat(27) {
+                val middle = (left + right) * .5
+                if (axis(middle, x1, x2) < time) left = middle else right = middle
+            }
+            return axis((left + right) * .5, y1, y2).toFloat()
+        }
+    }
 
     fun apply(t: Float): Float = when (this) {
         Linear -> t
@@ -296,6 +330,7 @@ internal enum class KeyEasing(val label: String) {
         EaseOut -> t * (2f - t)
         Smooth -> t * t * (3f - 2f * t)
         Hold -> 0f
+        is Custom -> progress(t)
     }
 }
 

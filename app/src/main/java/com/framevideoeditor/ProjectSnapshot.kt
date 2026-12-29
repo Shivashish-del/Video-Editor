@@ -107,7 +107,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     }
                 })
                 put("speedPoints", JSONArray().apply {
-                    clip.speedPoints.forEach { put(JSONObject().put("progress", it.progress.toDouble()).put("speed", it.speed.toDouble()).put("easing", it.easing.name)) }
+                    clip.speedPoints.forEach { put(JSONObject().put("progress", it.progress.toDouble()).put("speed", it.speed.toDouble()).withEasing(it.easing)) }
                 })
             })
         }
@@ -262,7 +262,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             } ?: ClipMask(),
             speedPoints = objects("speedPoints") { SpeedPoint(
                 getDouble("progress").toFloat(), getDouble("speed").toFloat(),
-                KeyEasing.entries.firstOrNull { it.name == optString("easing") } ?: KeyEasing.Linear
+                readEasing()
             ) },
             captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
             join = TransitionJoin(
@@ -331,7 +331,7 @@ private fun EditCurves.toCurveJson() = JSONObject().apply {
         put(channel.name, JSONArray().apply {
             points.forEach { point ->
                 put(JSONObject().put("time", point.timeMs).put("value", point.value.toDouble()).apply {
-                    if (point.easing != KeyEasing.Linear) put("easing", point.easing.name)
+                    if (point.easing != KeyEasing.Linear) withEasing(point.easing)
                 })
             }
         })
@@ -342,7 +342,7 @@ private fun JSONObject.readCurves(): EditCurves = buildMap {
     EditChannel.entries.forEach { channel ->
         val points = objects(channel.name) {
             val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
-            val easing = KeyEasing.entries.firstOrNull { it.name == optString("easing") } ?: KeyEasing.Linear
+            val easing = readEasing()
             EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range), easing)
         }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
         if (points.isNotEmpty()) put(channel, points)
@@ -371,4 +371,21 @@ private fun JSONObject.readLayerFill(defaultMode: FillMode): LayerFill {
         imageUri = optString("uri").takeIf(String::isNotBlank)?.let(Uri::parse),
         imageFit = ImageFillFit.entries.firstOrNull { it.name == optString("fit") } ?: ImageFillFit.Fill
     )
+}
+
+internal fun JSONObject.withEasing(easing: KeyEasing) = apply {
+    put("easing", easing.name)
+    if (easing is KeyEasing.Custom) {
+        put("bezier", JSONArray().put(easing.x1.toDouble()).put(easing.y1.toDouble())
+            .put(easing.x2.toDouble()).put(easing.y2.toDouble()))
+    }
+}
+
+internal fun JSONObject.readEasing(): KeyEasing {
+    val name = optString("easing")
+    if (name != "Custom") return KeyEasing.entries.firstOrNull { it.name == name } ?: KeyEasing.Linear
+    val controls = optJSONArray("bezier") ?: return KeyEasing.Linear
+    val values = FloatArray(4) { controls.optDouble(it).toFloat() }
+    if (values.any { it !in 0f..1f }) return KeyEasing.Linear
+    return KeyEasing.Custom(values[0], values[1], values[2], values[3])
 }

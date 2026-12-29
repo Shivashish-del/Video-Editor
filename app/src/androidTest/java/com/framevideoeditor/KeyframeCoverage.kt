@@ -14,7 +14,7 @@ internal fun checkKeyframeChannels(source: Uri): String {
             val keys = emptyMap<EditChannel, List<EditKeyframe>>()
                 .withKey(channel, 1000L, high, 0L, low)
                 .withKey(channel, 0L, low, 0L, low)
-            val points = keys.getValue(channel).map { it.copy(easing = KeyEasing.EaseIn) }
+            val points = keys.getValue(channel).map { it.copy(easing = if (channel.stepped) KeyEasing.Hold else KeyEasing.Custom(1f/3f, 0f, 2f/3f, 1f/3f)) }
             val curve = mapOf(channel to points)
             val clip = when {
                 channel.layer -> Clip(source, endMs = 1000, layerCurves = mapOf(0 to curve))

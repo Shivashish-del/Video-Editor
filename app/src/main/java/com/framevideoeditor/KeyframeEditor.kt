@@ -1,5 +1,7 @@
 package com.framevideoeditor
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,14 +32,21 @@ internal fun KeyframeEditor(
     var time by remember(point) { mutableStateOf((point.timeMs - originMs).toString()) }
     var value by remember(point) { mutableStateOf(point.value.toString()) }
     var easing by remember(point) { mutableStateOf(point.easing) }
+    var custom by remember(point) { mutableStateOf(point.easing as? KeyEasing.Custom ?: KeyEasing.Custom()) }
+    var editingCurve by remember(point) { mutableStateOf(false) }
     val timeMs = time.toLongOrNull()?.takeIf { it >= 0 && it <= Long.MAX_VALUE - originMs }?.plus(originMs)
         ?.takeIf { it in allowedTime }
     val parsed = value.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() && it in channel.range }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit ${channel.label} keyframe") },
+        title = { Text(if (editingCurve) "Custom easing" else "Edit ${channel.label} keyframe") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (editingCurve) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomCurveEditor(custom) { custom = it; easing = it }
+                    TextButton(onClick = { editingCurve = false }) { Text("Back to values") }
+                }
+            } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(time, { time = it }, singleLine = true, isError = timeMs == null,
                     label = { Text("Layer time (ms)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedTextField(value, { value = it }, singleLine = true, isError = parsed == null,
@@ -48,6 +57,10 @@ internal fun KeyframeEditor(
                         KeyEasing.entries.forEach { option ->
                             FilterChip(easing == option, { easing = option }, label = { Text(option.label) })
                         }
+                        FilterChip(easing is KeyEasing.Custom, {
+                            easing = custom
+                            editingCurve = true
+                        }, label = { Text("Custom") })
                     }
                 }
             }
