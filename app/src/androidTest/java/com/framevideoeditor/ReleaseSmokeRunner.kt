@@ -25,6 +25,7 @@ import org.json.JSONObject
 @UnstableApi
 class ReleaseSmokeRunner : Instrumentation() {
     private var probeAds = false
+    private var coverage = ""
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -37,7 +38,7 @@ class ReleaseSmokeRunner : Instrumentation() {
             rewardedPlacements()
             smoke()
             if (probeAds) liveDemoAdLoads()
-            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\nLIGHTCUT_RELEASE_SMOKE_PASS\n") })
+            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$coverage\nLIGHTCUT_RELEASE_SMOKE_PASS\n") })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply {
                 putString("stream", "\nLIGHTCUT_RELEASE_SMOKE_FAILED\n${Log.getStackTraceString(error)}")
@@ -116,6 +117,7 @@ class ReleaseSmokeRunner : Instrumentation() {
         }
         try {
             val source = Uri.fromFile(input)
+            coverage = checkKeyframeChannels(source)
             val pcm = runBlocking { requireNotNull(decodeWaveform(targetContext, source)) }
             check(pcm.peak(200_000, 500_000) < .04f)
             check(pcm.peak(1_000_000, 1_250_000) > .3f)
