@@ -15,6 +15,7 @@ jobs:
           - {api: 30, mode: curves}
           - {api: 33, mode: scopes}
           - {api: 30, mode: scopes}
+          - {api: 30, mode: upgrade}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
@@ -22,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 52662621410
+          run-id: 52686688659
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         if: matrix.mode == 'upgrade'
@@ -35,7 +36,7 @@ jobs:
         run: |
           head -c 96777748 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo 'e6c89c0ddaa3741c9d5ef74c83537e8573dc30280c60666a46b5beef7679b49b  PulseSplice.apk' | sha256sum -c -
+          echo '1320f3b598fe1d48261d2925689bc25f78512e84ae753b75cdc2796fe12ee163  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           if [ -d old ]; then
             head -c 96712212 old/app-release-unsigned.apk > previous.apk
@@ -68,6 +69,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() && matrix.api == 30 && matrix.mode == 'upgrade'
         with:
-          name: PulseSplice-82a3e6c-signed
+          name: PulseSplice-63b061f-signed
           path: PulseSplice.apk
           if-no-files-found: error

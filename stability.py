@@ -160,6 +160,8 @@ def exports(count):
             assert '1920x1080' in streams or '1080x1920' in streams, streams
         print('DECODED', i)
         assert ready, 'Video decoded but completion confirmation missing'
+        assert find('Share video').wait(timeout=5)
+        snap('confirmed-'+str(i))
         tap('Done')
         memory('export-'+str(i))
     snap('finished')

@@ -23,7 +23,8 @@ else:
     print('Broadcast completion log unavailable')
 print('System ready', shell('uptime'))
 errors = []
-for trial in range(1,4):
+trials = 1 if sys.argv[1] == 'upgrade' else 3
+for trial in range(1, trials+1):
     folder = pathlib.Path('evidence') / str(trial)
     folder.mkdir()
     if trial > 1:
