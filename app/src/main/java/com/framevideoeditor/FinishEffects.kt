@@ -242,7 +242,8 @@ internal data class VideoLook(
     val saturation: Float = 1f,
     val filter: VideoFilter = VideoFilter.None,
     val adjustments: Map<EditChannel, Float> = emptyMap(),
-    val opacity: Float = 1f
+    val opacity: Float = 1f,
+    val tones: ToneCurves = emptyMap()
 ) {
     fun withoutEffects() = copy(strengths = emptyMap(), blur = 0f, vignette = 0f)
 }
@@ -292,6 +293,8 @@ uniform vec2 uRemoval;
 uniform vec3 uMaskStyle;
 uniform vec4 uMaskPose;
 uniform vec3 uAdjust;
+uniform sampler2D uToneTable;
+uniform float uToneEnabled;
 uniform vec4 uGrade;
 uniform vec4 uTonal;
 uniform float uVibrance;
@@ -587,6 +590,12 @@ void main() {
     float chroma = (highest - lowest) / max(highest, 0.001);
     float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0)) * 1.15;
     color.rgb = max(vec3(0.0), mix(vec3(luma), color.rgb, max(0.0, 1.0 + vibrance)));
+    if (uToneEnabled > 0.5) {
+        vec3 coord = (clamp(color.rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+        color.rgb = vec3(texture2D(uToneTable, vec2(coord.r, 0.5)).r,
+                         texture2D(uToneTable, vec2(coord.g, 0.5)).g,
+                         texture2D(uToneTable, vec2(coord.b, 0.5)).b);
+    }
     vec4 rgb = vec4(color.rgb, 1.0);
     color.rgb = max(vec3(0.0), vec3(dot(rgb, uFilterR), dot(rgb, uFilterG), dot(rgb, uFilterB)));
     if (any(greaterThan(uColorStyles, vec4(0.0))) || uLightStyles.w > 0.0) color.rgb = colorStyles(color.rgb);
@@ -740,6 +749,8 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
     }
 
     private inner class FinishShader(context: Context, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+        private var toneTexture = 0
+        private var uploadedTones: ToneCurves = emptyMap()
         private val backdrop = BackdropTexture(context)
         private val personMask = PersonMask(previewMaskIntervalUs)
         private var inputWidth = 0
@@ -773,7 +784,23 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
                 val mask = if (removeAmount > 0f) personMask.texture(inputTexId, inputWidth, inputHeight, presentationTimeUs, maskSource)
                     else { personMask.invalidate(); inputTexId }
                 backdrop.load(if (removal.enabled) removal.backdrop else if (key.enabled) key.backdrop else null)
+                if (current.tones != uploadedTones) {
+                    if (current.tones.isNotEmpty()) {
+                        val bitmap = android.graphics.Bitmap.createBitmap(current.tones.lookupPixels(), 256, 1,
+                            android.graphics.Bitmap.Config.ARGB_8888)
+                        try {
+                            if (toneTexture == 0) toneTexture = GlUtil.createTexture(bitmap)
+                            else {
+                                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, toneTexture)
+                                android.opengl.GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+                            }
+                        } finally { bitmap.recycle() }
+                    }
+                    uploadedTones = current.tones
+                }
                 program.use()
+                program.setSamplerTexIdUniform("uToneTable", if (toneTexture == 0) inputTexId else toneTexture, 3)
+                program.setFloatUniform("uToneEnabled", if (uploadedTones.isEmpty()) 0f else 1f)
                 program.setSamplerTexIdUniform("uFrame", inputTexId, 0)
                 program.setSamplerTexIdUniform("uBackdrop", if (backdrop.id != 0) backdrop.id else inputTexId, 1)
                 program.setSamplerTexIdUniform("uPersonMask", mask, 2)
@@ -840,6 +867,7 @@ internal class FinishEffects(initialLook: VideoLook = VideoLook(), private val p
 
         override fun release() {
             try {
+                if (toneTexture != 0) GlUtil.deleteTexture(toneTexture)
                 backdrop.release()
                 personMask.release()
                 program.delete()

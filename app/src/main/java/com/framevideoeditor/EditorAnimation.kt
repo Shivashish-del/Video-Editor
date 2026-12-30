@@ -385,7 +385,7 @@ internal fun VideoLook.value(channel: EditChannel): Float = when (channel) {
 }
 
 internal fun VideoLook.withoutAdjustments(): VideoLook =
-    copy(brightness = 0f, contrast = 1f, saturation = 1f, adjustments = emptyMap())
+    copy(brightness = 0f, contrast = 1f, saturation = 1f, adjustments = emptyMap(), tones = emptyMap())
 
 internal fun VideoTransform.withValue(channel: EditChannel, value: Float): VideoTransform = when (channel) {
     EditChannel.X -> copy(x = value)

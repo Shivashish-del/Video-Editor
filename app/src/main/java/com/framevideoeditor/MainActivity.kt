@@ -3172,34 +3172,48 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         }
                     }
                     "Adjust" -> {
+                        var curvesOpen by remember { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Color", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { curvesOpen = !curvesOpen }) {
+                                Text(if (curvesOpen) "Sliders" else "Curves")
+                            }
                             TextButton(onClick = { compareColor = !compareColor }) {
                                 Text(if (compareColor) "Show edits" else "Compare")
                             }
                         }
-                        ControlTiles(EditChannel.entries.filter { it.adjustment }.map { channel ->
-                            val icon = when (channel) {
-                                EditChannel.Brightness -> Icons.Default.LightMode
-                                EditChannel.Contrast -> Icons.Default.Contrast
-                                EditChannel.Saturation -> Icons.Default.Opacity
-                                EditChannel.Exposure -> Icons.Default.Exposure
-                                EditChannel.Warmth -> Icons.Default.Thermostat
-                                EditChannel.Highlights -> Icons.Default.WbSunny
-                                EditChannel.Tint -> Icons.Default.Colorize
-                                EditChannel.Vibrance -> Icons.Default.Palette
-                                EditChannel.Midtones -> Icons.Default.Tonality
-                                EditChannel.Whites -> Icons.Default.LightMode
-                                EditChannel.Blacks -> Icons.Default.Brightness2
-                                else -> Icons.Default.DarkMode
+                        if (curvesOpen) key(selected) {
+                            ToneCurvePanel(clipLook.tones, ::rememberEdit) { channel, points ->
+                                compareColor = false
+                                changeLook { look ->
+                                    look.copy(tones = if (points == identityTone) look.tones - channel
+                                        else look.tones + (channel to points))
+                                }
                             }
-                            ControlTile(channel.label, icon, selected = colorControl == channel) { colorControl = channel }
-                        }, compact = true)
-                        AnimatedValue(colorControl)
+                        } else {
+                            ControlTiles(EditChannel.entries.filter { it.adjustment }.map { channel ->
+                                val icon = when (channel) {
+                                    EditChannel.Brightness -> Icons.Default.LightMode
+                                    EditChannel.Contrast -> Icons.Default.Contrast
+                                    EditChannel.Saturation -> Icons.Default.Opacity
+                                    EditChannel.Exposure -> Icons.Default.Exposure
+                                    EditChannel.Warmth -> Icons.Default.Thermostat
+                                    EditChannel.Highlights -> Icons.Default.WbSunny
+                                    EditChannel.Tint -> Icons.Default.Colorize
+                                    EditChannel.Vibrance -> Icons.Default.Palette
+                                    EditChannel.Midtones -> Icons.Default.Tonality
+                                    EditChannel.Whites -> Icons.Default.LightMode
+                                    EditChannel.Blacks -> Icons.Default.Brightness2
+                                    else -> Icons.Default.DarkMode
+                                }
+                                ControlTile(channel.label, icon, selected = colorControl == channel) { colorControl = channel }
+                            }, compact = true)
+                            AnimatedValue(colorControl)
+                        }
                         val allUnchanged = clipLook == clipLook.withoutAdjustments() && clipCurves.keys.none { it.adjustment }
                         if (!allUnchanged) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             val changed = clipLook.value(colorControl) != colorControl.neutral || colorControl in clipCurves
-                            TextButton(enabled = changed, onClick = { resetColor(colorControl) }) { Text("Reset selected") }
+                            if (!curvesOpen) TextButton(enabled = changed, onClick = { resetColor(colorControl) }) { Text("Reset selected") }
                             TextButton(onClick = { resetColor() }) { Text("Reset all color") }
                         }
                     }

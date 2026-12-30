@@ -53,9 +53,9 @@ internal fun checkPictureKeyframes(context: Context): String {
             val shader = finish.toGlShaderProgram(context, false)
             try {
                 shader.configure(width, height)
-                fun render(timeMs: Long, curves: EditCurves): ByteArray {
+                fun render(timeMs: Long, curves: EditCurves, tones: ToneCurves = emptyMap()): ByteArray {
                     GlUtil.focusFramebufferUsingCurrentContext(fbo, width, height)
-                    finish.lookAt = { us -> base.at(curves, us / 1000) }
+                    finish.lookAt = { us -> base.at(curves, us / 1000).copy(tones = tones) }
                     shader.drawFrame(input, timeMs * 1000)
                     pixels.clear()
                     GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
@@ -64,6 +64,15 @@ internal fun checkPictureKeyframes(context: Context): String {
                     return ByteArray(pixels.capacity()).also { pixels.get(it) }
                 }
                 val originals = listOf(173L, 837L).associateWith { render(it, emptyMap()) }
+                if (EditChannel.Brightness in batch) {
+                    for (tone in ToneChannel.entries) {
+                        val inverse = listOf(TonePoint(0,255), TonePoint(255,0))
+                        val result = render(173L, emptyMap(), mapOf(tone to inverse))
+                        check(!result.contentEquals(originals.getValue(173L))) { "Missing tone adjustment: $tone" }
+                    }
+                    check(render(173L, emptyMap()).contentEquals(originals.getValue(173L)))
+                    println("TONE_CURVES_PASS")
+                }
                 for (channel in batch) {
                     val target = if (channel.neutral == channel.range.endInclusive) channel.range.start
                         else channel.range.endInclusive

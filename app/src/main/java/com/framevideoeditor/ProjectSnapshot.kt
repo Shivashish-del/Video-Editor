@@ -22,6 +22,13 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 clip.look?.let { look ->
                     put("look", JSONObject().apply {
                         put("filter", look.filter.label)
+                        put("tones", JSONObject().apply {
+                            look.tones.forEach { (channel, points) ->
+                                put(channel.name, JSONArray().apply {
+                                    points.forEach { put(it.x * 256 + it.y) }
+                                })
+                            }
+                        })
                         EditChannel.entries.filter { it.picture }
                             .forEach { put(it.name, look.value(it).toDouble()) }
                     })
@@ -184,7 +191,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 )
             } ?: VideoTransform(),
             look = optJSONObject("look")?.let { look ->
-                EditChannel.entries.filter { it.picture }.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")))) { value, channel ->
+                EditChannel.entries.filter { it.picture }.fold(VideoLook(filter = VideoFilter.fromLabel(look.optString("filter")), tones = look.readTones())) { value, channel ->
                     val saved = look.optDouble(channel.name, channel.neutral.toDouble()).toFloat()
                     value.withValue(channel, saved.takeIf { it.isFinite() }?.coerceIn(channel.range) ?: channel.neutral)
                 }
@@ -388,4 +395,18 @@ internal fun JSONObject.readEasing(): KeyEasing {
     val values = FloatArray(4) { controls.optDouble(it).toFloat() }
     if (values.any { it !in 0f..1f }) return KeyEasing.Linear
     return KeyEasing.Custom(values[0], values[1], values[2], values[3])
+}
+
+private fun JSONObject.readTones(): ToneCurves = buildMap {
+    val channels = optJSONObject("tones") ?: return@buildMap
+    for (channel in ToneChannel.entries) {
+        val encoded = channels.optJSONArray(channel.name) ?: continue
+        if (encoded.length() !in 2..16) continue
+        val points = List(encoded.length()) {
+            val n = encoded.optInt(it, -1)
+            TonePoint(n shr 8, n and 255)
+        }
+        if (points.first().x == 0 && points.last().x == 255 &&
+            points.zipWithNext().all { (a,b) -> a.x < b.x }) put(channel, points)
+    }
 }
