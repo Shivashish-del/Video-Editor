@@ -359,7 +359,59 @@ def scopes():
     assert changed
 
 
+def curve_test():
+    tap('Adjust')
+    tap('Watch Ad and Unlock')
+    tap('Curves',50)
+    def position(channel,x,y):
+        l,t,r,b=find(channel+' tone curve').get().bounds
+        return int(l+x*(r-l)),int(t+y*(b-t))
+    d.click(*position('Master',.5,.5))
+    time.sleep(.6)
+    before=d(textStartsWith='Input').get_text()
+    d.swipe(*position('Master',.5,.5),*position('Master',.48,.31),duration=.6)
+    time.sleep(.8)
+    after=d(textStartsWith='Input').get_text()
+    print('CURVE',before,after)
+    assert before != after
+    snap('curve')
+    tap('Delete point')
+    tap('S-curve')
+    tap('Reset curve')
+    tap('Green')
+    tap('S-curve')
+    tap('Reset curve')
+    tap('Blue')
+    tap('S-curve')
+    tap('Reset curve')
+    tap('Red')
+    # Raise the red black point to full output. Exported pixels must be red-dominant.
+    d.swipe(*position('Red',.04,.91),*position('Red',.05,.03),duration=.8)
+    time.sleep(2)
+    snap('red')
+    assert d(textContains='Output  255').exists
+    tap('Compare')
+    snap('compare')
+    tap('Show edits')
+    back()
+    reopen()
+    tap('Adjust')
+    tap('Curves')
+    tap('Red')
+    snap('restored-red')
+    d.click(*position('Red',.04,.08))
+    assert d(textContains='Output  255').wait(timeout=5)
+    back()
+    exports(1)
+    data=subprocess.check_output([ff,'-v','error','-ss','1','-i','check.mp4','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'])
+    avg=[sum(data[i::3])/(len(data)//3) for i in range(3)]
+    print('RGB',avg)
+    assert avg[0]>235 and min(avg[1:])<200,avg
+
+
 def exercise():
+    if mode=='curves':
+        return curve_test()
     if mode=='scopes':
         return scopes()
     if mode=='export4k':
