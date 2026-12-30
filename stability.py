@@ -12,7 +12,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 
 mode = sys.argv[1]
 package = 'com.framevideoeditor'
-out = pathlib.Path('evidence')
+out = pathlib.Path(sys.argv[2] if len(sys.argv)>2 else 'evidence')
 ff = get_ffmpeg_exe()
 sample = '/sdcard/Movies/sample.mp4'
 
@@ -118,7 +118,9 @@ def key():
 
 
 def exports(count):
-    seen = set()
+    def videos():
+        return set(adb('shell', 'find /sdcard/Movies/PulseSplice -type f 2>/dev/null || true').splitlines())
+    seen = videos()
     for i in range(1,count+1):
         tap('Export')
         tap('4K' if mode=='export4k' else '1080p' if mode in ('scopes','layers1080') else '360p')
@@ -130,14 +132,21 @@ def exports(count):
             assert not d(textContains='cannot encode').exists, '4K encoder unavailable'
         tap('Watch ad & export')
         tap('Watch Ad and Export')
-        for _ in range(140):
+        started = time.monotonic()
+        ready = False
+        while time.monotonic()-started < 100:
             if find('Video ready').exists:
+                ready = True
                 break
-            if subprocess.run(['adb','shell','pidof',package],stdout=subprocess.DEVNULL).returncode:
+            if not adb('shell','pidof',package):
                 raise AssertionError('process lost')
-            time.sleep(2)
-        assert find('Video ready').exists, 'encode failed'
-        files = set(adb('shell','find','/sdcard/Movies/PulseSplice','-type','f').splitlines())
+            if d(textStartsWith='Export failed').exists:
+                break
+            if time.monotonic()-started > 12 and videos()-seen and find('Export').exists:
+                break
+            time.sleep(1)
+        files = videos()
+        print('EXPORT',i, 'ready',ready,'new files',files-seen,'seconds',round(time.monotonic()-started,1))
         new = files - seen
         assert len(new)==1, files
         seen = files
@@ -150,6 +159,7 @@ def exports(count):
             streams = subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
             assert '1920x1080' in streams or '1080x1920' in streams, streams
         print('DECODED', i)
+        assert ready, 'Video decoded but completion confirmation missing'
         tap('Done')
         memory('export-'+str(i))
     snap('finished')
