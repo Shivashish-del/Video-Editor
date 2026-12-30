@@ -12,8 +12,8 @@ end = time.monotonic() + 150
 while time.monotonic() < end:
     if (shell('getprop', 'sys.boot_completed') == '1'
             and shell('getprop', 'init.svc.bootanim') == 'stopped'
-            and shell('cmd', 'user', 'is-user-unlocked', '0') == 'true'
-            and 'Finished processing BOOT_COMPLETED for u0' in shell('logcat', '-b', 'system', '-d', '-s', 'ActivityManager:I')):
+            and 'RUNNING_UNLOCKED' in shell('dumpsys','user')
+            and 'Finished processing BOOT_COMPLETED for u0' in shell('logcat', '-b', 'all', '-d', '-s', 'ActivityManager:I')):
         break
     time.sleep(2)
 else:
