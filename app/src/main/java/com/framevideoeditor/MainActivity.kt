@@ -596,20 +596,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null, blendedLayers))
     LaunchedEffect(player) {
-        snapshotFlow { previewEdit.value }.conflate().collect { edit ->
-            // Android 11 can keep the old surface frame after a sub-frame seek.
-            // Re-queue the paused media once the adjustment gesture settles.
-            if (android.os.Build.VERSION.SDK_INT == 30 && activeTool == "Adjust" && !player.playWhenReady) {
-                val item = player.currentMediaItem ?: return@collect
-                val at = positionMs
-                delay(220)
-                if (previewEdit.value == edit && player.currentMediaItem == item && !player.playWhenReady && positionMs == at &&
-                    player.duration > 1L && player.playbackState != Player.STATE_IDLE) {
-                    player.setMediaItem(item, at.coerceIn(0L, player.duration - 1))
-                    player.prepare()
-                }
-                return@collect
-            }
+        snapshotFlow { previewEdit.value }.conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
             if (!player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) && player.duration > 1L) {
                 val limit = player.duration - 1L
