@@ -474,4 +474,4 @@ except Exception:
 finally:
     (out/'exit.txt').write_text(adb('shell','dumpsys','activity','exit-info',package))
     (out/'crash.txt').write_text(adb('logcat','-b','crash','-d'))
-    (out/'logcat.txt').write_text(adb('logcat','-d','ActivityManager:I','libc:E','lmkd:I','AndroidRuntime:E','ActivityTaskManager:I','MediaCodec:E','ExoPlayerImplInternal:E','*:S'))
+    (out/'logcat.txt').write_text(adb('logcat','-d','ExoPlayerImplInternal:V','MediaCodec:V','VideoFrameProcessor:V','ActivityManager:I','libc:E','lmkd:I','AndroidRuntime:E','ActivityTaskManager:I','*:S'))
