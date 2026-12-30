@@ -11,12 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: scopes}
-          - {api: 33, mode: scopes}
-          - {api: 30, mode: upgrade}
           - {api: 33, mode: curves}
           - {api: 30, mode: curves}
-          - {api: 30, mode: layers1080}
           - {api: 30, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27

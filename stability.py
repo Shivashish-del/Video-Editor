@@ -368,13 +368,16 @@ def curve_test():
         return int(l+x*(r-l)),int(t+y*(b-t))
     d.click(*position('Master',.5,.5))
     time.sleep(.6)
-    before=d(textStartsWith='Input').get_text()
+    before=d.xpath('//*[starts-with(@text,"Input  ")]').get(timeout=12).text
     d.swipe(*position('Master',.5,.5),*position('Master',.48,.31),duration=.6)
     time.sleep(.8)
-    after=d(textStartsWith='Input').get_text()
+    after=d.xpath('//*[starts-with(@text,"Input  ")]').get(timeout=12).text
     print('CURVE',before,after)
     assert before != after
     snap('curve')
+    if not find('Delete point').exists:
+        d.swipe(.45,.68,.45,.52,duration=.55)
+        time.sleep(1)
     tap('Delete point')
     tap('S-curve')
     tap('Reset curve')
@@ -396,7 +399,9 @@ def curve_test():
     back()
     reopen()
     tap('Adjust')
-    tap('Curves')
+    if find('Watch Ad and Unlock').wait(timeout=3):
+        tap('Watch Ad and Unlock')
+    tap('Curves',50)
     tap('Red')
     snap('restored-red')
     d.click(*position('Red',.04,.08))
@@ -516,6 +521,8 @@ try:
         browse()
     else:
         stock('Tidal Light')
+    if mode=='uhd' and find('Retry preview').wait(timeout=5):
+        tap('Retry preview')
     assert find('0:00 / 30:00' if mode=='long' else '0:00 / 0:03').wait(timeout=60)
     snap('timeline')
     memory('baseline')
