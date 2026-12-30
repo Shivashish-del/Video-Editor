@@ -319,26 +319,18 @@ def scopes():
     assert find('Brightness').wait(timeout=50)
     tap('Scopes')
     assert d(textStartsWith='Near black').wait(timeout=18)
-    tap('Play')
-    time.sleep(.55)
-    if find('Pause').exists:
-        tap('Pause')
+    time.sleep(3)
     snap('waveform')
     def stats():
         return d(textStartsWith='Near black').get_text()
     before=stats()
     sliders=d(className='android.widget.SeekBar')
     sliders[sliders.count-1].click(offset=(.92,.5))
-    time.sleep(2)
+    for _ in range(24):
+        time.sleep(.5)
+        if stats()!=before: break
     snap('brighter')
     print('BRIGHTNESS',before,stats())
-    if stats()==before:
-        tap('Play')
-        time.sleep(.6)
-        if find('Pause').exists:
-            tap('Pause')
-        snap('playing-brighter')
-    print('BRIGHTNESS POST PLAY',before,stats())
     assert stats()!=before
     tap('Reset selected')
     tap('Expand scopes')

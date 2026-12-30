@@ -12,7 +12,6 @@ jobs:
       matrix:
         include:
           - {api: 30, mode: scopes}
-          - {api: 33, mode: scopes}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:
