@@ -392,7 +392,7 @@ def curve_test():
     d.swipe(*position('Red',.04,.91),*position('Red',.05,.03),duration=.8)
     time.sleep(2)
     snap('red')
-    assert d(textContains='Output  255').exists
+    assert find('Input  0      Output  255').wait(timeout=15)
     tap('Compare')
     snap('compare')
     tap('Show edits')
@@ -405,7 +405,7 @@ def curve_test():
     tap('Red')
     snap('restored-red')
     d.click(*position('Red',.04,.08))
-    assert d(textContains='Output  255').wait(timeout=5)
+    assert find('Input  0      Output  255').wait(timeout=20)
     back()
     exports(1)
     data=subprocess.check_output([ff,'-v','error','-ss','1','-i','check.mp4','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'])

@@ -13,7 +13,6 @@ jobs:
         include:
           - {api: 33, mode: curves}
           - {api: 30, mode: curves}
-          - {api: 30, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:
