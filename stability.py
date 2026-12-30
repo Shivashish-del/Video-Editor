@@ -317,6 +317,12 @@ def scopes():
     tap('Adjust')
     tap('Watch Ad and Unlock')
     assert find('Brightness').wait(timeout=50)
+    sliders=d(className='android.widget.SeekBar')
+    sliders[sliders.count-1].click(offset=(.92,.5))
+    time.sleep(2)
+    snap('adjust-alone')
+    tap('Reset selected')
+    time.sleep(1)
     tap('Scopes')
     assert d(textStartsWith='Near black').wait(timeout=18)
     time.sleep(3)
@@ -331,7 +337,7 @@ def scopes():
         if stats()!=before: break
     snap('brighter')
     print('BRIGHTNESS',before,stats())
-    assert stats()!=before
+    changed=stats()!=before
     tap('Reset selected')
     tap('Expand scopes')
     tap('Freeze scope')
@@ -350,6 +356,7 @@ def scopes():
     tap('Scopes')
     back()
     exports(1)
+    assert changed
 
 
 def exercise():
