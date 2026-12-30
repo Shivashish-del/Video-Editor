@@ -24,4 +24,12 @@ class ColorScopeAnalysisTest {
         assertEquals(1, frame.traces[3][2 * SCOPE_LEVELS + 100])
         assertEquals(0, frame.nearWhite)
     }
+
+    @Test fun vectorscopeCentersGraysAndSeparatesPrimaryColors() {
+        val frame = analyzeScopeFrame(intArrayOf(0, 0x777777, 0xFFFFFF, 0xFF0000, 0x0000FF), 5)
+        assertEquals(3, frame.chroma[50 * SCOPE_LEVELS + 50])
+        assertEquals(1, frame.chroma[39])
+        assertEquals(1, frame.chroma[55 * SCOPE_LEVELS + 100])
+        assertEquals(frame.total, frame.chroma.sum())
+    }
 }
