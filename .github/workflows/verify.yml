@@ -12,9 +12,12 @@ jobs:
       matrix:
         include:
           - {api: 30, mode: upgrade}
-          - {api: 30, mode: fade}
-          - {api: 30, mode: ramp}
-          - {api: 33, mode: fade}
+          - {api: 30, mode: scopes}
+          - {api: 33, mode: scopes}
+          - {api: 30, mode: layers1080}
+          - {api: 33, mode: export4k}
+          - {api: 30, mode: long}
+          - {api: 30, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:
@@ -22,7 +25,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-release-unsigned
-          run-id: 52457090644
+          run-id: 52654068892
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         if: matrix.mode == 'upgrade'
@@ -35,7 +38,7 @@ jobs:
         run: |
           head -c 96761364 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '47cc11099eaa3d17142f336926d604b20bf1c9cc6ffafd12a7a957f38065d18a  PulseSplice.apk' | sha256sum -c -
+          echo '168de4edf0687e35d9e35006652ca4df4f0d530c0bb7f7017e04facb0604fe88  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
           if [ -d old ]; then
             head -c 96712212 old/app-release-unsigned.apk > previous.apk
@@ -68,6 +71,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() && matrix.api == 30 && matrix.mode == 'upgrade'
         with:
-          name: PulseSplice-a3e1d79-signed
+          name: PulseSplice-c08a9da-signed
           path: PulseSplice.apk
           if-no-files-found: error

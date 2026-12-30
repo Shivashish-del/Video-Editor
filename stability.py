@@ -121,7 +121,13 @@ def exports(count):
     seen = set()
     for i in range(1,count+1):
         tap('Export')
-        tap('1080p' if mode=='layers1080' else '360p')
+        tap('4K' if mode=='export4k' else '1080p' if mode in ('scopes','layers1080') else '360p')
+        if mode=='export4k':
+            snap('4k')
+            if d(textContains='cannot encode').exists and find('HEVC').exists:
+                tap('HEVC')
+                snap('hevc')
+            assert not d(textContains='cannot encode').exists, '4K encoder unavailable'
         tap('Watch ad & export')
         tap('Watch Ad and Export')
         for _ in range(140):
@@ -137,7 +143,10 @@ def exports(count):
         seen = files
         adb('pull',new.pop(),'check.mp4')
         subprocess.run([ff,'-v','error','-xerror','-i','check.mp4','-map','0:v','-map','0:a','-f','null','-'],check=True)
-        if mode=='layers1080':
+        if mode=='export4k':
+            streams = subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
+            assert '3840x2160' in streams or '2160x3840' in streams, streams
+        if mode in ('scopes','layers1080'):
             streams = subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
             assert '1920x1080' in streams or '1080x1920' in streams, streams
         print('DECODED', i)
@@ -304,7 +313,47 @@ def animated_test():
         assert levels[0]>levels[1]>levels[2] and levels[0]>40 and levels[2]<5,levels
 
 
+def scopes():
+    tap('Adjust')
+    tap('Watch Ad and Unlock')
+    assert find('Brightness').wait(timeout=50)
+    tap('Scopes')
+    assert d(textStartsWith='Near black').wait(timeout=18)
+    snap('waveform')
+    def stats():
+        return d(textStartsWith='Near black').get_text()
+    before=stats()
+    sliders=d(className='android.widget.SeekBar')
+    sliders[sliders.count-1].click(offset=(.92,.5))
+    time.sleep(2)
+    snap('brighter')
+    print('BRIGHTNESS',before,stats())
+    assert stats()!=before
+    tap('Reset selected')
+    tap('Expand scopes')
+    tap('Freeze scope')
+    snap('expanded')
+    d(className='android.widget.SeekBar')[0].click(offset=(.85,.5))
+    assert not find('Trace intensity 100%').exists
+    name='Waveform'
+    for choice in ['RGB Parade','Histogram','Vectorscope','Waveform']:
+        tap(name)
+        tap(choice)
+        assert find('Vectorscope, Rec.709 chroma' if choice=='Vectorscope' else choice+', 0 to 100 IRE').wait(timeout=5)
+        snap(choice.replace(' ','-'))
+        name=choice
+    tap('Resume scope')
+    tap('Done')
+    tap('Scopes')
+    back()
+    exports(1)
+
+
 def exercise():
+    if mode=='scopes':
+        return scopes()
+    if mode=='export4k':
+        return exports(1)
     if mode in ('ramp','fade'):
         return animated_test()
     if mode in ('transform','mask','adjust'):
