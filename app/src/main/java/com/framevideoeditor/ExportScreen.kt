@@ -31,7 +31,6 @@ internal fun ExportScreen(
     exporting: Boolean,
     phase: ExportPhase,
     progress: Float?,
-    savedVideo: Uri?,
     error: String?,
     onCancel: () -> Unit,
     adBusy: Boolean,
@@ -39,7 +38,6 @@ internal fun ExportScreen(
     onDismiss: () -> Unit,
     onExport: (Int, Int, Int?, String, List<MediaCodecInfo>) -> Unit
 ) {
-    val context = LocalContext.current
     var height by remember { mutableIntStateOf(resolution) }
     var bitrate by remember { mutableFloatStateOf(8f) }
     var fps by remember { mutableStateOf<Int?>(null) }
@@ -80,20 +78,6 @@ internal fun ExportScreen(
                     }
                     if (phase != ExportPhase.Saving) TextButton(onClick = onCancel) { Text("Cancel export") }
                 }
-                savedVideo != null -> {
-                    Text("Video ready", style = MaterialTheme.typography.headlineSmall)
-                    Text("Saved to Movies/PulseSplice.")
-                    Button(onClick = {
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "video/mp4"
-                            putExtra(Intent.EXTRA_STREAM, savedVideo)
-                            clipData = ClipData.newRawUri("Exported video", savedVideo)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Share video"))
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Share video") }
-                    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Done") }
-                }
                 else -> {
                     Text("Export settings", style = MaterialTheme.typography.headlineSmall)
                     Text("Resolution · $size")
@@ -129,4 +113,28 @@ internal fun ExportScreen(
             }
         }
     }
+}
+
+// Completion follows the published URI, independent of the settings sheet's
+// animation and window state as the encoder finishes.
+@Composable
+internal fun ExportConfirmation(savedVideo: Uri, onDone: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Video ready") },
+        text = { Text("Saved to Movies/PulseSplice.") },
+        confirmButton = {
+            Button(onClick = {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "video/mp4"
+                    putExtra(Intent.EXTRA_STREAM, savedVideo)
+                    clipData = ClipData.newRawUri("Exported video", savedVideo)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "Share video"))
+            }) { Text("Share video") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Done") } }
+    )
 }

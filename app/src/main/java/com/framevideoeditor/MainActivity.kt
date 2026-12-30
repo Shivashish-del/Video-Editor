@@ -956,6 +956,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         requestedSize.verify(output)
                                         publishExport(context, output) { exportProgress = it }
                                     }
+                                    showExport = false
                                     rewards.exportSaved()
                                 } catch (error: CancellationException) {
                                     throw error
@@ -1615,13 +1616,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else speechPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     var showAddTrack by remember { mutableStateOf(false) }
+    savedExport?.let { uri ->
+        ExportConfirmation(uri) { savedExport = null }
+    }
     if (showExport) {
         ExportScreen(exportResolution, projectAspect, clips.isNotEmpty() && clips.all { it.length() > 0 },
             clips.sumOf { it.playbackOffsetUs(it.length()) } / 1_000L,
-            exporting, exportPhase, exportProgress, savedExport, exportError, onCancel = { if (exportPhase != ExportPhase.Saving) cancelExport() },
+            exporting, exportPhase, exportProgress, exportError, onCancel = { if (exportPhase != ExportPhase.Saving) cancelExport() },
             adBusy = rewardedAds.busy,
             rewardRequired = rewards.needsReward(RewardPlacement.Export),
-            onDismiss = { if (!rewardedAds.busy) showExport = false },
+            onDismiss = { if (!rewardedAds.busy && !exporting) showExport = false },
             onExport = { height, bitrate, fps, codec, encoders ->
                 val error = exportReadiness(exportClips(currentSnapshot()))
                 if (error != null) exportError = error
