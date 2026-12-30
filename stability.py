@@ -247,7 +247,24 @@ def animated_test():
         tap('Speed')
     tap('Add current keyframe')
     tap('Edit keyframe')
-    tap('Ease in/out')
+    tap('Custom')
+    def coords():
+        return d(textStartsWith='A  ').get_text(timeout=4)
+    before=coords()
+    l,t,r,b=find('Custom easing graph').get().bounds
+    d.swipe(int(l+.35*(r-l)),int(t+.84*(b-t)),int(l+.18*(r-l)),int(t+.52*(b-t)),duration=.6)
+    time.sleep(.5)
+    after=coords()
+    print('DRAG',before,after)
+    assert after != before
+    tap('Save preset')
+    d(className='android.widget.EditText').set_text('Glide')
+    tap('Save')
+    tap('Reset')
+    assert coords()==before
+    tap('Glide')
+    assert coords()==after
+    snap('curve')
     tap('Save keyframe')
     d(className='android.widget.SeekBar')[0].click(offset=(.65,.5))
     time.sleep(1)
@@ -260,6 +277,11 @@ def animated_test():
     time.sleep(.6)
     tap('Save keyframe')
     tap('Previous')
+    tap('Edit keyframe')
+    tap('Custom')
+    assert coords()==after
+    assert find('Glide').exists
+    tap('Save keyframe')
     assert find('1.0×' if mode=='ramp' else '100%').wait(timeout=5)
     tap('Next')
     assert find('2.0×' if mode=='ramp' else '0%').wait(timeout=5)
