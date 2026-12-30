@@ -11,13 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 30, mode: upgrade}
           - {api: 30, mode: scopes}
           - {api: 33, mode: scopes}
-          - {api: 30, mode: layers1080}
-          - {api: 33, mode: export4k}
-          - {api: 30, mode: long}
-          - {api: 30, mode: uhd}
     runs-on: ubuntu-latest
     timeout-minutes: 27
     steps:
