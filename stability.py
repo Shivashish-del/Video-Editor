@@ -426,7 +426,60 @@ def curve_test():
     assert avg[0]>235 and min(avg[1:])<200,avg
 
 
+def audio_test():
+    import array, cmath
+    for name, freq in [('low.wav',440),('high.wav',880)]:
+        subprocess.run([ff,'-y','-v','error','-f','lavfi','-i',f'sine=frequency={freq}:duration=2',name],check=True)
+        path='/sdcard/Download/'+name
+        adb('push',name,path)
+        adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+path)
+    time.sleep(2)
+    for _ in range(5):
+        if find('Audio').exists: break
+        d.swipe(.9,.95,.2,.95,.4)
+    tap('Audio')
+    for i,name in enumerate(['low.wav','high.wav'],1):
+        tap('Add audio')
+        if not d(textContains=name).exists(timeout=5):
+            tap('Show roots')
+            tap('Downloads')
+        d(textContains=name).click(timeout=10)
+        time.sleep(2)
+        if find('Open').exists: tap('Open')
+        snap('import'+str(i))
+        assert d(textContains=f'A{i} · '+name).exists(timeout=10)
+    tap('Mute')
+    assert find('Unmute').wait(timeout=5)
+    tap('Unmute')
+    tap('Trim')
+    snap('trim')
+    tap('Fades')
+    snap('fades')
+    back()
+    snap('lanes')
+    b=d(descriptionStartsWith='Move A2').info['bounds']
+    x=(b['left']+b['right'])//2+20
+    y=(b['top']+b['bottom'])//2
+    d.swipe(x,y,x+70,y,.65)
+    time.sleep(1)
+    snap('moved')
+    back()
+    reopen()
+    for i,name in enumerate(['low.wav','high.wav'],1):
+        assert d(descriptionStartsWith=f'Move A{i} · '+name).exists(timeout=6)
+    exports(1)
+    samples=array.array('h',subprocess.check_output([ff,'-v','error','-i','check.mp4','-ac','1','-ar','16000','-f','s16le','-']))
+    def power(start,f):
+        data=samples[int(start*16000):int(start*16000)+3200]
+        assert len(data)==3200
+        return round(abs(sum(v*cmath.exp(-2j*cmath.pi*f*i/16000) for i,v in enumerate(data)))/len(data))
+    levels=[[power(t,f) for f in [440,880]] for t in [.2,1.55,2.4]]
+    print('TONE LEVELS',levels)
+    (a,b),(c,e),(g,h)=levels
+    assert min(a,c,e,h)>50 and b<e*.15 and g<c*.15,levels
+
 def exercise():
+    if mode=="audio": return audio_test()
     if mode=='curves':
         return curve_test()
     if mode=='scopes':

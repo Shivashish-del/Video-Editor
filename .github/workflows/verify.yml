@@ -1,4 +1,4 @@
-name: PulseSplice signed device verification
+name: PulseSplice isolated audio check
 on:
   push:
     branches: [verification/pulse164]
@@ -11,40 +11,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: curves}
-          - {api: 30, mode: curves}
-          - {api: 33, mode: scopes}
-          - {api: 30, mode: scopes}
-          - {api: 30, mode: upgrade}
+          - {api: 33, mode: audio}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: PulseSplice-release-unsigned
-          run-id: 52686688659
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        if: matrix.mode == 'upgrade'
-        with:
-          name: PulseSplice-release-unsigned
-          run-id: 51975548698
-          path: old
+          name: PulseSplice-store-unsigned
+          run-id: 52936047158
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 96777748 app-release-unsigned.apk > PulseSplice.apk
+          head -c 96811880 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '1320f3b598fe1d48261d2925689bc25f78512e84ae753b75cdc2796fe12ee163  PulseSplice.apk' | sha256sum -c -
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | head -3
-          if [ -d old ]; then
-            head -c 96712212 old/app-release-unsigned.apk > previous.apk
-            cat previous.tail >> previous.apk
-            echo '80b6361a666d474368d2f310947fc219c700006ba43c899afc369effdb43b8e5  previous.apk' | sha256sum -c -
-          fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk > cert.txt
-          grep -F 'certificate SHA-256 digest: df83f53d3a94340e0e00b045a3032ed74ff99eec67fa71f30218da10a964144b' cert.txt
+          echo 'fd931451de624c80bba6312e6ab6e6ee1719df9f6d8506a1484c03ba6b8c3c93  PulseSplice.apk' | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
           mkdir evidence
           pip install uiautomator2 imageio-ffmpeg pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -59,16 +41,10 @@ jobs:
           target: google_apis
           emulator-boot-timeout: 300
           disable-animations: true
-          script: timeout 1270 python -u repeat_checks.py ${{ matrix.mode }}
+          script: sleep 10 && timeout 1000 python -u stability.py ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: verification-${{ matrix.api }}-${{ matrix.mode }}
           path: evidence/
 
-      - uses: actions/upload-artifact@v4
-        if: success() && matrix.api == 30 && matrix.mode == 'upgrade'
-        with:
-          name: PulseSplice-63b061f-signed
-          path: PulseSplice.apk
-          if-no-files-found: error
