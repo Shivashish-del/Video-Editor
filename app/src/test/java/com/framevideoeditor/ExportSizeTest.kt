@@ -28,4 +28,13 @@ class ExportSizeTest {
         assertEquals(ExportSize(1080, 1350), ExportSize.forCanvas(1080, 4f / 5))
         assertEquals(0, ExportSize.forCanvas(1080, 1.501f).width % 2)
     }
+
+    @Test fun portraitAlignmentKeepsPresetAndRotation() {
+        val input = ExportSize(1080, 1906)
+        assertEquals(input, input.compatibleSize { true })
+        assertEquals(ExportSize(1080,1904), input.compatibleSize { it.height % 16 == 0 })
+        assertEquals(ExportSize(1080,1920), input.compatibleSize { it.height == 1920 })
+        assertEquals(ExportSize(1908,1080), ExportSize(1906,1080).compatibleSize { it.width % 4 == 0 })
+        assertTrue(input.compatibleSize { it.width == 720 } == null)
+    }
 }

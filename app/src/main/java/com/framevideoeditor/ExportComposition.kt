@@ -26,11 +26,9 @@ import kotlinx.coroutines.ensureActive
 @UnstableApi
 internal suspend fun prepareExport(
     context: Context, projectClips: List<Clip>, settings: EditorSnapshot, baseRig: LayerRig, projectLook: VideoLook,
-    sourceAspect: Float, fps: Int?
+    size: ExportSize, fps: Int?
 ): Composition {
     val removeOriginalAudio = settings.removeOriginalAudio
-    val canvasRatio = settings.canvasRatio
-    val size = ExportSize.forCanvas(settings.exportResolution, canvasRatio.aspect ?: sourceAspect)
     val rotationDegrees = settings.rotationDegrees
     val stickerTransforms = settings.stickerTransforms
     val stickerUris = settings.stickerUris
@@ -42,7 +40,7 @@ internal suspend fun prepareExport(
     val textFollowsNull = settings.textFollowsNull
     val effectKeyframes = settings.effectKeyframes
     val hasOverlays = projectClips.any { clip -> clip.segments().any { clip.videoOverlayWindow(it.layer) != null } }
-    val mixedCanvasAspect = if (hasOverlays) canvasRatio.aspect ?: sourceAspect else null
+    val mixedCanvasAspect = if (hasOverlays) size.width.toFloat() / size.height else null
     var projectTimeUs = 0L
     val exportOverlays = buildList {
         projectClips.forEach { clip ->

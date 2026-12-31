@@ -55,3 +55,18 @@ internal fun List<MediaCodecInfo>.supporting(size: ExportSize, mime: String): Li
         }.getOrDefault(false)
     }
 }
+
+// Restrict alignment to the long edge. Never silently step down a resolution tier.
+internal fun ExportSize.compatibleSize(supported: (ExportSize) -> Boolean): ExportSize? {
+    if (supported(this)) return this
+    val long = maxOf(width, height)
+    val short = minOf(width, height)
+    val tolerance = minOf(64, long / 50)
+    val candidates = (2..tolerance step 2).flatMap { delta -> listOf(long + delta, long - delta) }
+    for (edge in candidates) {
+        if (edge < short) continue
+        val candidate = if (height > width) ExportSize(short, edge) else ExportSize(edge, short)
+        if (supported(candidate)) return candidate
+    }
+    return null
+}

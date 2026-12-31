@@ -27,7 +27,7 @@ jobs:
       - name: Assemble unsigned production APK for offline signing
         run: |
           set -eu
-          gradle --no-daemon :app:assembleRelease
+          gradle --no-daemon :app:testReleaseUnitTest --tests "*ExportSizeTest" :app:assembleRelease
           cp app/build/outputs/apk/release/app-release-unsigned.apk .
           sha256sum app-release-unsigned.apk > unsigned.sha256
       - uses: actions/upload-artifact@v4

@@ -957,7 +957,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun resourceWarning(clips: List<Clip>, bitrate: Int) = context.exportResourceWarning(
         clips.sumOf { it.playbackOffsetUs(it.length()) }, bitrate)
 
-    fun exportProject(bitrate: Int, fps: Int?, codec: String, encoders: List<android.media.MediaCodecInfo>) {
+    fun exportProject(bitrate: Int, fps: Int?, codec: String, encoders: List<android.media.MediaCodecInfo>, requestedSize: ExportSize) {
         if (exporting) return
         val settings = currentSnapshot()
         val projectClips = exportClips(settings)
@@ -966,8 +966,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         player.pause()
-        val canvasAspect = projectSourceAspect
-        val requestedSize = ExportSize.forCanvas(settings.exportResolution, settings.canvasRatio.aspect ?: canvasAspect)
         exporting = true
         savedExport = null
         exportError = null
@@ -976,7 +974,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         exportTask = exportScope.launch {
             try {
                 val composition = withContext(Dispatchers.IO) {
-                    prepareExport(context, projectClips, settings, baseRig, projectLook, canvasAspect, fps)
+                    prepareExport(context, projectClips, settings, baseRig, projectLook, requestedSize, fps)
                 }
                 val output = File(context.cacheDir, "lightcut_${java.util.UUID.randomUUID()}.mp4")
                 exportFile = output
@@ -1611,8 +1609,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         onDispose { if (keepOn) editorView.keepScreenOn = wasOn }
     }
     val editorScope = rememberCoroutineScope()
+    var speechPack by remember { mutableStateOf<SpeechPack?>(SpeechPack.English) }
     fun transcribeSelectedClip() {
-        if (android.os.Build.VERSION.SDK_INT < 34 || subtitleBusy) return
+        if (subtitleBusy) return
+        val pack = speechPack
         val index = selected
         val clip = clips.getOrNull(index) ?: return
         subtitleBusy = true
@@ -1620,10 +1620,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         subtitleStatus = "Transcribing clip audio…"
         subtitleJob = editorScope.launch {
             try {
-                val generated = generateSubtitles(context, clip) { done, total ->
+                val report: (Int, Int) -> Unit = { done, total ->
                     subtitleProgress = done.toFloat() / total
                     subtitleStatus = if (done == total) "Preparing captions…"
                     else "Transcribing section ${done + 1} of $total"
+                }
+                val generated = when {
+                    pack != null -> offlineCaptions(context, clip, pack, { subtitleStatus = it }, report)
+                    android.os.Build.VERSION.SDK_INT >= 34 -> generateSubtitles(context, clip, report)
+                    else -> error("Choose a speech pack.")
                 }
                 if (clips.getOrNull(index) !== clip) {
                     subtitleStatus = "The clip changed. Generate subtitles again for the new edit."
@@ -1648,6 +1653,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 throw cancelled
             } catch (error: Exception) {
                 subtitleStatus = error.message ?: "Could not generate subtitles for this clip."
+            } catch (error: LinkageError) {
+                subtitleStatus = "Speech recognition is unavailable on this processor."
             } finally {
                 subtitleBusy = false
             }
@@ -1658,6 +1665,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else subtitleStatus = "Android requires audio permission for speech recognition."
     }
     fun requestSubtitles() {
+        if (speechPack != null) return transcribeSelectedClip()
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED) transcribeSelectedClip()
         else speechPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -1673,13 +1681,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             adBusy = rewardedAds.busy,
             rewardRequired = rewards.needsReward(RewardPlacement.Export),
             onDismiss = { if (!rewardedAds.busy && !exporting) showExport = false },
-            onExport = { height, bitrate, fps, codec, encoders ->
+            onExport = { height, bitrate, fps, codec, encoders, size ->
                 val pendingClips = exportClips(currentSnapshot())
                 val error = exportReadiness(pendingClips) ?: resourceWarning(pendingClips, bitrate)
                 if (error != null) exportError = error
                 else requestReward(RewardPlacement.Export) {
                     exportResolution = height
-                    exportProject(bitrate, fps, codec, encoders)
+                    exportProject(bitrate, fps, codec, encoders, size)
                 }
             })
     }
@@ -1917,7 +1925,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         "Captions" -> buildList {
             if (endMs > startMs) add(EditorTool("Add caption", Icons.Default.Add) { addCaptionRequested = true })
-            if (android.os.Build.VERSION.SDK_INT >= 34 && (activeClip?.length() ?: 0) in 1..AUTO_SUBTITLE_LIMIT_MS) {
+            if ((activeClip?.length() ?: 0) in 1..AUTO_SUBTITLE_LIMIT_MS) {
                 if (subtitleBusy) add(EditorTool("Cancel", Icons.Default.Close) { subtitleJob?.cancel() })
                 else add(EditorTool("Auto subtitles", Icons.Default.AutoAwesome) { requestSubtitles() })
             }
@@ -3027,14 +3035,28 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Auto subtitles", style = MaterialTheme.typography.titleMedium)
+                                val pack = speechPack
+                                val needsPack = pack != null && !pack.directory(context).isDirectory
+                                if (!subtitleBusy) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SpeechPack.entries.forEach { option ->
+                                        FilterChip(pack == option, { speechPack = option; subtitleStatus = null }, label = { Text(option.label) })
+                                    }
+                                    if (android.os.Build.VERSION.SDK_INT >= 34) FilterChip(pack == null,
+                                        { speechPack = null; subtitleStatus = null }, label = { Text("Device") })
+                                }
                                 Text(when {
-                                    android.os.Build.VERSION.SDK_INT < 34 -> "Requires Android 14 or later."
                                     subtitleBusy -> subtitleStatus.orEmpty()
                                     (activeClip?.length() ?: 0) > AUTO_SUBTITLE_LIMIT_MS -> "Trim the clip to 30 minutes or less."
-                                    else -> subtitleStatus ?: "Generate editable captions for up to 30 minutes of clip audio."
+                                    else -> subtitleStatus ?: if (needsPack) "One-time Vosk download (${pack?.mb} MB). Your clip stays on this phone."
+                                        else "Generate editable subtitles from this clip’s audio."
                                 }, style = MaterialTheme.typography.bodySmall)
                                 if (subtitleBusy) {
-                                    LinearProgressIndicator(progress = { subtitleProgress }, modifier = Modifier.fillMaxWidth())
+                                    if (needsPack) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    else LinearProgressIndicator(progress = { subtitleProgress }, modifier = Modifier.fillMaxWidth())
+                                } else if ((activeClip?.length() ?: 0) in 1..AUTO_SUBTITLE_LIMIT_MS) {
+                                    Button(onClick = { requestSubtitles() }) {
+                                        Text(if (needsPack) "Download & generate" else "Generate subtitles")
+                                    }
                                 }
                             }
                         }

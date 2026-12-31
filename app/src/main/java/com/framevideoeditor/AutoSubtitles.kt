@@ -68,10 +68,10 @@ internal suspend fun generateSubtitles(
     }
 }
 
-private data class SpeechAudioFormat(val sampleRate: Int, val channels: Int)
+internal data class SpeechAudioFormat(val sampleRate: Int, val channels: Int)
 private class RecognizerBusy : IllegalStateException("The device's speech recognizer is busy. Try again.")
 
-private suspend fun decodeSpeechAudio(context: Context, clip: Clip, target: File): SpeechAudioFormat =
+internal suspend fun decodeSpeechAudio(context: Context, clip: Clip, target: File): SpeechAudioFormat =
     withContext(Dispatchers.IO) {
         val extractor = MediaExtractor()
         try {
@@ -115,7 +115,7 @@ private suspend fun decodeSpeechAudio(context: Context, clip: Clip, target: File
                         val index = decoder.dequeueOutputBuffer(info, 5_000)
                         if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             val output = decoder.outputFormat
-                            check(output.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT) ==
+                            check(!output.containsKey(MediaFormat.KEY_PCM_ENCODING) || output.getInteger(MediaFormat.KEY_PCM_ENCODING) ==
                                 AudioFormat.ENCODING_PCM_16BIT) { "This audio encoding is unsupported." }
                             val discovered = SpeechAudioFormat(
                                 output.getInteger(MediaFormat.KEY_SAMPLE_RATE), output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -215,9 +215,9 @@ private suspend fun recognizeSpeech(context: Context, pcm: File, format: SpeechA
         }
     }
 
-private data class TimedWord(val timeMs: Long, val text: String)
+internal data class TimedWord(val timeMs: Long, val text: String)
 
-private fun List<TimedWord>.toCaptionCues(clipEndMs: Long): List<CaptionCue> {
+internal fun List<TimedWord>.toCaptionCues(clipEndMs: Long): List<CaptionCue> {
     val words = sortedBy { it.timeMs }
     val cues = mutableListOf<CaptionCue>()
     var index = 0

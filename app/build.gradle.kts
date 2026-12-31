@@ -19,8 +19,8 @@ android {
         applicationId = "com.framevideoeditor"
         minSdk = 23
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         testInstrumentationRunner = "com.framevideoeditor.ReleaseSmokeRunner"
     }
 
@@ -37,6 +37,7 @@ dependencies {
         implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
         implementation("com.google.firebase:firebase-crashlytics")
     }
+    implementation("com.alphacephei:vosk-android:0.3.75")
     testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2025.01.00")
     implementation(composeBom)

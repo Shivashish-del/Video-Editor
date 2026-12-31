@@ -36,7 +36,7 @@ internal fun ExportScreen(
     adBusy: Boolean,
     rewardRequired: Boolean,
     onDismiss: () -> Unit,
-    onExport: (Int, Int, Int?, String, List<MediaCodecInfo>) -> Unit
+    onExport: (Int, Int, Int?, String, List<MediaCodecInfo>, ExportSize) -> Unit
 ) {
     var height by remember { mutableIntStateOf(resolution) }
     var bitrate by remember { mutableFloatStateOf(8f) }
@@ -45,7 +45,11 @@ internal fun ExportScreen(
     val encoders by produceState<List<MediaCodecInfo>?>(null) {
         value = withContext(Dispatchers.IO) { runCatching { videoEncoders() }.getOrDefault(emptyList()) }
     }
-    val size = ExportSize.forCanvas(height, aspect)
+    val ideal = ExportSize.forCanvas(height, aspect)
+    val size = remember(encoders, ideal, codec) {
+        val devices = encoders
+        if (devices == null) ideal else ideal.compatibleSize { devices.supporting(it, codec).isNotEmpty() } ?: ideal
+    }
     val available = remember(encoders, size, codec) { encoders.orEmpty().supporting(size, codec) }
     val supportsHevc = encoders.orEmpty().any { MimeTypes.VIDEO_H265 in it.supportedTypes }
     val problem = when {
@@ -81,6 +85,8 @@ internal fun ExportScreen(
                 else -> {
                     Text("Export settings", style = MaterialTheme.typography.headlineSmall)
                     Text("Resolution · $size")
+                    if (size != ideal) Text("Adjusted to fit your encoder. The whole frame stays visible.",
+                        style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         exportResolutions.forEach { value ->
                             FilterChip(selected = height == value, onClick = { height = value },
@@ -106,7 +112,7 @@ internal fun ExportScreen(
                         Text("About $estimate for video", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     (problem ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec, available) }, enabled = !adBusy && problem == null, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { onExport(height, bitrate.toInt() * 1_000_000, fps, codec, available, size) }, enabled = !adBusy && problem == null, modifier = Modifier.fillMaxWidth()) {
                         Text(if (rewardRequired) "Watch ad & export" else if (error == null) "Export" else "Try again")
                     }
                 }
