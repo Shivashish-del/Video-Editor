@@ -137,6 +137,8 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
         }
     })
     musicUri?.let { put("musicUri", it.toString()) }
+    put("audioTracks", JSONArray().apply { audioTracks.forEach { put(it.json()) } })
+    selectedAudio?.let { put("selectedAudio",it) }
     put("selected", selected)
     put("startMs", startMs)
     put("endMs", endMs)
@@ -291,6 +293,8 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             optDouble("opacity", 1.0).toFloat(),
             MotionEasing.entries.firstOrNull { it.name == optString("easing") } ?: MotionEasing.Linear)
     },
+    audioTracks = readAudioTracks(),
+    selectedAudio = optString("selectedAudio").takeIf { it.isNotEmpty() },
     musicUri = optString("musicUri").takeIf(String::isNotBlank)?.let(Uri::parse),
     selected = optInt("selected", 0),
     startMs = optLong("startMs", 0L),

@@ -193,7 +193,9 @@ internal data class EditorSnapshot(
     val contrast: Float = 1f,
     val saturation: Float = 1f,
     val finishStrengths: Map<FinishEffect, Float> = emptyMap(),
-    val textFollowsNull: Boolean = false
+    val textFollowsNull: Boolean = false,
+    val audioTracks: List<AudioTrackItem> = emptyList(),
+    val selectedAudio: String? = null
 )
 
 @Composable
@@ -268,7 +270,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var selected by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf("Media") }
     var joinPreviewEnd by remember { mutableStateOf<Pair<Int, Long>?>(null) }
-    var musicUri by remember { mutableStateOf<Uri?>(null) }
+    var tracks by remember { mutableStateOf<List<AudioTrackItem>>(emptyList()) }
+    var audioId by remember { mutableStateOf<String?>(null) }
+    val currentAudio = tracks.firstOrNull { it.id == audioId } ?: tracks.firstOrNull()
+    val musicUri = tracks.firstOrNull()?.uri
+    fun updateAudio(item: AudioTrackItem) {
+        tracks = tracks.map { if (it.id == item.id) item else it }
+    }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var startMs by remember { mutableLongStateOf(0L) }
@@ -342,7 +350,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull, tracks, audioId)
     fun rememberEdit() {
         undoHistory.add(currentSnapshot())
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -459,38 +467,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewClock = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
         activeClip?.timeMap()
     }
-    val musicPlayer = remember(musicUri) {
-        musicUri?.let { uri ->
-            ExoPlayer.Builder(context).build().apply {
-                repeatMode = Player.REPEAT_MODE_ONE
-                setMediaItem(MediaItem.fromUri(uri))
-                prepare()
-            }
-        }
-    }
-    DisposableEffect(musicPlayer) { onDispose { musicPlayer?.release() } }
-    SideEffect {
-        val curves = activeClip?.curves.orEmpty()
-        player.volume = if (removeOriginalAudio) 0f else curves.value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
-        musicPlayer?.volume = curves.value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume)
-    }
+    val audioTotal = remember(clips) { clips.sumOf { it.playbackOffsetUs(it.length()) } / 1000 }
     val clipStartInProjectUs = remember(clips, selected) { clips.take(selected).sumOf { it.playbackOffsetUs(it.length()) } }
-    LaunchedEffect(musicPlayer, playing, activeClip, clipStartInProjectUs, previewClock) {
-        val background = musicPlayer ?: return@LaunchedEffect
-        background.playWhenReady = false
-        val clip = activeClip ?: return@LaunchedEffect
-        while (true) {
-            val audioDuration = background.duration
-            if (audioDuration > 0L) {
-                val projectOffset = (clipStartInProjectUs + (previewClock?.outputAt((positionMs - clip.startMs) * 1_000L) ?: 0L)) / 1_000
-                val target = projectOffset % audioDuration
-                val drift = kotlin.math.abs(background.currentPosition - target)
-                if ((!playing && drift > 0L) || (playing && minOf(drift, audioDuration - drift) > 180L)) {
-                    background.seekTo(target)
-                }
-                background.playWhenReady = playing
+    val audioNow = (clipStartInProjectUs + (previewClock?.outputAt(
+        (positionMs - (activeClip?.startMs ?: 0L)).coerceAtLeast(0L) * 1000L) ?: 0L)) / 1000
+    SideEffect {
+        player.volume = if (removeOriginalAudio) 0f else activeClip?.curves.orEmpty()
+            .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
+    }
+    AudioTrackPreview(tracks, audioNow, audioTotal, playing,
+        activeClip?.curves.orEmpty().value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume))
+    val legacy = tracks.firstOrNull { it.duration == 0L && it.loop }
+    LaunchedEffect(legacy?.uri) {
+        if (legacy != null) {
+            val info = withContext(Dispatchers.IO) { runCatching { context.readAudioTrack(legacy.uri) }.getOrNull() }
+            if (info != null) tracks = tracks.map {
+                if (it.id == legacy.id && it.duration == 0L && it.uri == legacy.uri)
+                    it.copy(name = info.name, duration = info.duration, until = info.duration) else it
             }
-            delay(100)
         }
     }
     val projectLook = VideoLook(finishStrengths, blurAmount, vignetteAmount, brightness, contrast, saturation,
@@ -636,7 +630,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         stickerUris = snapshot.stickerUris
         stickerTransforms = snapshot.stickerTransforms
         selectedStickerIndex = snapshot.selectedStickerIndex.coerceAtLeast(0)
-        musicUri = snapshot.musicUri
+        tracks = snapshot.soundtracks()
+        audioId = snapshot.selectedAudio ?: tracks.firstOrNull()?.id
         musicVolume = snapshot.musicVolume
         exportResolution = snapshot.exportResolution
         canvasRatio = snapshot.canvasRatio
@@ -833,12 +828,47 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             Toast.makeText(context, "${uris.size} clip(s) added", Toast.LENGTH_SHORT).show()
         }
     }
+    val importScope = rememberCoroutineScope()
+    var replaceId by rememberSaveable { mutableStateOf<String?>(null) }
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = replaceId
+        replaceId = null
         if (uri != null) {
-            rememberEdit()
-            musicUri = uri
-            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            player.pause()
+            val at = if (audioNow < audioTotal) audioNow else 0L
+            importScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    runCatching { context.readAudioTrack(uri) }.getOrNull()
+                }
+                if (imported == null) {
+                    Toast.makeText(context,"Cannot read audio. Choose another file.",Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val old = tracks.firstOrNull { it.id == target }
+                if (target != null && old == null) return@launch
+                rememberEdit()
+                if (old == null) {
+                    tracks = tracks + imported.copy(start = at)
+                    audioId = imported.id
+                } else {
+                    updateAudio(imported.copy(id = old.id, start = old.start, gain = old.gain, muted = old.muted))
+                    audioId = old.id
+                }
+                activeTool = "Audio"
+            }
         }
+    }
+    fun pickMusic(replace: String? = null) {
+        player.pause()
+        replaceId = replace
+        musicPicker.launch(arrayOf("audio/*"))
+    }
+    fun removeTrack(id: String) {
+        rememberEdit()
+        tracks = tracks.filterNot { it.id == id }
+        audioId = tracks.firstOrNull()?.id
+        activeTool = "Audio"
     }
 
     fun addStickers(uris: List<Uri>) {
@@ -1828,7 +1858,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (selected < clips.lastIndex) add(EditorTool("Move later", Icons.Default.ChevronRight) { moveClip(selected, selected + 1) })
         }
         "Audio" -> buildList {
-            add(EditorTool(if (musicUri == null) "Add audio" else "Change audio", Icons.Default.LibraryMusic) { musicPicker.launch(arrayOf("audio/*")) })
+            add(EditorTool("Add audio", Icons.Default.LibraryMusic) { pickMusic() })
             if (activeClip != null) add(EditorTool("Clip volume", Icons.Default.VolumeUp, activeTool == "Clip volume") { activeTool = "Clip volume" })
             add(EditorTool(if (removeOriginalAudio) "Unmute clip" else "Mute clip", Icons.Default.VolumeOff, removeOriginalAudio) {
                 rememberEdit()
@@ -1836,7 +1866,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             })
             if (musicUri != null) {
                 add(EditorTool("Music volume", Icons.Default.VolumeUp, activeTool == "Audio volume") { activeTool = "Audio volume" })
-                add(EditorTool("Remove audio", Icons.Default.Delete) { rememberEdit(); musicUri = null })
+                add(EditorTool("Remove audio", Icons.Default.Delete) { currentAudio?.let { removeTrack(it.id) } })
             }
         }
         "Text" -> if (textDraft != null) listOf(
@@ -2503,7 +2533,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 onClick = {
                                     showAddTrack = false
                                     activeTool = "Audio"
-                                    musicPicker.launch(arrayOf("audio/*"))
+                                    pickMusic()
                                 })
                         }
                     }
@@ -2517,7 +2547,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     selected = selected,
                     zoom = timelineZoom,
                     clipAudioMuted = removeOriginalAudio,
-                    music = musicUri,
+                    tracks = tracks,
+                    chosenId = currentAudio?.id,
+                    selectAudio = { audioId = it; activeTool = "Audio" },
+                    startAudioEdit = { player.pause(); rememberEdit() },
+                    updateAudio = ::updateAudio,
                     sourceOffsetMs = (positionMs - startMs).coerceIn(0L, activeClip?.length() ?: 0L),
                     onSeek = { index, offset ->
                         if (index != selected) loadClip(index)
@@ -2644,12 +2678,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("AUDIO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        Surface(onClick = {
-                            activeTool = "Audio"
-                            if (musicUri == null) musicPicker.launch(arrayOf("audio/*"))
-                        }, color = if (musicUri != null) Color(0xFF214A3A) else Color(0xFF202B27), shape = RoundedCornerShape(4.dp)) {
-                            Text(if (musicUri != null) "♫  Background music" else "+ Add audio", color = Color(0xFF9BE7B8), style = MaterialTheme.typography.labelSmall, modifier = Modifier.widthIn(min = 104.dp).padding(horizontal = 8.dp, vertical = 7.dp))
-                        }
+                        TextButton(onClick = { pickMusic() }) { Text("+ Add audio") }
                     }
                 }
             }
@@ -3121,10 +3150,30 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     "Audio", "Voiceover", "Audio volume" -> {
                         Text(if (removeOriginalAudio) "Clip audio muted" else "Original clip audio on", style = MaterialTheme.typography.titleMedium)
-                        if (musicUri == null) Text("Use Add audio below to import a music track.")
+                        if (currentAudio == null) Text("Add an audio file at the playhead.")
                         else if (activeTool == "Audio volume") {
+                            Text("Mix level for all added audio on this video clip")
                             AnimatedValue(EditChannel.MusicVolume)
-                        } else Text("Music track added. Tap Volume to change its level.")
+                        } else if (currentAudio.duration == 0L) {
+                            Text("Original music unavailable. Replace it or remove this track.")
+                            TextButton(onClick = { pickMusic(currentAudio.id) }) { Text("Replace audio") }
+                        } else key(currentAudio.id, currentAudio.uri) {
+                            AudioControls(tracks, currentAudio, audioNow, audioTotal,
+                                select = { audioId = it }, begin = ::rememberEdit, update = ::updateAudio,
+                                split = {
+                                    val halves = currentAudio.cut(audioNow)
+                                    rememberEdit()
+                                    tracks = tracks.flatMap { if (it.id == currentAudio.id) halves else listOf(it) }
+                                    audioId = halves.last().id
+                                }, duplicate = {
+                                    rememberEdit()
+                                    val copy = currentAudio.copy(id = java.util.UUID.randomUUID().toString(),
+                                        name = currentAudio.name + " copy",
+                                        start = currentAudio.end(audioTotal).takeIf { it < audioTotal } ?: currentAudio.start)
+                                    tracks = tracks + copy
+                                    audioId = copy.id
+                                }, replace = { pickMusic(currentAudio.id) }, remove = { removeTrack(currentAudio.id) })
+                        }
                     }
                     "Null" -> {
                         Text("Null layer", style = MaterialTheme.typography.titleMedium)

@@ -28,7 +28,11 @@ internal fun ProjectTimeline(
     sourceOffsetMs: Long,
     zoom: Float,
     clipAudioMuted: Boolean,
-    music: Uri?,
+    tracks: List<AudioTrackItem>,
+    chosenId: String?,
+    selectAudio: (String) -> Unit,
+    startAudioEdit: () -> Unit,
+    updateAudio: (AudioTrackItem) -> Unit,
     onSeek: (Int, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -50,7 +54,7 @@ internal fun ProjectTimeline(
     val visible = clips.indices.filter { boundaries[it] < viewportEnd && boundaries[it + 1] > viewportStart }
     val uris = buildSet {
         if (!clipAudioMuted) visible.forEach { add(clips[it].uri) }
-        music?.let(::add)
+        tracks.forEach { add(it.uri) }
     }
     val waveforms = rememberAudioWaveforms(uris)
     val colors = MaterialTheme.colorScheme
@@ -63,7 +67,7 @@ internal fun ProjectTimeline(
     }
 
     Canvas(
-        modifier.fillMaxWidth().height((if (music == null) 65 else 89).dp)
+        modifier.fillMaxWidth().height(65.dp)
             .pointerInput(boundaries, windowUs) {
                 detectTapGestures { tap ->
                     commit(latestPlayhead + (tap.x / size.width - 0.5) * windowUs)
@@ -80,7 +84,7 @@ internal fun ProjectTimeline(
                         .coerceIn(0.0, total.toDouble())
                 }
             }.semantics {
-                contentDescription = if (music == null) "Timeline and clip audio waveform" else "Timeline, clip audio and music waveforms"
+                contentDescription = if (tracks.isEmpty()) "Timeline and clip audio waveform" else "Timeline, clip audio and music waveforms"
                 progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..total.toFloat())
                 setProgress { commit(it.toDouble()); true }
             }
@@ -119,10 +123,15 @@ internal fun ProjectTimeline(
                 waveform.peak(sourceStart + clock.sourceAt(from - clipStart), sourceStart + clock.sourceAt(to - clipStart))
             }
         }
-        music?.let { uri ->
-            val waveform = waveforms[uri] ?: return@let
-            if (waveform.durationUs > 0L) drawWave(0L, total, 73.dp.toPx(), colors.tertiary, waveform::loopPeak)
-        }
         drawLine(colors.primary, Offset(size.width / 2, 21.dp.toPx()), Offset(size.width / 2, size.height), 2.dp.toPx())
+    }
+    tracks.forEachIndexed { index, item ->
+        key(item.id) {
+            AudioLane(item, index+1, item.id == chosenId, waveforms[item.uri], position, windowUs, total,
+                select = { selectAudio(item.id) }, jump = { commit(item.start*1000.0) },
+                begin = startAudioEdit, move = { start ->
+                    if (item.duration > 0) updateAudio(item.copy(start=start,loop=false))
+                })
+        }
     }
 }

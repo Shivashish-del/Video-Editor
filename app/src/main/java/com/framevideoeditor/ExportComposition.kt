@@ -265,12 +265,9 @@ internal suspend fun prepareExport(
         sequences.add(overlaySequence(exportOverlays, projectTimeUs, mixedCanvasAspect, size.height))
     }
     sequences.add(videoSequence)
-    settings.musicUri?.let { uri ->
-        val gainAt = musicGainSchedule(musicSections, musicVolume)
-        val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(uri))
-            .setEffects(Effects(listOf(AudioAutomation(gainAtMs = gainAt)), emptyList()))
-            .build()
-        sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)).buildUpon().setIsLooping(true).build())
+    val gainAt = musicGainSchedule(musicSections, musicVolume)
+    settings.soundtracks().forEach { track ->
+        track.sequence(projectTimeUs, gainAt)?.let(sequences::add)
     }
     return Composition.Builder(sequences).apply {
         setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
