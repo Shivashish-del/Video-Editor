@@ -32,7 +32,7 @@ class ProjectStore(context: Context) {
             .putString("edit:${copy.id}", prefs.getString("edit:$id", null)).apply()
     }
     fun delete(id: String) {
-        val edit = prefs.edit().putString("items", encode(list().filterNot { it.id == id })).remove("edit:$id")
+        val edit = prefs.edit().putString("items", encode(list().filterNot { it.id == id })).remove("edit:$id").remove("previous:$id")
         RewardPlacement.entries.filter { it.lasting }.forEach { edit.remove(rewardKey(id, it)) }
         edit.apply()
     }
@@ -45,17 +45,35 @@ class ProjectStore(context: Context) {
     }
 
     private fun rewardKey(id: String, placement: RewardPlacement) = "reward:$id:${placement.name}"
-    internal fun readEdit(id: String): EditorSnapshot? =
-        prefs.getString("edit:$id", null)?.let { encoded ->
-            runCatching { JSONObject(encoded).editorSnapshot() }.getOrNull()
-        }
+    private fun decode(key: String): EditorSnapshot? = prefs.getString(key, null)?.let {
+        runCatching { JSONObject(it).editorSnapshot() }.getOrNull()
+    }
+
+    internal fun readEdit(id: String): EditorSnapshot? = decode("edit:$id") ?: decode("previous:$id")
+    fun hasPrevious(id: String) = prefs.contains("previous:$id")
+
+    fun recover(id: String): SavedProject {
+        val project = list().first { it.id == id }
+        return restoreCopy(project.name, requireNotNull(decode("previous:$id")))
+    }
+
+    internal fun restoreCopy(name: String, snapshot: EditorSnapshot): SavedProject {
+        val now = System.currentTimeMillis()
+        val copy = SavedProject(UUID.randomUUID().toString(), name.take(80) + " (restored)", now, now,
+            snapshot.clips.sumOf { it.length() })
+        val encoded = snapshot.toJson().toString()
+        prefs.edit().putString("items", encode(list() + copy)).putString("edit:${copy.id}", encoded).apply()
+        return copy
+    }
 
     internal fun saveEdit(id: String, snapshot: EditorSnapshot, encoded: String) {
         val projects = list()
         val project = projects.firstOrNull { it.id == id } ?: return
-        if (prefs.getString("edit:$id", null) == encoded) return
+        val previous = prefs.getString("edit:$id", null)
+        if (previous == encoded) return
         val updated = project.copy(updatedAt = System.currentTimeMillis(), durationMs = snapshot.clips.sumOf { it.length() })
         prefs.edit().putString("items", encode(projects.map { if (it.id == id) updated else it }))
+            .apply { if (previous != null) putString("previous:$id", previous) }
             .putString("edit:$id", encoded).apply()
     }
     fun rename(id: String, name: String) {

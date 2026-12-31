@@ -913,11 +913,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         else -> null
     }
 
+    fun resourceWarning(clips: List<Clip>, bitrate: Int) = context.exportResourceWarning(
+        clips.sumOf { it.playbackOffsetUs(it.length()) }, bitrate)
+
     fun exportProject(bitrate: Int, fps: Int?, codec: String, encoders: List<android.media.MediaCodecInfo>) {
         if (exporting) return
         val settings = currentSnapshot()
         val projectClips = exportClips(settings)
-        exportReadiness(projectClips)?.let {
+        (exportReadiness(projectClips) ?: resourceWarning(projectClips, bitrate))?.let {
             exportError = it
             return
         }
@@ -982,6 +985,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 transformer.start(composition, output.absolutePath)
             } catch (error: CancellationException) {
                 throw error
+            } catch (_: OutOfMemoryError) {
+                cancelExport()
+                exportError = "Memory ran out. Close other apps or choose a lower resolution and retry."
             } catch (error: Exception) {
                 cancelExport()
                 exportError = "Could not start export. ${error.message.orEmpty()}"
@@ -1627,7 +1633,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             rewardRequired = rewards.needsReward(RewardPlacement.Export),
             onDismiss = { if (!rewardedAds.busy && !exporting) showExport = false },
             onExport = { height, bitrate, fps, codec, encoders ->
-                val error = exportReadiness(exportClips(currentSnapshot()))
+                val pendingClips = exportClips(currentSnapshot())
+                val error = exportReadiness(pendingClips) ?: resourceWarning(pendingClips, bitrate)
                 if (error != null) exportError = error
                 else requestReward(RewardPlacement.Export) {
                     exportResolution = height

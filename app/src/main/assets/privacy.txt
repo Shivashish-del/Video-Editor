@@ -1,0 +1,21 @@
+PulseSplice privacy policy
+Developer: hikaru
+Contact: businesshikaru5@gmail.com
+
+Editing and storage
+
+PulseSplice processes your selected media on your device. It stores project names, edit settings, text, captions, media references, saved curves and unlock status locally. It retains file permissions so projects can reopen. The editor does not send the contents of your videos to hikaru for editing. Android’s on-device speech recognition uses clip audio to create optional subtitles and may require microphone permission. You can revoke permissions in Android settings. Background removal uses ML Kit on your device. Google may receive technical usage and performance metrics.
+
+Delete a project from its menu to remove its draft and previous save. Clear app storage to remove local app data. Original media, exported videos and backups remain until you delete them separately. A backup includes edit text and media locations. Store it securely. Files you save to a cloud provider or share through another app are subject to that service’s policies.
+
+Advertising
+
+PulseSplice uses Google AdMob for optional rewarded ads in Effects, Adjust and Export. Google and its partners may process IP addresses to estimate general location, advertising and device identifiers, app activity, interactions with ads, diagnostics and consent choices for ad delivery, measurement, fraud prevention and personalization where permitted. Eligible users can review Ad privacy choices in Settings. Android also provides advertising ID controls. Google’s policy is at https://policies.google.com/privacy and its partner information is at https://policies.google.com/technologies/partner-sites.
+
+Crash reports
+
+Where available, crash reporting is off by default. Opting in allows Firebase Crashlytics to process crash traces, installation identifiers and app and device information for reliability. Reports may include error details. You can turn this off in Settings and restart the app. Google describes retention and processing at https://firebase.google.com/support/privacy.
+
+Support and rights
+
+If you choose to send feedback, hikaru receives your email address, message and the app and Android versions included in the email. These are used to respond and investigate issues. Avoid sending private footage or passwords. Contact businesshikaru5@gmail.com to ask about data, request access, correction or deletion, or raise a privacy concern. Local drafts cannot be accessed remotely by hikaru. Third-party retention and international processing depend on the providers listed above.

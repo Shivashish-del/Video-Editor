@@ -3,3 +3,9 @@
 local.properties
 **/build/
 *.iml
+
+*.jks
+*.keystore
+**/google-services.json
+keystore.properties
+*.p12
