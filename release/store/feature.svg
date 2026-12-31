@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" width="1024" height="500">
+<rect width="1024" height="500" fill="#101827"/>
+<g stroke="#1D3042" stroke-width="1">
+<path d="M0 50H1024 M0 100H1024 M0 150H1024 M0 200H1024 M0 250H1024 M0 300H1024 M0 350H1024 M0 400H1024 M0 450H1024"/>
+<path d="M62 0V500 M112 0V500 M162 0V500 M212 0V500 M262 0V500 M312 0V500 M362 0V500 M412 0V500 M462 0V500 M512 0V500 M562 0V500 M612 0V500 M662 0V500 M712 0V500 M762 0V500 M812 0V500 M862 0V500 M912 0V500 M962 0V500"/>
+</g>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M-20 348 Q105 348 182 295 T392 305 T682 310 T1060 70" stroke="#30497A" stroke-width="5"/>
+<path d="M-20 395 Q110 240 185 275 T398 266 T682 263 T1060 90" stroke="#23615D" stroke-width="5"/>
+<path d="M0 250H104L156 129L216 371L268 242H354" stroke="#69F5DF" stroke-width="30"/>
+</g>
+<path d="M285 111L366 160L285 209Z" fill="white"/>
+<rect x="389" y="168" width="553" height="167" rx="24" fill="#101827"/>
+<text x="414" y="255" fill="#ffffff" font-size="79" font-family="DejaVu Sans" font-weight="bold">PulseSplice</text>
+<text x="420" y="308" fill="#69F5DF" font-size="31" font-family="DejaVu Sans">Video editing &amp; motion</text>
+</svg>

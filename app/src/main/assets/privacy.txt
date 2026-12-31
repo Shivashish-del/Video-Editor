@@ -10,7 +10,7 @@ Delete a project from its menu to remove its draft and previous save. Clear app 
 
 Advertising
 
-PulseSplice uses Google AdMob for optional rewarded ads in Effects, Adjust and Export. Google and its partners may process IP addresses to estimate general location, advertising and device identifiers, app activity, interactions with ads, diagnostics and consent choices for ad delivery, measurement, fraud prevention and personalization where permitted. Eligible users can review Ad privacy choices in Settings. Android also provides advertising ID controls. Google’s policy is at https://policies.google.com/privacy and its partner information is at https://policies.google.com/technologies/partner-sites.
+PulseSplice uses Google AdMob for optional rewarded ads in Effects, Adjust and Export. Google and its partners may process IP addresses to estimate general location, advertising and device identifiers, app activity, interactions with ads, diagnostics and consent choices for ad delivery, measurement, and fraud prevention. PulseSplice requests non-personalized ads. Eligible users can review Ad privacy choices in Settings. Android also provides advertising ID controls. Google’s policy is at https://policies.google.com/privacy and its partner information is at https://policies.google.com/technologies/partner-sites.
 
 Crash reports
 

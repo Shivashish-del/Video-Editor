@@ -27,7 +27,22 @@ internal fun Context.readBackup(source: Uri): Pair<String, EditorSnapshot> {
             data.write(chunk, 0, n)
         }
     }
-    val root = JSONObject(data.toString("UTF-8"))
+    val text = data.toString("UTF-8")
+    // Reject deeply nested input before Android's recursive JSON parser runs.
+    var quoted = false
+    var escape = false
+    var depth = 0
+    for (c in text) {
+        when {
+            escape -> escape = false
+            quoted && c == '\\' -> escape = true
+            c == '"' -> quoted = !quoted
+            !quoted && (c == '[' || c == '{') -> { depth++; require(depth <= 26) }
+            !quoted && (c == ']' || c == '}') -> { depth--; require(depth >= 0) }
+        }
+    }
+    require(!quoted && depth == 0)
+    val root = JSONObject(text)
     require(root.getInt("pulseSplice") == 1)
     val body = root.getJSONObject("snapshot")
     require(body.getJSONArray("clips").length() in 1..1000)
@@ -65,6 +80,9 @@ internal fun Context.readBackup(source: Uri): Pair<String, EditorSnapshot> {
     validate(body,0)
     val snapshot = body.editorSnapshot()
     require(snapshot.exportResolution in exportResolutions)
-    require(snapshot.clips.all { it.startMs >= 0 && it.endMs >= it.startMs && it.speed > 0f })
+    require(snapshot.clips.all { clip ->
+        clip.startMs >= 0 && clip.endMs in clip.startMs..(Long.MAX_VALUE / 1_000_000L) &&
+            clip.speed in .25f..4f && clip.speedPoints.all { it.progress in 0f..1f && it.speed in .25f..4f }
+    })
     return root.getString("name") to snapshot
 }

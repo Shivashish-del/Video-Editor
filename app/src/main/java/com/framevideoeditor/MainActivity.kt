@@ -101,13 +101,21 @@ internal data class Clip(
     val shapes: List<ShapeLayer> = emptyList()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
+    private val orderedSpeeds by lazy { speedPoints.sortedBy { it.progress } }
+
     fun speedAt(progress: Float): Float {
         if (speedPoints.isEmpty()) return speed
         val p = progress.coerceIn(0f, 1f)
-        val points = speedPoints.sortedBy { it.progress }
+        val points = orderedSpeeds
         if (p <= points.first().progress) return points.first().speed
         if (p >= points.last().progress) return points.last().speed
-        val right = points.indexOfFirst { it.progress >= p }.coerceAtLeast(1)
+        var low = 1
+        var high = points.lastIndex
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (points[mid].progress < p) low = mid + 1 else high = mid
+        }
+        val right = low
         val a = points[right - 1]
         val b = points[right]
         if (p == b.progress) return b.speed
