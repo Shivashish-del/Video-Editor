@@ -1,0 +1,39 @@
+name: Publish signed PulseSplice 0.5.0
+on:
+  push:
+    branches: [delivery/pulsesplice-0.5.0]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: PulseSplice-store-unsigned
+          run-id: 53008470531
+          github-token: ${{ github.token }}
+      - name: Restore exact signed files and verify hashes
+        run: |
+          set -euo pipefail
+          echo '6413b572f812cee2f8e9af8e95e005101b5ac46bae78576452581dd31780dd13  app-release-unsigned.apk' | sha256sum -c -
+          apk=PulseSplice-0.5.0-signed.apk
+          backup=PulseSplice-0.5.0-backup.zip
+          head -c 137702640 app-release-unsigned.apk > "$apk"
+          cat release/v5/signed.tail >> "$apk"
+          echo "676e03492081af482ead85bb3923ce82c237ae85b90385096047dadd95592930  $apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
+          zip -q "$backup" "$apk"
+          unzip -p "$backup" | cmp - "$apk"
+          sha256sum "$apk" "$backup" > SHA256SUMS.txt
+      - name: Publish downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.5.0 --target 3fea15223974345c0c318f02c56393da467d5ef0 --prerelease --title 'PulseSplice 0.5.0 for Android' --notes 'Portrait exports can use nearby supported frame sizes while keeping the selected short edge. Open Captions for English or Hindi auto subtitles. Each Vosk speech pack downloads once, then recognition runs locally. Review generated captions before export.
+
+          Signed with the same production certificate as 0.4.0. Back up your drafts before updating. Install the APK directly or unzip the backup.' PulseSplice-0.5.0-signed.apk PulseSplice-0.5.0-backup.zip SHA256SUMS.txt
