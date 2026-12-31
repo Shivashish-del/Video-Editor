@@ -1,0 +1,53 @@
+name: Publish signed PulseSplice 0.2.0
+on:
+  push:
+    branches: [delivery/pulsesplice-0.2.0]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: PulseSplice-store-unsigned
+          run-id: 52900740222
+          github-token: ${{ github.token }}
+      - name: Restore exact signed files and verify hashes
+        run: |
+          set -euo pipefail
+          echo '1267fa6536d27f73a3d234fba5523bf4929a66bab7df9d89fe1de3d50aa2865d  app-release-unsigned.apk' | sha256sum -c -
+          apk=PulseSplice-0.2.0-signed.apk
+          backup=PulseSplice-0.2.0-backup.zip
+          head -c 96762724 app-release-unsigned.apk > "$apk"
+          cat release/v2/signed.tail >> "$apk"
+          echo "a944b2bf08f28ba8881bd9494aac31bab2f85de7399917bf7afa8cb26ebfbf8c  $apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
+          zip -q payload.zip "$apk"
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile,struct
+          b=Path("payload.zip").read_bytes()
+          i=30+sum(struct.unpack_from("<HH",b,26))
+          n=zipfile.ZipFile("payload.zip").infolist()[0].compress_size
+          Path("PulseSplice-0.2.0-backup.zip").write_bytes(Path("release/v2/header.bin").read_bytes()+b[i:i+n]+Path("release/v2/footer.bin").read_bytes())
+          PY
+          echo "ce1e179d06e91a1c32ea560554200e06f034326961bc95955a87ace368abd585  $backup" | sha256sum -c -
+          unzip -p "$backup" | cmp - "$apk"
+      - name: Publish downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.2.0 --target 3da45bd929ab308c9fc765df08d834363d1d8bf3 --prerelease --title 'PulseSplice 0.2.0 for Android' --notes 'Install the signed APK directly or extract the identical APK from the backup ZIP.
+
+          This build uses a new production signing certificate. Preserve your projects before removing any debug beta. Uninstalling erases local drafts. This build has not completed functional testing.
+
+          APK SHA-256
+          `a944b2bf08f28ba8881bd9494aac31bab2f85de7399917bf7afa8cb26ebfbf8c`
+
+          ZIP SHA-256
+          `ce1e179d06e91a1c32ea560554200e06f034326961bc95955a87ace368abd585`' PulseSplice-0.2.0-signed.apk PulseSplice-0.2.0-backup.zip
