@@ -70,6 +70,18 @@ def stock(name):
 
 
 def prepare_media():
+    if mode in ('portrait','subtitles'):
+        if mode=='subtitles':
+            subprocess.run(['espeak-ng','-v','en-us','-s','130','-w','words.wav','one two three four five'],check=True)
+            sound=['-i','words.wav','-af','apad']
+        else:
+            sound=['-f','lavfi','-i','sine=frequency=440:sample_rate=44100']
+        subprocess.run([ff,'-loglevel','error','-f','lavfi','-i','color=c=black:size=1080x1906:rate=24',
+                        *sound,'-t','3','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',
+                        '-ar','44100','-ac','2','-c:a','aac','sample.mp4'],check=True)
+        adb('push','sample.mp4',sample)
+        adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+sample)
+        return
     size = '3840x2160' if mode=='uhd' else '640x360'
     subprocess.run([ff,'-loglevel','error','-f','lavfi','-i',f'testsrc2=size={size}:rate=24',
                     '-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3',
@@ -123,13 +135,17 @@ def exports(count):
     seen = videos()
     for i in range(1,count+1):
         tap('Export')
-        tap('4K' if mode=='export4k' else '1080p' if mode in ('scopes','layers1080') else '360p')
+        tap('4K' if mode=='export4k' else '1080p' if mode in ('scopes','layers1080','portrait') else '360p')
         if mode=='export4k':
             snap('4k')
             if d(textContains='cannot encode').exists and find('HEVC').exists:
                 tap('HEVC')
                 snap('hevc')
             assert not d(textContains='cannot encode').exists, '4K encoder unavailable'
+        if mode=='portrait':
+            snap('requested')
+            resolution=d(textStartsWith='Resolution · ').get_text(timeout=4)
+            assert '1080 × 19' in resolution or '1080 × 18' in resolution
         tap('Watch ad & export')
         tap('Watch Ad and Export')
         started = time.monotonic()
@@ -158,6 +174,11 @@ def exports(count):
         if mode in ('scopes','layers1080'):
             streams = subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
             assert '1920x1080' in streams or '1080x1920' in streams, streams
+        if mode=='portrait':
+            streams=subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
+            print('STREAM', [l for l in streams.splitlines() if 'Video:' in l])
+            w,h=resolution.split(' · ')[1].split(' × ')
+            assert w+'x'+h in streams or h+'x'+w in streams
         print('DECODED', i)
         assert ready, 'Video decoded but completion confirmation missing'
         assert find('Share video').wait(timeout=5)
@@ -528,6 +549,13 @@ def segment_check():
     exports(1)
 
 def exercise():
+    if mode in ('portrait','subtitles'):
+        exports(1)
+        if mode=='subtitles':
+            pixels=subprocess.check_output([ff,'-v','error','-i','check.mp4','-vf','fps=4,scale=320:-2','-pix_fmt','gray','-f','rawvideo','-'])
+            print('Maximum caption luminance',max(pixels))
+            assert max(pixels)>80
+        return
     if mode=="segments": return segment_check()
     if mode=="audio": return audio_test()
     if mode=='curves':
@@ -618,12 +646,28 @@ def exercise():
             exports(1)
 
 
+def subtitle_check():
+    tap('Add caption')
+    if find('Cancel').exists: tap('Cancel')
+    snap('languages')
+    tap('Download & generate')
+    for _ in range(180):
+        if d(textStartsWith='Added ').exists: break
+        if not adb('shell','pidof',package): raise AssertionError('Process lost')
+        if find('Download & generate').exists or find('Generate subtitles').exists: break
+        time.sleep(1)
+    snap('transcribed')
+    assert d(textStartsWith='Added ').exists
+    back()
+    reopen()
+    assert not find('Add caption').exists
+
 install('previous.apk' if mode=='upgrade' else 'PulseSplice.apk')
 d = ui.connect()
 d.set_orientation('natural')
 adb('shell','wm','size','720x1500')
 adb('shell','wm','density','240')
-use_picker = mode in ('long','uhd','missing')
+use_picker = mode in ('long','uhd','missing','portrait','subtitles')
 if use_picker:
     prepare_media()
 try:
@@ -643,6 +687,7 @@ try:
     memory('baseline')
     providers = adb('shell','dumpsys','activity','providers')
     (out/'providers.txt').write_text(providers)
+    if mode=='subtitles': subtitle_check()
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')

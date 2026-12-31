@@ -1,4 +1,4 @@
-name: PulseSplice text and overlay device check
+name: PulseSplice portrait and captions device check
 on:
   push:
     branches: [verification/pulse164]
@@ -11,7 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: segments}
+          - {api: 33, mode: portrait}
+          - {api: 33, mode: subtitles}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
@@ -19,15 +20,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-store-unsigned
-          run-id: 52939536799
+          run-id: 53008470531
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 96828264 app-release-unsigned.apk > PulseSplice.apk
+          head -c 137702640 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '40ea5cd480faf1bc55cbdd65016e25501695ed99de0ad8b80e4b12be3fec68ad  PulseSplice.apk' | sha256sum -c -
+          echo '676e03492081af482ead85bb3923ce82c237ae85b90385096047dadd95592930  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
           mkdir evidence
+          if [ "${{ matrix.mode }}" = subtitles ]; then sudo apt-get update -qq && sudo apt-get install -y espeak-ng; fi
           pip install uiautomator2 imageio-ffmpeg pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
