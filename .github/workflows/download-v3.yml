@@ -1,0 +1,39 @@
+name: Publish signed PulseSplice 0.3.0
+on:
+  push:
+    branches: [delivery/pulsesplice-0.3.0]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: PulseSplice-store-unsigned
+          run-id: 52936047158
+          github-token: ${{ github.token }}
+      - name: Restore exact signed files and verify hashes
+        run: |
+          set -euo pipefail
+          echo '3a20ce722f50ee7b3d7cbe9c80e887e37687072744e704b5c4c99f4685c371b2  app-release-unsigned.apk' | sha256sum -c -
+          apk=PulseSplice-0.3.0-signed.apk
+          backup=PulseSplice-0.3.0-backup.zip
+          head -c 96811880 app-release-unsigned.apk > "$apk"
+          cat release/v3/signed.tail >> "$apk"
+          echo "fd931451de624c80bba6312e6ab6e6ee1719df9f6d8506a1484c03ba6b8c3c93  $apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
+          zip -q "$backup" "$apk"
+          unzip -p "$backup" | cmp - "$apk"
+          sha256sum "$apk" "$backup" > SHA256SUMS.txt
+      - name: Publish downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.3.0 --target 43fefc43040b03752fae607311556f63f505acc2 --prerelease --title 'PulseSplice 0.3.0 for Android' --notes 'Add multiple audio clips at the playhead. Each gets its own numbered waveform, filename and color. Drag a waveform to move it, or tap its name for precise timing, volume, fade, trim and split controls.
+
+          Signed with the same production certificate as 0.2.0. Back up your drafts before updating. Install the APK directly or unzip the backup.' PulseSplice-0.3.0-signed.apk PulseSplice-0.3.0-backup.zip SHA256SUMS.txt
