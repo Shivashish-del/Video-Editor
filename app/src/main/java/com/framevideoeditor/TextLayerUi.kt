@@ -1,6 +1,8 @@
 package com.framevideoeditor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import kotlin.math.roundToLong
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -123,15 +125,15 @@ internal fun PreviewTextLayer(
 }
 
 @Composable
-internal fun TextTimelineStrip(layer: TimedTextLayer, startMs: Long, endMs: Long, selected: Boolean, onSelect: () -> Unit) {
+internal fun TextTimelineStrip(layer: TimedTextLayer, startMs: Long, endMs: Long, selected: Boolean, move: (Long) -> Unit, onSelect: () -> Unit) {
     TimedLayerStrip(layer.text, layer.startMs, layer.endMs, startMs, endMs, selected,
-        Color(0xFF705331), Color(0xFF473621), Color(0xFFFFD7A0), onSelect)
+        Color(0xFF705331), Color(0xFF473621), Color(0xFFFFD7A0), move, onSelect)
 }
 
 @Composable
 internal fun TimedLayerStrip(
     label: String, layerStartMs: Long, layerEndMs: Long, clipStartMs: Long, clipEndMs: Long,
-    selected: Boolean, activeColor: Color, inactiveColor: Color, labelColor: Color,
+    selected: Boolean, activeColor: Color, inactiveColor: Color, labelColor: Color, move: ((Long) -> Unit)? = null,
     onSelect: () -> Unit
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
@@ -139,9 +141,27 @@ internal fun TimedLayerStrip(
         val start = maxOf(clipStartMs, layerStartMs)
         val end = minOf(clipEndMs, layerEndMs)
         if (span <= 0 || end <= start) return@BoxWithConstraints
-        val left = maxWidth * ((start - clipStartMs).toFloat() / span)
+        var drag by remember(start, end) { mutableFloatStateOf(0f) }
+        val update by rememberUpdatedState(move)
+        val pixels = constraints.maxWidth.coerceAtLeast(1)
+        fun target() = (start + (drag.toDouble() * span / pixels).roundToLong())
+            .coerceIn(clipStartMs, clipEndMs - (end - start))
+        val left = maxWidth * ((target() - clipStartMs).toFloat() / span)
+        val gesture = if (move == null) Modifier else Modifier.pointerInput(start, end, pixels, clipStartMs, clipEndMs) {
+            detectHorizontalDragGestures(
+                onDragCancel = { drag = 0f },
+                onDragEnd = {
+                    val at = target()
+                    drag = 0f
+                    if (at != start) update?.invoke(at)
+                }
+            ) { change, dx ->
+                change.consume()
+                drag += dx
+            }
+        }
         val width = (maxWidth * ((end - start).toFloat() / span)).coerceAtLeast(70.dp).coerceAtMost(maxWidth)
-        Surface(onClick = onSelect, modifier = Modifier.offset(x = left.coerceAtMost(maxWidth - width)).width(width).fillMaxHeight(),
+        Surface(onClick = onSelect, modifier = Modifier.offset(x = left.coerceAtMost(maxWidth - width)).width(width).fillMaxHeight().then(gesture),
             color = if (selected) activeColor else inactiveColor, contentColor = labelColor,
             shape = RoundedCornerShape(6.dp)) {
             Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {

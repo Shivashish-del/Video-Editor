@@ -98,7 +98,8 @@ internal data class Clip(
     val videoOverlay: VideoOverlayLayer? = null,
     val camera: CameraPose? = null,
     val drawings: List<DrawPath> = emptyList(),
-    val shapes: List<ShapeLayer> = emptyList()
+    val shapes: List<ShapeLayer> = emptyList(),
+    val otherOverlays: List<OverlaySegment> = emptyList()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     private val orderedSpeeds by lazy { speedPoints.sortedBy { it.progress } }
@@ -148,12 +149,12 @@ internal fun Clip.playbackOffsetUs(fromMs: Long): Long =
     timeMap().outputAt(fromMs.coerceIn(0, length()) * 1_000L)
 
 @UnstableApi
-private fun Clip.overlayTimeUs(sourceMs: Long): Long =
+internal fun Clip.overlayTimeUs(sourceMs: Long): Long =
     if (sourceMs < startMs) ((sourceMs - startMs) * 1_000 / speedAt(0f).toDouble()).toLong()
     else playbackOffsetUs(sourceMs - startMs)
 
 @UnstableApi
-internal fun Clip.videoOverlayWindow(): VideoOverlayWindow? = videoOverlay?.let {
+internal fun Clip.videoOverlayWindow(layer: VideoOverlayLayer? = videoOverlay): VideoOverlayWindow? = layer?.let {
     overlayWindow(it.startMs, it.sourceStartMs, it.durationMs, startMs, minOf(endMs, it.endMs ?: endMs), ::overlayTimeUs)
 }
 
@@ -777,12 +778,19 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var overlayError by remember { mutableStateOf<String?>(null) }
     val overlayScope = rememberCoroutineScope()
 
+    fun setLayerClip(next: Clip) {
+        if (next == clips.getOrNull(selected)) return
+        player.pause()
+        rememberEdit()
+        clips = clips.toMutableList().also { it[selected] = next }
+    }
+
     fun editVideoOverlay(edit: (VideoOverlayLayer?) -> VideoOverlayLayer?) {
         val clip = clips.getOrNull(selected) ?: return
         clips = clips.toMutableList().also {
             val layer = edit(clip.videoOverlay)
-            it[selected] = clip.copy(videoOverlay = layer,
-                curves = if (layer == null) clip.curves.filterKeys { channel -> !channel.overlay } else clip.curves)
+            it[selected] = if (layer == null) clip.focusSegment(clip.otherOverlays.firstOrNull(), clip.otherOverlays)
+                else clip.copy(videoOverlay = layer)
         }
     }
 
@@ -808,9 +816,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     (target.endMs - media.durationMs).coerceAtLeast(target.startMs)
                 } else insertionPoint.coerceAtLeast(target.startMs)
                 rememberEdit()
-                editVideoOverlay { VideoOverlayLayer(uri, media.durationMs, media.aspect, at) }
-                positionMs = at
-                player.seekTo(at)
+                val slot = target.videoOverlay?.takeIf { target.otherOverlays.isNotEmpty() }
+                val anchor = slot?.startMs ?: at
+                editVideoOverlay { VideoOverlayLayer(uri, media.durationMs, media.aspect, anchor, endMs = slot?.let { target.overlayEnd(it) }) }
+                positionMs = anchor
+                player.seekTo(anchor)
             } finally {
                 overlayLoading = false
             }
@@ -911,17 +921,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val parts = listOf(
             clip.withTrim(clip.startMs, positionMs).copy(join = TransitionJoin(),
                 textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) },
-                shapes = clip.shapes.mapNotNull { it.within(clip.startMs, positionMs) },
-                videoOverlay = clip.videoOverlay?.takeIf { it.startMs < positionMs }),
+                shapes = clip.shapes.mapNotNull { it.within(clip.startMs, positionMs) }).withSegmentsWithin(clip),
             clip.withTrim(positionMs, end).copy(
                 textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
-                shapes = clip.shapes.mapNotNull { it.within(positionMs, end) },
-                videoOverlay = clip.videoOverlay?.let { layer ->
-                    val shiftedSource = layer.sourceStartMs +
-                        ((clip.overlayTimeUs(positionMs) - clip.overlayTimeUs(layer.startMs)).coerceAtLeast(0L) / 1_000L)
-                    if (shiftedSource >= layer.durationMs || (layer.endMs?.let { positionMs >= it } == true)) null
-                    else layer.copy(startMs = maxOf(positionMs, layer.startMs), sourceStartMs = shiftedSource)
-                })
+                shapes = clip.shapes.mapNotNull { it.within(positionMs, end) }).withSegmentsWithin(clip)
         )
         rememberEdit()
         clips = clips.toMutableList().also { it.removeAt(selected); it.addAll(selected, parts) }
@@ -2196,12 +2199,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     }
                                 }
                             }
-                            activeClip.videoOverlay?.let { layer ->
-                                val window = activeClip.videoOverlayWindow()
+                            activeClip.segments().forEach { segment ->
+                                val layer = segment.layer
+                                val window = activeClip.videoOverlayWindow(layer)
                                 val timeUs = activeClip.overlayTimeUs(positionMs)
                                 if (window != null && timeUs in window.offsetUs until (window.offsetUs + window.durationUs)) {
-                                    VideoOverlayPreview(layer.at(clipCurves, positionMs), (window.sourceUs + timeUs - window.offsetUs) / 1_000L,
-                                        playing, !fullScreenPreview && activeTool == "Overlay",
+                                    VideoOverlayPreview(layer.at(segment.keys, positionMs), (window.sourceUs + timeUs - window.offsetUs) / 1_000L,
+                                        playing, !fullScreenPreview && activeTool == "Overlay" && layer == activeClip.videoOverlay,
                                         onDragStart = { player.pause(); rememberEdit() },
                                         onMove = { x, y ->
                                             val current = clips.getOrNull(selected)
@@ -2608,7 +2612,13 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                             activeClip?.textLayers.orEmpty().mapNotNull { it.within(startMs, endMs) }
                                 .sortedBy { it.startMs }.forEach { layer ->
-                                    TextTimelineStrip(layer, startMs, endMs, selectedTextId == layer.id) {
+                                    TextTimelineStrip(layer, startMs, endMs, selectedTextId == layer.id, move = { at ->
+                                        val clip = clips[selected]
+                                        val moved = layer.copy(startMs = at, endMs = at + layer.endMs - layer.startMs,
+                                            curves = layer.curves.shiftedBy(at - layer.startMs))
+                                        selectedTextId = layer.id
+                                        setLayerClip(clip.copy(textLayers = clip.textLayers.map { if (it.id == layer.id) moved else it }))
+                                    }) {
                                         selectedTextId = layer.id
                                         activeTool = "Text"
                                         player.pause()
@@ -2633,7 +2643,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (stickerUris.isNotEmpty() || activeClip?.videoOverlay == null) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("LAYER", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp), maxLines = 1)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                             stickerUris.forEachIndexed { index, _ ->
@@ -2646,16 +2656,20 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                 activeTool = "Overlay"
                                 mediaPicker = "overlay"
                             }) { Text("+ Add video overlay") }
-                            else FilterChip(activeTool == "Overlay", onClick = {
-                                activeTool = "Overlay"
-                                player.pause()
-                                positionMs = layer.startMs.coerceIn(startMs, maxOf(startMs, endMs - 1))
+                        }
+                    }
+                    if (activeClip != null) activeClip.segments().forEachIndexed { index, part ->
+                        val layer = part.layer
+                        TimedLayerStrip("V${index+1} · Overlay", layer.startMs, activeClip.overlayEnd(layer), startMs, endMs,
+                            layer == activeClip.videoOverlay, Color(0xFF634692), Color(0xFF362952), Color(0xFFE2D1FF),
+                            move = { at -> setLayerClip(activeClip.moveSegment(part, at)) }) {
+                            player.pause()
+                            clips = clips.toMutableList().also { it[selected] = activeClip.focusSegment(part, activeClip.segments()) }
+                            activeTool = "Overlay"
+                            if (positionMs !in layer.startMs until activeClip.overlayEnd(layer)) {
+                                positionMs = maxOf(startMs,layer.startMs)
                                 player.seekTo(positionMs)
-                            }, label = { Text("Video overlay") }, leadingIcon = {
-                                val frame = rememberClipFrame(layer.uri, layer.sourceStartMs)
-                                if (frame != null) Image(frame, null, Modifier.size(24.dp), contentScale = ContentScale.Crop)
-                                else Icon(Icons.Default.Videocam, null, Modifier.size(18.dp))
-                            })
+                            }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3058,6 +3072,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     "Text" -> {
                         selectedTextLayer?.let { layer ->
                             Text("Text layer", style = MaterialTheme.typography.titleMedium)
+                            Row {
+                                fun copyText(split: Boolean) {
+                                    val clip = clips[selected]
+                                    val id = java.util.UUID.randomUUID().toString()
+                                    val at = if (split) positionMs else layer.endMs.coerceAtMost(endMs - (layer.endMs - layer.startMs)).coerceAtLeast(startMs)
+                                    val copy = if (split) layer.copy(id = id, startMs = at)
+                                        else layer.copy(id = id, startMs = at, endMs = minOf(endMs, at + layer.endMs - layer.startMs),
+                                            curves = layer.curves.shiftedBy(at - layer.startMs))
+                                    setLayerClip(clip.copy(textLayers = clip.textLayers.flatMap {
+                                        if (it.id != layer.id) listOf(it)
+                                        else listOf(if (split) it.copy(endMs = positionMs) else it, copy)
+                                    }))
+                                    selectedTextId = id
+                                }
+                                TextButton(enabled = positionMs > layer.startMs && positionMs < layer.endMs,
+                                    onClick = { copyText(true) }) { Text("Split text") }
+                                TextButton(onClick = { copyText(false) }) { Text("Duplicate") }
+                            }
                             Text("${formatTime(layer.startMs - startMs)} to ${formatTime(layer.endMs - startMs)}",
                                 style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3079,7 +3111,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         if (layer == null) Text("Add a video overlay at the playhead.")
                         else if (activeClip != null) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Drag the overlay on the preview to move it.", Modifier.weight(1f))
+                                Text("Drag the preview to position or the timeline strip to retime.", Modifier.weight(1f))
                                 IconButton(onClick = {
                                     rememberEdit()
                                     editVideoOverlay { null }
@@ -3090,6 +3122,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             val now = activeClip.overlayTimeUs(positionMs)
                             val inside = window != null && now >= window.offsetUs + 1_000 &&
                                 now <= window.offsetUs + window.durationUs - 1_000
+                            Row {
+                                TextButton(enabled = inside, onClick = { setLayerClip(activeClip.splitSegment(positionMs)) }) { Text("Split overlay") }
+                                TextButton(onClick = {
+                                    val part = activeClip.segments().first { it.layer == layer }
+                                    val next = activeClip.moveSegment(part, activeClip.overlayEnd(layer), duplicate = true)
+                                    if (next == activeClip) Toast.makeText(context, "Trim the overlay to make room after it.", Toast.LENGTH_SHORT).show()
+                                    else setLayerClip(next)
+                                }) { Text("Duplicate") }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(enabled = inside, onClick = {
                                     val source = overlaySourceAtNewStart(layer.sourceStartMs,

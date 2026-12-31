@@ -41,18 +41,20 @@ internal suspend fun prepareExport(
     val overlayY = settings.overlayY
     val textFollowsNull = settings.textFollowsNull
     val effectKeyframes = settings.effectKeyframes
-    val hasOverlays = projectClips.any { it.videoOverlayWindow() != null }
+    val hasOverlays = projectClips.any { clip -> clip.segments().any { clip.videoOverlayWindow(it.layer) != null } }
     val mixedCanvasAspect = if (hasOverlays) canvasRatio.aspect ?: sourceAspect else null
     var projectTimeUs = 0L
     val exportOverlays = buildList {
         projectClips.forEach { clip ->
-            val layer = clip.videoOverlay
-            val window = clip.videoOverlayWindow()
-            if (layer != null && window != null) {
-                val clock = clip.timeMap()
-                add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window) { offsetUs ->
-                    layer.at(clip.curves, clip.startMs + clock.sourceAt(offsetUs) / 1_000L)
-                })
+            clip.segments().forEach { segment ->
+                val layer = segment.layer
+                val window = clip.videoOverlayWindow(layer)
+                if (window != null) {
+                    val clock = clip.timeMap()
+                    add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window) { offsetUs ->
+                        layer.at(segment.keys, clip.startMs + clock.sourceAt(offsetUs) / 1_000L)
+                    })
+                }
             }
             projectTimeUs += clip.playbackOffsetUs(clip.length())
         }

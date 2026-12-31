@@ -79,12 +79,10 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                             }))
                     }
                 })
-                clip.videoOverlay?.let { layer ->
-                    put("videoOverlay", JSONObject().put("uri", layer.uri.toString()).put("durationMs", layer.durationMs)
-                        .put("aspect", layer.aspect.toDouble()).put("startMs", layer.startMs)
-                        .put("sourceStartMs", layer.sourceStartMs).put("x", layer.x.toDouble()).put("y", layer.y.toDouble())
-                        .apply { layer.endMs?.let { put("endMs", it) } })
-                }
+                clip.videoOverlay?.let { put("videoOverlay", it.layerJson()) }
+                put("overlaySegments", JSONArray().apply {
+                    clip.otherOverlays.forEach { put(it.layer.layerJson().put("keys", it.keys.toCurveJson())) }
+                })
                 clip.musicGain?.let { put("musicGain", it.toDouble()) }
                 if (clip.chroma != ChromaKey()) {
                     put("chroma", JSONObject().put("enabled", clip.chroma.enabled).put("color", clip.chroma.color.name)
@@ -238,12 +236,10 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 DrawPath(points, optInt("color", -1), width.takeIf { it in .003f.. .06f } ?: .014f,
                     optBoolean("closed"), optBoolean("filled"))
             }.filter { it.points.isNotEmpty() }.take(128),
-            videoOverlay = optJSONObject("videoOverlay")?.let { layer ->
-                VideoOverlayLayer(Uri.parse(layer.getString("uri")), layer.getLong("durationMs"),
-                    layer.getDouble("aspect").toFloat(), layer.getLong("startMs"), layer.optLong("sourceStartMs"),
-                    layer.optDouble("x", .5).toFloat(), layer.optDouble("y", .5).toFloat(),
-                    if (layer.has("endMs")) layer.optLong("endMs") else null)
-            }?.takeIf { it.durationMs > 0 && it.aspect.isFinite() && it.aspect > 0 },
+            videoOverlay = optJSONObject("videoOverlay")?.readOverlay(),
+            otherOverlays = objects("overlaySegments") {
+                readOverlay()?.let { OverlaySegment(it, optJSONObject("keys")?.readCurves().orEmpty().filterKeys { ch -> ch.overlay }) }
+            }.filterNotNull(),
             musicGain = if (has("musicGain")) optDouble("musicGain", .8).toFloat().coerceIn(0f, 1f) else null,
             chroma = optJSONObject("chroma")?.let { data ->
                 ChromaKey(
@@ -354,7 +350,9 @@ private fun JSONObject.readCurves(): EditCurves = buildMap {
         val points = objects(channel.name) {
             val value = getDouble("value").toFloat().takeIf { it.isFinite() } ?: channel.neutral
             val easing = readEasing()
-            EditKeyframe(getLong("time").coerceAtLeast(0L), value.coerceIn(channel.range), easing)
+            val time = getLong("time")
+            val earliest = if (channel.overlay || channel.text || channel.textEffect) -86_400_000L else 0L
+            EditKeyframe(time.coerceAtLeast(earliest), value.coerceIn(channel.range), easing)
         }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
         if (points.isNotEmpty()) put(channel, points)
     }
@@ -414,3 +412,12 @@ private fun JSONObject.readTones(): ToneCurves = buildMap {
             points.zipWithNext().all { (a,b) -> a.x < b.x }) put(channel, points)
     }
 }
+
+private fun VideoOverlayLayer.layerJson() = JSONObject().put("uri", uri.toString()).put("durationMs", durationMs)
+    .put("aspect", aspect.toDouble()).put("startMs", startMs).put("sourceStartMs", sourceStartMs)
+    .put("x", x.toDouble()).put("y", y.toDouble()).apply { endMs?.let { put("endMs", it) } }
+
+private fun JSONObject.readOverlay() = VideoOverlayLayer(Uri.parse(getString("uri")), getLong("durationMs"),
+    getDouble("aspect").toFloat(), getLong("startMs"), optLong("sourceStartMs"),
+    optDouble("x", .5).toFloat(), optDouble("y", .5).toFloat(), if (has("endMs")) getLong("endMs") else null)
+    .takeIf { it.durationMs > 0 && it.aspect.isFinite() && it.aspect > 0 }
