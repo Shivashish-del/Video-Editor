@@ -1,8 +1,5 @@
 name: Prepare PulseSplice bundle
 on:
-  push:
-    branches: [feature/pulse-keyframes]
-    paths: [".github/workflows/play-bundle.yml", "app/**", "build.gradle.kts"]
   workflow_dispatch:
     inputs:
       sign:
