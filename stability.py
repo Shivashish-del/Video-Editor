@@ -478,7 +478,57 @@ def audio_test():
     (a,b),(c,e),(g,h)=levels
     assert min(a,c,e,h)>50 and b<e*.15 and g<c*.15,levels
 
+def segment_check():
+    def seek(x):
+        d.click(x,885)
+        time.sleep(1)
+    def rows(name):
+        return sorted([e.bounds for e in find(name).all() if e.bounds[1]>730])
+    def drag(name):
+        start=rows(name)[0]
+        x,y=start[0]+25,(start[1]+start[3])//2
+        d.swipe(x,y,x+85,y,.55)
+        time.sleep(1)
+        print('DRAG',name,start,rows(name))
+        assert rows(name)[0][0]>start[0]+30
+    tap('+ Add video overlay')
+    stock('Afterglow')
+    assert find('Remove video overlay').wait(timeout=40)
+    back()
+    tap('+ Add text')
+    d(className='android.widget.EditText').set_text('Spring')
+    time.sleep(1)
+    if not find('Apply').exists: d.press('back')
+    tap('Apply')
+    back()
+    snap('new-layers')
+    seek(435)
+    assert d(textContains='0:01 / 0:03').exists
+    tap('V1 · Overlay')
+    tap('Split overlay')
+    back()
+    snap('overlay-split')
+    assert rows('V2 · Overlay')
+    a=rows('Spring')[0]
+    d.click(a[0]+16,a[1]+12)
+    tap('Split text')
+    back()
+    snap('text-split')
+    assert len(rows('Spring'))==2
+    drag('Spring')
+    tap('V2 · Overlay')
+    tap('Remove video overlay')
+    back()
+    drag('V1 · Overlay')
+    snap('retimed')
+    reopen()
+    assert len(rows('Spring'))==2 and rows('Spring')[0][0]>115
+    assert rows('V1 · Overlay')[0][0]>45
+    assert find('1 clips').exists
+    exports(1)
+
 def exercise():
+    if mode=="segments": return segment_check()
     if mode=="audio": return audio_test()
     if mode=='curves':
         return curve_test()
