@@ -548,7 +548,87 @@ def segment_check():
     assert find('1 clips').exists
     exports(1)
 
+def track_test():
+    tap('Add to timeline')
+    tap('Video clips')
+    stock('Afterglow')
+    assert find('2 clips').wait(timeout=20)
+    time.sleep(2)
+    def cards():
+        return sorted([e.bounds for e in find('Clip thumbnail').all()])
+    snap('two')
+    before=cards()
+    assert len(before)==2, before
+    def center(b):
+        l,t,r,b=b
+        return ((l+r)//2,(t+b)//2)
+    x,y=center(before[1])
+    d.click(x,y)
+    assert find('Extract audio').wait(timeout=10)
+    time.sleep(2)
+    snap('selected')
+    print('CARD LOCATION',before,cards())
+    assert before==cards()
+    assert find('0:03 / 0:06').exists
+    x,y=center(before[0])
+    d.click(x,y)
+    time.sleep(1)
+    assert find('0:00 / 0:06').exists
+    back()
+    x,y=center(cards()[0])
+    d.touch.down(x,y)
+    time.sleep(1.2)
+    for i in range(1,13):
+        d.touch.move(x-i*17,y)
+        time.sleep(.04)
+    d.touch.up(x-204,y)
+    time.sleep(1)
+    snap('scrubbed')
+    assert find('0:03 / 0:06').exists
+    assert cards()[0][0] < before[0][0]-140
+    d.click(29,885)
+    time.sleep(1)
+    assert find('0:00 / 0:06').exists
+    x,y=center(cards()[0])
+    tx,_=center(cards()[1])
+    d.touch.down(x,y)
+    time.sleep(4)
+    assert not d(textStartsWith='Moving clip').exists
+    time.sleep(1.4)
+    assert d(textStartsWith='Moving clip').exists(timeout=3)
+    for i in range(1,9):
+        d.touch.move(x+(tx-x)*i//8,y)
+        time.sleep(.08)
+    snap('moving')
+    d.touch.up(tx,y)
+    time.sleep(1)
+    snap('moved')
+    assert find('0:03 / 0:06').exists
+    d.click(*center(cards()[1]))
+    tap('Extract audio')
+    assert d(textContains='sample.mp4').exists(timeout=28)
+    snap('moved-audio')
+    assert d(textContains='Clip 2 · sample.mp4').exists
+
+def extraction_test():
+    tap('Audio')
+    tap('Extract audio')
+    assert d(textContains='Clip 1 · sample.mp4').exists(timeout=28)
+    snap('extracted')
+    back()
+    reopen()
+    assert d(descriptionStartsWith='Move A1').exists(timeout=10)
+    exports(1)
+    import array,cmath
+    samples=array.array('h',subprocess.check_output([ff,'-v','error','-i','check.mp4','-ac','1','-ar','16000','-f','s16le','-']))
+    data=samples[8000:16000]
+    level=abs(sum(v*cmath.exp(-2j*cmath.pi*440*i/16000) for i,v in enumerate(data)))/len(data)
+    print('EXTRACT LEVEL',level)
+    assert 1100<level<2100,level
+
 def exercise():
+    if mode=='track7': return track_test()
+    if mode=='extract7': return extraction_test()
     if mode in ('portrait','subtitles'):
         exports(2 if mode=='portrait' else 1)
         if mode=='subtitles':
@@ -672,7 +752,7 @@ d = ui.connect()
 d.set_orientation('natural')
 adb('shell','wm','size','720x1500')
 adb('shell','wm','density','240')
-use_picker = mode in ('long','uhd','missing','portrait','subtitles')
+use_picker = mode in ('track7','extract7','long','uhd','missing','portrait','subtitles')
 if use_picker:
     prepare_media()
 try:
@@ -685,7 +765,7 @@ try:
         browse()
     else:
         stock('Tidal Light')
-    if mode in ('uhd','portrait','export4k'):
+    if mode in ('track7','extract7','uhd','portrait','export4k'):
         for attempt in range(3):
             if find('0:00 / 0:03').wait(timeout=10): break
             if find('Retry preview').exists:
