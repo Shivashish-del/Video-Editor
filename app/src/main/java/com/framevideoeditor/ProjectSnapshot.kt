@@ -107,7 +107,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                 put("transitionMs", clip.join.durationMs)
                 put("captions", JSONArray().apply {
                     clip.captions.forEach { cue ->
-                        put(JSONObject().put("id", cue.id).put("text", cue.text)
+                        put(JSONObject().put("id", cue.id).put("text", cue.text).put("automatic", cue.automatic)
                             .put("startMs", cue.startMs).put("endMs", cue.endMs))
                     }
                 })
@@ -269,7 +269,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 getDouble("progress").toFloat(), getDouble("speed").toFloat(),
                 readEasing()
             ) },
-            captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs")) },
+            captions = objects("captions") { CaptionCue(getString("id"), getString("text"), getLong("startMs"), getLong("endMs"), optBoolean("automatic")) },
             join = TransitionJoin(
                 ClipTransition.entries.firstOrNull { it.name == optString("transition") } ?: ClipTransition.Cut,
                 optLong("transitionMs", 600).coerceIn(200, 2_000)

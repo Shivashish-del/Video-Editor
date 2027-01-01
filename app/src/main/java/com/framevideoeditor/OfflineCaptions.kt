@@ -12,6 +12,7 @@ import org.vosk.Recognizer
 
 internal enum class SpeechPack(val label: String, val id: String, val mb: Int, val sha: String) {
     English("English", "en-us-0.15", 42, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"),
+    IndianEnglish("Indian English", "en-in-0.4", 38, "20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7"),
     Hindi("Hindi", "hi-0.22", 45, "7c50a10866889f0ac21d912c20537a055a597ed09fc1d3e5bcd798f9f0017e48");
 
     fun directory(context: Context) = File(context.noBackupFilesDir, "vosk-model-small-$id")
@@ -85,42 +86,15 @@ internal suspend fun offlineCaptions(context: Context, clip: Clip, pack: SpeechP
                         for (i in 0 until result.length()) {
                             val item = result.getJSONObject(i)
                             val at = section.sourceTime((item.getDouble("start")*1000).toLong()) ?: continue
-                            words.add(TimedWord(at,item.getString("word")))
+                            val until = section.audioStartMs + (item.getDouble("end")*1000).toLong()
+                            words.add(TimedWord(at,item.getString("word"),until))
                         }
                     }
                     Recognizer(model,16000f).use { recognizer ->
                         recognizer.setWords(true)
-                        val samples = ShortArray(4000)
-                        var count = 0
-                        var phase = 0
-                        var sum = 0
-                        var frames = 0
-                        fun flush() {
-                            if (count > 0 && recognizer.acceptWaveForm(samples,count)) collect(recognizer.result)
-                            count = 0
+                        pcm.speechSamples(format.sampleRate,format.channels) { samples, count ->
+                            if (recognizer.acceptWaveForm(samples,count)) collect(recognizer.result)
                         }
-                        pcm.inputStream().buffered().use { input ->
-                            val frameBytes = format.channels*2
-                            repeat((pcm.length()/frameBytes).toInt()) { frame ->
-                                if (frame % 4096 == 0) ensureActive()
-                                repeat(format.channels) {
-                                    sum += (input.read() or (input.read() shl 8)).toShort().toInt()
-                                }
-                                frames++
-                                phase += 16000
-                                if (phase >= format.sampleRate) {
-                                    val value = (sum/(frames*format.channels)).toShort()
-                                    while (phase >= format.sampleRate) {
-                                        samples[count++] = value
-                                        phase -= format.sampleRate
-                                        if (count == samples.size) flush()
-                                    }
-                                    sum = 0
-                                    frames = 0
-                                }
-                            }
-                        }
-                        flush()
                         collect(recognizer.finalResult)
                     }
                     withContext(Dispatchers.Main) { progress(index+1,sections.size) }

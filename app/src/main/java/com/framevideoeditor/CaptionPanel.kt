@@ -15,7 +15,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToLong
 
-internal data class CaptionCue(val id: String, val text: String, val startMs: Long, val endMs: Long)
+internal data class CaptionCue(val id: String, val text: String, val startMs: Long, val endMs: Long, val automatic: Boolean = false)
 
 internal fun List<CaptionCue>.visibleIn(startMs: Long, endMs: Long): List<CaptionCue> =
     filter { it.startMs < endMs && it.endMs > startMs }.sortedBy { it.startMs }
@@ -102,7 +102,7 @@ internal fun CaptionPanel(
                 },
                 confirmButton = {
                     TextButton(enabled = valid && !overlaps && text.isNotBlank(), onClick = {
-                        onSave(cue.copy(text = text.trim(), startMs = startMs + requireNotNull(from), endMs = startMs + requireNotNull(to)))
+                        onSave(cue.copy(automatic = false, text = text.trim(), startMs = startMs + requireNotNull(from), endMs = startMs + requireNotNull(to)))
                         editing = null
                     }) { Text("Save") }
                 },

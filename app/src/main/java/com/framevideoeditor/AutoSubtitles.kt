@@ -215,7 +215,7 @@ private suspend fun recognizeSpeech(context: Context, pcm: File, format: SpeechA
         }
     }
 
-internal data class TimedWord(val timeMs: Long, val text: String)
+internal data class TimedWord(val timeMs: Long, val text: String, val endMs: Long = timeMs + 400)
 
 internal fun List<TimedWord>.toCaptionCues(clipEndMs: Long): List<CaptionCue> {
     val words = sortedBy { it.timeMs }
@@ -232,11 +232,11 @@ internal fun List<TimedWord>.toCaptionCues(clipEndMs: Long): List<CaptionCue> {
                     word.timeMs - start > 2_800 || line.length + text.length > 48)) break
             if (line.isNotEmpty()) line.append(' ')
             line.append(text)
-            last = word.timeMs
+            last = maxOf(word.endMs,word.timeMs)
             index++
         }
-        val end = minOf(clipEndMs, maxOf(last + 400, start + 650), words.getOrNull(index)?.timeMs ?: Long.MAX_VALUE)
-        if (end > start) cues += CaptionCue(UUID.randomUUID().toString(), line.toString(), start, end)
+        val end = minOf(clipEndMs, maxOf(last + 120, start + 650), words.getOrNull(index)?.timeMs ?: Long.MAX_VALUE)
+        if (end > start) cues += CaptionCue(UUID.randomUUID().toString(), line.toString(), start, end, automatic = true)
     }
     return cues
 }

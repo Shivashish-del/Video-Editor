@@ -294,8 +294,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     fun cancelExport() {
         exportTask?.cancel()
         exportTask = null
-        runningExport?.cancel()
+        val transformer = runningExport
         runningExport = null
+        runCatching { transformer?.cancel() }
         if (exportPhase != ExportPhase.Saving) exportFile?.delete()
         exportFile = null
         exporting = false
@@ -476,7 +477,18 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         player.volume = if (removeOriginalAudio) 0f else activeClip?.curves.orEmpty()
             .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
     }
-    AudioTrackPreview(tracks, audioNow, audioTotal, playing,
+    val previewSuspended = exporting || savedExport != null
+    var resumePreview by remember { mutableStateOf(false) }
+    LaunchedEffect(previewSuspended) {
+        if (!previewSuspended && resumePreview) {
+            resumePreview = false
+            if (player.currentMediaItem != null && player.playbackState == Player.STATE_IDLE) {
+                player.seekTo(positionMs)
+                player.prepare()
+            }
+        }
+    }
+    if (!previewSuspended) AudioTrackPreview(tracks, audioNow, audioTotal, playing,
         activeClip?.curves.orEmpty().value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume))
     val legacy = tracks.firstOrNull { it.duration == 0L && it.loop }
     LaunchedEffect(legacy?.uri) {
@@ -966,72 +978,98 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         player.pause()
+        resumePreview = true
+        player.stop()
         exporting = true
         savedExport = null
         exportError = null
         exportProgress = null
         exportPhase = ExportPhase.Preparing
-        exportTask = exportScope.launch {
-            try {
-                val composition = withContext(Dispatchers.IO) {
-                    prepareExport(context, projectClips, settings, baseRig, projectLook, requestedSize, fps)
-                }
-                val output = File(context.cacheDir, "lightcut_${java.util.UUID.randomUUID()}.mp4")
-                exportFile = output
-                val encoder = DefaultEncoderFactory.Builder(context)
-                    .setEnableFallback(false)
-                    .setVideoEncoderSelector { mime ->
-                        com.google.common.collect.ImmutableList.copyOf(encoders.filter { mime in it.supportedTypes })
+        val candidates = encoders.distinctBy { it.canonicalName }.sortedByDescending { it.isHardwareAccelerated }
+        fun startAttempt(attempt: Int) {
+            exportPhase = ExportPhase.Preparing
+            exportProgress = null
+            exportTask = exportScope.launch {
+                try {
+                    // Let Compose dispose preview surfaces and any overlay/audio players first.
+                    withFrameNanos { }
+                    val device = candidates[attempt]
+                    val composition = withContext(Dispatchers.IO) {
+                        prepareExport(context, projectClips, settings, baseRig, projectLook, requestedSize, fps)
                     }
-                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
-                    .build()
-                val transformer = Transformer.Builder(context).setEncoderFactory(encoder).setVideoMimeType(codec)
-                    .addListener(object : Transformer.Listener {
-                        override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
-                            if (exportFile != output) return
-                            runningExport = null
-                            exportPhase = ExportPhase.Saving
-                            exportProgress = 0f
-                            exportTask = exportScope.launch {
-                                try {
-                                    savedExport = withContext(Dispatchers.IO) {
-                                        requestedSize.verify(output)
-                                        publishExport(context, output) { exportProgress = it }
-                                    }
-                                    showExport = false
-                                    rewards.exportSaved()
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    exportError = "Could not save the video. ${error.message.orEmpty()}"
-                                } finally {
-                                    output.delete()
-                                    exportFile = null
-                                    exporting = false
-                                }
+                    val output = File(context.cacheDir, "lightcut_${java.util.UUID.randomUUID()}.mp4")
+                    exportFile = output
+                    val encoder = DefaultEncoderFactory.Builder(context)
+                        .setEnableFallback(false)
+                        .setVideoEncoderSelector { mime ->
+                            com.google.common.collect.ImmutableList.copyOf(listOf(device).filter { mime in it.supportedTypes })
+                        }
+                        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                        .build()
+                    val transformer = Transformer.Builder(context).setEncoderFactory(encoder).setVideoMimeType(codec)
+                        .apply {
+                            if (settings.exportResolution >= 1080) {
+                                setMaxDelayBetweenMuxerSamplesMs(60_000L)
+                                if (device.isHardwareAccelerated && attempt == 0) experimentalSetMaxFramesInEncoder(6)
                             }
                         }
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
+                                if (exportFile != output) return
+                                runningExport = null
+                                exportPhase = ExportPhase.Saving
+                                exportProgress = 0f
+                                exportTask = exportScope.launch {
+                                    try {
+                                        savedExport = withContext(Dispatchers.IO) {
+                                            requestedSize.verify(output)
+                                            publishExport(context, output) { exportProgress = it }
+                                        }
+                                        showExport = false
+                                        rewards.exportSaved()
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (error: Exception) {
+                                        exportError = "Could not save the video. ${error.message.orEmpty()}"
+                                    } finally {
+                                        output.delete()
+                                        exportFile = null
+                                        exporting = false
+                                    }
+                                }
+                            }
 
-                        override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
-                            if (exportFile != output) return
-                            runningExport = null
-                            cancelExport()
-                            exportError = "Export failed (${exportException.errorCodeName}). ${exportException.message.orEmpty()}"
-                        }
-                    }).build()
-                exportPhase = ExportPhase.Encoding
-                runningExport = transformer
-                transformer.start(composition, output.absolutePath)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: OutOfMemoryError) {
-                cancelExport()
-                exportError = "Memory ran out. Close other apps or choose a lower resolution and retry."
-            } catch (error: Exception) {
-                cancelExport()
-                exportError = "Could not start export. ${error.message.orEmpty()}"
+                            override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
+                                if (exportFile != output) return
+                                runningExport = null
+                                val encoderFailure = exportException.errorCode in setOf(
+                                    ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED,
+                                    ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED)
+                                if (encoderFailure && attempt == 0 && candidates.size > 1) {
+                                    output.delete()
+                                    exportFile = null
+                                    startAttempt(1)
+                                } else {
+                                    cancelExport()
+                                    exportError = "Export failed (${exportException.errorCodeName}, ${device.name}, $requestedSize). ${exportException.message.orEmpty()}"
+                                }
+                            }
+                        }).build()
+                    exportPhase = ExportPhase.Encoding
+                    runningExport = transformer
+                    transformer.start(composition, output.absolutePath)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: OutOfMemoryError) {
+                    cancelExport()
+                    exportError = "Memory ran out. Close other apps or choose a lower resolution and retry."
+                } catch (error: Exception) {
+                    cancelExport()
+                    exportError = "Could not start export. ${error.message.orEmpty()}"
+                }
             }
         }
+        startAttempt(0)
     }
 
     data class TextDraft(val clipIndex: Int, val uri: Uri, val layer: TimedTextLayer, val legacy: Boolean = false)
@@ -1602,8 +1640,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var subtitleProgress by remember { mutableFloatStateOf(0f) }
     var subtitleJob by remember { mutableStateOf<Job?>(null) }
     val editorView = LocalView.current
-    DisposableEffect(editorView, subtitleBusy) {
-        val keepOn = subtitleBusy
+    DisposableEffect(editorView, subtitleBusy, exporting) {
+        val keepOn = subtitleBusy || exporting
         val wasOn = editorView.keepScreenOn
         if (keepOn) editorView.keepScreenOn = true
         onDispose { if (keepOn) editorView.keepScreenOn = wasOn }
@@ -1633,13 +1671,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 if (clips.getOrNull(index) !== clip) {
                     subtitleStatus = "The clip changed. Generate subtitles again for the new edit."
                 } else {
+                    val retained = clip.captions.filterNot { it.automatic && it.startMs >= clip.startMs && it.endMs <= clip.endMs }
                     val newCues = generated.filter { cue ->
-                        clip.captions.none { it.startMs < cue.endMs && it.endMs > cue.startMs }
+                        retained.none { it.startMs < cue.endMs && it.endMs > cue.startMs }
                     }
                     if (newCues.isNotEmpty()) {
                         rememberEdit()
                         clips = clips.toMutableList().also {
-                            it[index] = clip.copy(captions = (clip.captions + newCues).sortedBy { cue -> cue.startMs })
+                            it[index] = clip.copy(captions = (retained + newCues).sortedBy { cue -> cue.startMs })
                         }
                     }
                     subtitleStatus = when {
@@ -2144,7 +2183,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Button(
                         onClick = { savedExport = null; exportError = null; showExport = true },
-                        enabled = clips.isNotEmpty() && !exporting && textDraft == null,
+                        enabled = clips.isNotEmpty() && !exporting && !subtitleBusy && textDraft == null,
                         contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
                         shape = RoundedCornerShape(7.dp),
                         colors = ButtonDefaults.buttonColors()
@@ -2173,7 +2212,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         .border(1.dp, Color(0xFF30333D), RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (activeClip != null) {
+                    if (!previewSuspended && activeClip != null) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             AndroidView(
                                 factory = {
@@ -3050,6 +3089,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     else -> subtitleStatus ?: if (needsPack) "One-time Vosk download (${pack?.mb} MB). Your clip stays on this phone."
                                         else "Generate editable subtitles from this clip’s audio."
                                 }, style = MaterialTheme.typography.bodySmall)
+                                if (!subtitleBusy && activeClip?.captions?.any { it.automatic } == true) {
+                                    Text("Generating again replaces automatic lines and keeps your edits.", style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (subtitleBusy) {
                                     if (needsPack) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     else LinearProgressIndicator(progress = { subtitleProgress }, modifier = Modifier.fillMaxWidth())
