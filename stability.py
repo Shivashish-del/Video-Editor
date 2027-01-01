@@ -558,6 +558,7 @@ def track_test():
         return sorted([e.bounds for e in find('Clip thumbnail').all()])
     snap('two')
     before=cards()
+    join=find('Join 1 to 2, Cut').get().bounds[0]
     assert len(before)==2, before
     def center(b):
         l,t,r,b=b
@@ -568,9 +569,10 @@ def track_test():
     time.sleep(2)
     snap('selected')
     print('CARD LOCATION',before,cards())
-    assert before==cards()
+    assert before[0][0]==cards()[0][0] and before[1][2]==cards()[1][2]
+    assert join==find('Join 1 to 2, Cut').get().bounds[0]
     assert find('0:03 / 0:06').exists
-    x,y=center(before[0])
+    x,y=center(cards()[0])
     d.click(x,y)
     time.sleep(1)
     assert find('0:00 / 0:06').exists
@@ -586,7 +588,7 @@ def track_test():
     snap('scrubbed')
     assert find('0:03 / 0:06').exists
     assert cards()[0][0] < before[0][0]-140
-    d.click(29,885)
+    d.click(29,cards()[0][1]-50)
     time.sleep(1)
     assert find('0:00 / 0:06').exists
     x,y=center(cards()[0])

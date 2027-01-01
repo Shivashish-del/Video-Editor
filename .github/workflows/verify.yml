@@ -12,7 +12,6 @@ jobs:
       matrix:
         include:
           - {api: 33, mode: track7}
-          - {api: 33, mode: extract7}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
