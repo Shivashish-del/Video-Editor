@@ -253,7 +253,7 @@ internal suspend fun prepareExport(
         val audio = if (removeOriginalAudio) emptyList() else buildList<androidx.media3.common.audio.AudioProcessor> {
             if (changesSpeed) add(SpeedChangingAudioProcessor(speedProvider))
             add(AudioAutomation(clock.durationUs) { timeMs ->
-                exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume)
+                if (clip.audioDetached) 0f else exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume)
             })
         }
         builder.setEffects(Effects(audio, effects)).build()

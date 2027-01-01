@@ -13,11 +13,13 @@ class ClipEditingTest {
         assertEquals(9_000L, draggedTrimTime(false, 2_000, 6_000, 9_000, 2f))
     }
 
-    @Test fun dragCommitsOnlyAfterCrossingTheNextSlotMidpoint() {
-        assertEquals(1, clipDropIndex(1, 82f, 192f, 4))
-        assertEquals(2, clipDropIndex(1, 103f, 192f, 4))
-        assertEquals(0, clipDropIndex(1, -103f, 192f, 4))
-        assertEquals(3, clipDropIndex(1, 800f, 192f, 4))
+    @Test fun dropUsesPlaybackTimeAndFiveSecondHold() {
+        val cuts = listOf(0L, 500L, 4500L, 6000L)
+        assertEquals(5000L, MOVE_HOLD_MS)
+        assertEquals(0, clipAtTime(cuts,-1))
+        assertEquals(1, clipAtTime(cuts,500))
+        assertEquals(1, clipAtTime(cuts,4499))
+        assertEquals(2, clipAtTime(cuts,6000))
     }
 
     @Test fun overlayIsPositionedInOutputTimeAndStopsAtTheClipEnd() {

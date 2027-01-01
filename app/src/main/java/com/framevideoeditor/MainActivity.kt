@@ -99,7 +99,8 @@ internal data class Clip(
     val camera: CameraPose? = null,
     val drawings: List<DrawPath> = emptyList(),
     val shapes: List<ShapeLayer> = emptyList(),
-    val otherOverlays: List<OverlaySegment> = emptyList()
+    val otherOverlays: List<OverlaySegment> = emptyList(),
+    val audioDetached: Boolean = false
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     private val orderedSpeeds by lazy { speedPoints.sortedBy { it.progress } }
@@ -200,12 +201,12 @@ internal data class EditorSnapshot(
 )
 
 @Composable
-private fun TimelineClipCard(
+internal fun TimelineClipCard(
     clip: Clip, index: Int, selected: Boolean, modifier: Modifier = Modifier,
     trimHandles: (@Composable () -> Unit)? = null, onClick: () -> Unit
 ) {
     val thumbnail = rememberClipFrame(clip.uri, clip.startMs)
-    Surface(onClick = onClick, modifier = modifier.width(136.dp).height(66.dp),
+    Surface(onClick = onClick, modifier = modifier.height(66.dp),
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
         shape = RoundedCornerShape(6.dp),
         border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
@@ -215,7 +216,7 @@ private fun TimelineClipCard(
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xCC08090D)).padding(horizontal = 6.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                    Text(formatTime(clip.length()), color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
+                    Text(formatTime(clip.timeMap().durationUs / 1000), maxLines = 1, color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (selected && trimHandles == null) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
@@ -474,7 +475,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val audioNow = (clipStartInProjectUs + (previewClock?.outputAt(
         (positionMs - (activeClip?.startMs ?: 0L)).coerceAtLeast(0L) * 1000L) ?: 0L)) / 1000
     SideEffect {
-        player.volume = if (removeOriginalAudio) 0f else activeClip?.curves.orEmpty()
+        player.volume = if (removeOriginalAudio || activeClip?.audioDetached == true) 0f else activeClip?.curves.orEmpty()
             .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
     }
     val previewSuspended = exporting || savedExport != null
@@ -1882,10 +1883,49 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         add(EditorTool(if (nullCreated) "Null" else "Add Null", Icons.Default.Layers) { openOrCreateNull() })
         add(EditorTool("Add media", Icons.Default.VideoLibrary) { mediaPicker = "video" })
     }
+    var extracting by remember { mutableStateOf(false) }
+    val extractTool = EditorTool(when {
+        extracting -> "Extracting…"
+        activeClip?.audioDetached == true -> "Restore audio"
+        else -> "Extract audio"
+    }, Icons.Default.LibraryMusic) {
+        val index = selected
+        val clip = clips.getOrNull(index)
+        if (!extracting && clip != null && clip.length() > 0) {
+            if (clip.audioDetached) {
+                setLayerClip(clip.copy(audioDetached = false))
+            } else {
+                player.pause()
+                extracting = true
+                val at = clipStartInProjectUs / 1000
+                val snapshot = clips
+                editorScope.launch {
+                    try {
+                        val track = extractClipAudio(context, clip, index, at)
+                        if (clips != snapshot) {
+                            track.uri.path?.let { File(it).delete() }
+                            error("The video changed. Please extract again.")
+                        }
+                        rememberEdit()
+                        clips = clips.toMutableList().also { it[index] = clip.copy(audioDetached = true) }
+                        tracks = tracks + track
+                        audioId = track.id
+                        activeTool = "Audio"
+                        Toast.makeText(context, "Audio extracted. Original clip muted.", Toast.LENGTH_SHORT).show()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Toast.makeText(context, error.message ?: "Audio extraction failed.", Toast.LENGTH_LONG).show()
+                    } finally { extracting = false }
+                }
+            }
+        }
+    }
     val toolItems = when (toolGroup) {
         "Edit" -> listOf(
             EditorTool("Split", Icons.Default.ContentCut) { splitAtPlayhead() },
             EditorTool("Trim", Icons.Default.CropFree, activeTool == "Trim") { activeTool = "Trim" },
+            extractTool,
             EditorTool("Volume", Icons.Default.VolumeUp) { activeTool = "Clip volume" },
             EditorTool("Delete", Icons.Default.Delete) {
                 if (activeClip != null) {
@@ -1909,6 +1949,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
         "Audio" -> buildList {
             add(EditorTool("Add audio", Icons.Default.LibraryMusic) { pickMusic() })
+            if (activeClip != null) add(extractTool)
             if (activeClip != null) add(EditorTool("Clip volume", Icons.Default.VolumeUp, activeTool == "Clip volume") { activeTool = "Clip volume" })
             add(EditorTool(if (removeOriginalAudio) "Unmute clip" else "Mute clip", Icons.Default.VolumeOff, removeOriginalAudio) {
                 rememberEdit()
@@ -2183,7 +2224,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                     Button(
                         onClick = { savedExport = null; exportError = null; showExport = true },
-                        enabled = clips.isNotEmpty() && !exporting && !subtitleBusy && textDraft == null,
+                        enabled = clips.isNotEmpty() && !exporting && !extracting && !subtitleBusy && textDraft == null,
                         contentPadding = PaddingValues(horizontal = 17.dp, vertical = 7.dp),
                         shape = RoundedCornerShape(7.dp),
                         colors = ButtonDefaults.buttonColors()
@@ -2418,7 +2459,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 IconButton(onClick = { fullScreenPreview = !fullScreenPreview }, enabled = activeClip != null && textDraft == null) {
                     Icon(if (fullScreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Toggle fullscreen preview")
                 }
-                Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Text("${formatTime(audioNow)} / ${formatTime(audioTotal)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
                     if (previewError != null) {
@@ -2604,10 +2645,28 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     startAudioEdit = { player.pause(); rememberEdit() },
                     updateAudio = ::updateAudio,
                     sourceOffsetMs = (positionMs - startMs).coerceIn(0L, activeClip?.length() ?: 0L),
-                    onSeek = { index, offset ->
+                    playing = playing, pause = { player.pause() },
+                    onSelect = { index ->
                         if (index != selected) loadClip(index)
-                        positionMs = clips[index].startMs + offset
-                        player.seekTo(positionMs)
+                        activeTool = "Edit"
+                    },
+                    move = ::moveClip,
+                    join = { joinIndex = it; activeTool = "Transitions" },
+                    handles = { showStart, showEnd ->
+                        if (activeClip != null && activeTool in setOf("Edit","Trim") && durationMs >= activeClip.endMs) {
+                            ClipTrimHandles(activeClip,durationMs,showStart,showEnd,{ player.pause() }) { from,to,isStart ->
+                                saveClipRange(from,to,seekToEnd = !isStart)
+                            }
+                        }
+                    },
+                    onSeek = { index, offset ->
+                        player.pause()
+                        val at = clips[index].startMs + offset
+                        if (index != selected) loadClip(index, at)
+                        else {
+                            positionMs = at
+                            player.seekTo(at)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
                 )
@@ -2620,36 +2679,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     if (activeClip?.drawings?.isNotEmpty() == true) FilterChip(activeTool == "Draw",
                         onClick = { player.pause(); activeTool = "Draw" }, label = { Text("Drawing") },
                         leadingIcon = { Icon(Icons.Default.Draw, null, Modifier.size(16.dp)) })
-                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(Color(0xFF12141B), RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF242731), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("VIDEO", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-                        val clipScroll = rememberScrollState()
-                        val dragModifier = rememberClipDrag(clips, clipScroll, ::moveClip)
-                        Row(Modifier.weight(1f).horizontalScroll(clipScroll), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            clips.forEachIndexed { index, clip ->
-                                val showTrim = index == selected && activeTool in setOf("Edit", "Trim") &&
-                                    clip.length() > 0 && durationMs >= clip.endMs
-                                val handles: (@Composable () -> Unit)? = if (showTrim) { {
-                                    ClipTrimHandles(clip, durationMs, { player.pause() }) { from, to, isStart ->
-                                        saveClipRange(from, to, seekToEnd = !isStart)
-                                    }
-                                } } else null
-                                TimelineClipCard(clip = clip, index = index, selected = index == selected,
-                                    modifier = dragModifier(index), trimHandles = handles, onClick = {
-                                    if (index != selected) loadClip(index)
-                                    activeTool = "Edit"
-                                })
-                                if (index < clips.lastIndex) {
-                                    FilledTonalIconButton(onClick = {
-                                        joinIndex = index
-                                        activeTool = "Transitions"
-                                    }, modifier = Modifier.size(48.dp)) {
-                                        val tint = if (clip.join.type == ClipTransition.Cut) Color.White else MaterialTheme.colorScheme.primary
-                                        Icon(Icons.Default.SwapHoriz, "Join ${index + 1} to ${index + 2}, ${clip.join.type.label}", tint = tint)
-                                    }
-                                }
-                            }
-                        }
-                    }
                     Row(verticalAlignment = Alignment.Top) {
                         Text("TEXT", color = Color(0xFF858A98), style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.width(48.dp).padding(top = 8.dp))
@@ -3254,7 +3283,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         AnimatedValue(EditChannel.ClipVolume)
                     }
                     "Audio", "Voiceover", "Audio volume" -> {
-                        Text(if (removeOriginalAudio) "Clip audio muted" else "Original clip audio on", style = MaterialTheme.typography.titleMedium)
+                        Text(if (removeOriginalAudio || activeClip?.audioDetached == true) "Clip audio muted" else "Original clip audio on", style = MaterialTheme.typography.titleMedium)
                         if (currentAudio == null) Text("Add an audio file at the playhead.")
                         else if (activeTool == "Audio volume") {
                             Text("Mix level for all added audio on this video clip")
@@ -3531,7 +3560,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
         val editingArea: @Composable () -> Unit = {
-            key(toolGroup) {
+            key(if (toolGroup == "Edit" || activeTool == "Media") "MainTimeline" else toolGroup) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     if (activeTool !in setOf("Media", "Edit") && textDraft == null) {
                         if (durationMs > 0 && activeClip != null && activeTool !in setOf("Trim", "Transitions", "More", "Draw", "Shape Fill", "Image Fill")) {

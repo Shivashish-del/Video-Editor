@@ -27,7 +27,7 @@ internal fun draggedTrimTime(
 }
 
 @Composable
-internal fun ClipTrimHandles(clip: Clip, sourceDurationMs: Long, onBegin: () -> Unit, onTrim: (Long, Long, Boolean) -> Unit) {
+internal fun ClipTrimHandles(clip: Clip, sourceDurationMs: Long, showStart: Boolean, showEnd: Boolean, onBegin: () -> Unit, onTrim: (Long, Long, Boolean) -> Unit) {
     val begin by rememberUpdatedState(onBegin)
     val commit by rememberUpdatedState(onTrim)
     val colors = MaterialTheme.colorScheme
@@ -35,6 +35,7 @@ internal fun ClipTrimHandles(clip: Clip, sourceDurationMs: Long, onBegin: () -> 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardWidth = maxWidth
         listOf(true, false).forEach { isStart ->
+            if (if (isStart) !showStart else !showEnd) return@forEach
             Box(
                 Modifier.align(if (isStart) Alignment.CenterStart else Alignment.CenterEnd)
                     .width(20.dp).fillMaxHeight()

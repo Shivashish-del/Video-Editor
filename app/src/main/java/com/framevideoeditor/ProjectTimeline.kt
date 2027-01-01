@@ -34,6 +34,9 @@ internal fun ProjectTimeline(
     startAudioEdit: () -> Unit,
     updateAudio: (AudioTrackItem) -> Unit,
     onSeek: (Int, Long) -> Unit,
+    playing: Boolean, pause: () -> Unit, onSelect: (Int) -> Unit,
+    move: (Int, Int) -> Unit, join: (Int) -> Unit,
+    handles: @Composable (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (clips.isEmpty() || clips.any { it.length() <= 0L }) return
@@ -43,10 +46,19 @@ internal fun ProjectTimeline(
     val total = boundaries.last()
     val playhead = boundaries.getOrElse(selected) { 0 } + (clocks.getOrNull(selected)?.outputAt(sourceOffsetMs * 1_000L) ?: 0L)
     var scrub by remember(boundaries) { mutableStateOf<Double?>(null) }
-    val position = scrub ?: playhead.toDouble()
+    val current = scrub ?: playhead.toDouble()
     val latestPlayhead by rememberUpdatedState(playhead)
     val seek by rememberUpdatedState(onSeek)
     val windowUs = (maxOf(12_000_000L, total / 18) / zoom.toDouble()).roundToLong().coerceAtLeast(1_000_000L)
+    var pinned by remember(boundaries,windowUs) { mutableStateOf<Double?>(null) }
+    val position = pinned?.takeIf { !playing && kotlin.math.abs(it-current) <= windowUs/2 } ?: current
+    val cursor = (.5 + (current-position)/windowUs).toFloat()
+    LaunchedEffect(playing) { if (playing) pinned = null }
+    val latestCenter by rememberUpdatedState(position)
+    val stop by rememberUpdatedState(pause)
+    var dragStart by remember { mutableDoubleStateOf(0.0) }
+    var dragCenter by remember { mutableDoubleStateOf(0.0) }
+    var lastSeek by remember { mutableLongStateOf(0L) }
     val ticks = listOf(1L, 2L, 5L, 10L, 15L, 30L, 60L, 120L, 300L)
     val tickUs = (ticks.firstOrNull { it * 6_000_000L >= windowUs } ?: 600L) * 1_000_000L
     val viewportStart = (position - windowUs / 2).toLong().coerceAtLeast(0)
@@ -62,26 +74,52 @@ internal fun ProjectTimeline(
     val textMeasurer = rememberTextMeasurer()
     fun commit(time: Double) {
         val target = time.roundToLong().coerceIn(0L, total)
-        val index = boundaries.indexOfFirst { it > target }.let { if (it < 0) clips.lastIndex else it - 1 }
+        val index = clipAtTime(boundaries,target)
         seek(index, clocks[index].sourceAt(target - boundaries[index]) / 1_000L)
+    }
+
+    fun pan(fraction: Float?) {
+        if (fraction == null) {
+            scrub?.let(::commit)
+            scrub = null
+            return
+        }
+        if (scrub == null) {
+            stop()
+            dragStart = latestPlayhead.toDouble()
+            dragCenter = latestCenter
+            lastSeek = 0L
+        }
+        val next = (dragStart - fraction.toDouble()*windowUs).coerceIn(0.0,total.toDouble())
+        scrub = next
+        pinned = dragCenter + next - dragStart
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastSeek >= 55L) {
+            commit(next)
+            lastSeek = now
+        }
     }
 
     Canvas(
         modifier.fillMaxWidth().height(65.dp)
             .pointerInput(boundaries, windowUs) {
                 detectTapGestures { tap ->
-                    commit(latestPlayhead + (tap.x / size.width - 0.5) * windowUs)
+                    stop()
+                    val at = latestCenter + (tap.x / size.width - 0.5) * windowUs
+                    pinned = null
+                    commit(at)
                 }
             }
             .pointerInput(boundaries, windowUs) {
+                var dx = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { scrub = latestPlayhead.toDouble() },
-                    onDragCancel = { scrub = null },
-                    onDragEnd = { scrub?.let(::commit); scrub = null }
+                    onDragStart = { dx = 0f },
+                    onDragCancel = { pan(null) },
+                    onDragEnd = { pan(null) }
                 ) { change, distance ->
                     change.consume()
-                    scrub = ((scrub ?: latestPlayhead.toDouble()) - distance.toDouble() / size.width * windowUs)
-                        .coerceIn(0.0, total.toDouble())
+                    dx += distance
+                    pan(dx / size.width.coerceAtLeast(1))
                 }
             }.semantics {
                 contentDescription = if (tracks.isEmpty()) "Timeline and clip audio waveform" else "Timeline, clip audio and music waveforms"
@@ -114,6 +152,7 @@ internal fun ProjectTimeline(
         val clipY = 49.dp.toPx()
         if (!clipAudioMuted) visible.forEach { index ->
             val clip = clips[index]
+            if (clip.audioDetached) return@forEach
             val waveform = waveforms[clip.uri] ?: return@forEach
             if (waveform.durationUs <= 0L) return@forEach
             val clipStart = boundaries[index]
@@ -123,12 +162,18 @@ internal fun ProjectTimeline(
                 waveform.peak(sourceStart + clock.sourceAt(from - clipStart), sourceStart + clock.sourceAt(to - clipStart))
             }
         }
-        drawLine(colors.primary, Offset(size.width / 2, 21.dp.toPx()), Offset(size.width / 2, size.height), 2.dp.toPx())
+        drawLine(colors.primary, Offset(size.width * cursor, 21.dp.toPx()), Offset(size.width * cursor, size.height), 2.dp.toPx())
     }
+    VideoStrip(clips, boundaries, position, windowUs, cursor, selected, modifier, ::pan, pause,
+        select = { index ->
+            pause()
+            pinned = position
+            onSelect(index)
+        }, move = move, join = join, handles = handles)
     tracks.forEachIndexed { index, item ->
         key(item.id) {
             AudioLane(item, index+1, item.id == chosenId, waveforms[item.uri], position, windowUs, total,
-                select = { selectAudio(item.id) }, jump = { commit(item.start*1000.0) },
+                cursor = cursor, select = { selectAudio(item.id) }, jump = { pinned = null; commit(item.start*1000.0) },
                 begin = startAudioEdit, move = { start ->
                     if (item.duration > 0) updateAudio(item.copy(start=start,loop=false))
                 })

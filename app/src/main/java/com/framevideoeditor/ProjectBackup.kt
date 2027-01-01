@@ -55,7 +55,9 @@ internal fun Context.readBackup(source: Uri): Pair<String, EditorSnapshot> {
             "content" -> media in allowed
             "file" -> {
                 val file = File(requireNotNull(media.path)).canonicalFile
-                file.parentFile == stock.canonicalFile && file.name in setOf(
+                if (file.parentFile == File(filesDir,"extracted-audio").canonicalFile)
+                    file.isFile && file.name.matches(Regex("[0-9a-f-]{36}[.]m4a"))
+                else file.parentFile == stock.canonicalFile && file.name in setOf(
                     "tidal-light.mp4", "tidal-light.jpg", "afterglow.mp4", "afterglow.jpg") && file.isFile
             }
             else -> false

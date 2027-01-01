@@ -40,6 +40,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
                     }
                 })
                 put("volume", clip.volume.toDouble())
+                put("audioDetached", clip.audioDetached)
                 put("followsNull", clip.followsNull)
                 put("textLayers", JSONArray().apply {
                     clip.textLayers.forEach { layer ->
@@ -198,6 +199,7 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
             },
             curves = optJSONObject("curves")?.readCurves().orEmpty(),
             layerCurves = objects("layerCurves") { getInt("layer") to getJSONObject("curves").readCurves() }.toMap(),
+            audioDetached = optBoolean("audioDetached"),
             volume = optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
             followsNull = optBoolean("followsNull"),
             textLayers = objects("textLayers") {

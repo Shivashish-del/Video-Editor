@@ -25,7 +25,7 @@ private fun stamp(ms: Long) = String.format(Locale.ROOT,"%d:%02d.%03d",ms/60000,
 
 @Composable
 internal fun AudioLane(item: AudioTrackItem, number: Int, chosen: Boolean, waveform: AudioWaveform?,
-    positionUs: Double, windowUs: Long, totalUs: Long, select: () -> Unit,
+    positionUs: Double, windowUs: Long, totalUs: Long, cursor: Float, select: () -> Unit,
     jump: () -> Unit, begin: () -> Unit, move: (Long) -> Unit) {
     val ink = laneColors[(number-1) % laneColors.size]
     val totalMs = totalUs / 1000
@@ -79,7 +79,7 @@ internal fun AudioLane(item: AudioTrackItem, number: Int, chosen: Boolean, wavef
                     x += stride
                 }
             }
-            drawLine(Color.White,Offset(center.x,0f),Offset(center.x,size.height),1.dp.toPx())
+            drawLine(Color.White,Offset(size.width*cursor,0f),Offset(size.width*cursor,size.height),1.dp.toPx())
         }
     }
 }
