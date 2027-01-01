@@ -685,8 +685,17 @@ try:
         browse()
     else:
         stock('Tidal Light')
-    if mode=='uhd' and find('Retry preview').wait(timeout=5):
-        tap('Retry preview')
+    if mode in ('uhd','portrait','export4k'):
+        for attempt in range(3):
+            if find('0:00 / 0:03').wait(timeout=10): break
+            if find('Retry preview').exists:
+                snap('preview-retry'+str(attempt))
+                tap('Retry preview')
+                if find('Pause').wait(timeout=6): tap('Pause')
+                if find('0:00 / 0:03').exists: break
+                if d(textEndsWith='/ 0:03').exists:
+                    d.click(30,885)
+                    time.sleep(1)
     assert find('0:00 / 30:00' if mode=='long' else '0:00 / 0:03').wait(timeout=60)
     snap('timeline')
     memory('baseline')
