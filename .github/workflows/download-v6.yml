@@ -1,0 +1,39 @@
+name: Publish signed PulseSplice 0.6.0
+on:
+  push:
+    branches: [delivery/pulsesplice-0.6.0]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: PulseSplice-store-unsigned
+          run-id: 53094307690
+          github-token: ${{ github.token }}
+      - name: Restore exact signed files and verify hashes
+        run: |
+          set -euo pipefail
+          echo 'a2a06463420e9b304fc844c03f620530cc4ce3680393bd9e3dec2141ef8287b7  app-release-unsigned.apk' | sha256sum -c -
+          apk=PulseSplice-0.6.0-signed.apk
+          backup=PulseSplice-0.6.0-backup.zip
+          head -c 137719020 app-release-unsigned.apk > "$apk"
+          cat release/v6/signed.tail >> "$apk"
+          echo "b1eded9d41e70ed52c78558e1ab04186ebd7d49418a300816b3da924e7e08184  $apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
+          zip -q "$backup" "$apk"
+          unzip -p "$backup" | cmp - "$apk"
+          sha256sum "$apk" "$backup" > SHA256SUMS.txt
+      - name: Publish downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.6.0 --target 02f4f0103f08a35f45b47fc35bb537e22aa94ff6 --prerelease --title 'PulseSplice 0.6.0 for Android' --notes 'Updates export resource handling, automatic subtitle timing and speech recognition. Two consecutive 1080p exports passed on Android 13. Preview initialization failed intermittently on emulators. 4K export remains unverified because the test devices lacked a compatible encoder.
+
+          Signed with the same production certificate as 0.5.0. Back up your drafts before updating. Install the APK directly or unzip the backup.' PulseSplice-0.6.0-signed.apk PulseSplice-0.6.0-backup.zip SHA256SUMS.txt
