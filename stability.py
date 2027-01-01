@@ -550,7 +550,7 @@ def segment_check():
 
 def exercise():
     if mode in ('portrait','subtitles'):
-        exports(1)
+        exports(2 if mode=='portrait' else 1)
         if mode=='subtitles':
             pixels=subprocess.check_output([ff,'-v','error','-i','check.mp4','-vf','fps=4,scale=320:-2','-pix_fmt','gray','-f','rawvideo','-'])
             print('Maximum caption luminance',max(pixels))
@@ -563,7 +563,7 @@ def exercise():
     if mode=='scopes':
         return scopes()
     if mode=='export4k':
-        return exports(1)
+        return exports(2)
     if mode in ('ramp','fade'):
         return animated_test()
     if mode in ('transform','mask','adjust'):
@@ -658,6 +658,11 @@ def subtitle_check():
         time.sleep(1)
     snap('transcribed')
     assert d(textStartsWith='Added ').exists
+    assert d(textContains='one two three four five').exists, 'wrong words'
+    tap('Generate subtitles')
+    time.sleep(1)
+    assert d(textStartsWith='Added ').exists(timeout=60)
+    assert d(textContains='one two three four five').exists
     back()
     reopen()
     assert not find('Add caption').exists
