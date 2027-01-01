@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: portrait}
-          - {api: 33, mode: export4k}
+          - {api: 35, mode: export4k}
+          - {api: 36, mode: export4k}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
