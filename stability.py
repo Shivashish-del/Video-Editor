@@ -890,50 +890,56 @@ def long_navigation(count):
     tap('Previous clip')
     assert find(clock(0)).exists
     assert find(label).exists
-    if count==12:
-        # Sample the video surface during a separate scrub (after gfxinfo).
-        from concurrent.futures import ThreadPoolExecutor
-        def observe():
-            pixels=[]
-            for _ in range(14):
-                data=subprocess.check_output(['adb','exec-out','screencap','-p'])
-                pixels.append(pixel(Image.open(io.BytesIO(data))))
-            return pixels
-        with ThreadPoolExecutor(1) as pool:
-            frames=pool.submit(observe)
-            d.touch.down(l+5,y)
-            for target in [r-5,l+10,r-25,l+55,r-65,l+2]:
-                d.touch.move(target,y)
-                time.sleep(.27)
-            d.touch.up(l+2,y)
-            pixels=frames.result()
-            print('METRIC preview samples',pixels,'dark',sum(max(px)<25 for px in pixels))
-        expect('red')
-        # Cross a cut from a plain clip into one with a separate URI, audio and text.
-        def seek_to(time_string):
-            tap('Go to time')
-            d(className='android.widget.EditText').set_text(time_string)
-            if 'mInputShown=true' in adb('shell','dumpsys','input_method'): d.press('back')
-            tap('Go')
-        seek_to('7:34.000')
-        expect('red')
-        tap('Play')
-        assert d(text='NINE').wait(timeout=15)
-        expect('green')
-        tap('Pause')
-        snap('played-cut')
-        seek_to('2:51.000')
-        expect('gray')
-        snap('saturation-zero')
-        seek_to('2:56.000')
-        expect('red')
-        snap('saturation-one')
-        measured(find('Next clip').get(),228,'red')
-        for iteration in range(3):
-            measured(find('Previous clip').get(),171,'gray')
+    preview_failure=None
+    try:
+        if count==12:
+            # Sample the video surface during a separate scrub (after gfxinfo).
+            from concurrent.futures import ThreadPoolExecutor
+            def observe():
+                pixels=[]
+                for _ in range(14):
+                    data=subprocess.check_output(['adb','exec-out','screencap','-p'])
+                    pixels.append(pixel(Image.open(io.BytesIO(data))))
+                return pixels
+            with ThreadPoolExecutor(1) as pool:
+                frames=pool.submit(observe)
+                d.touch.down(l+5,y)
+                for target in [r-5,l+10,r-25,l+55,r-65,l+2]:
+                    d.touch.move(target,y)
+                    time.sleep(.27)
+                d.touch.up(l+2,y)
+                pixels=frames.result()
+                print('METRIC preview samples',pixels,'dark',sum(max(px)<25 for px in pixels))
+            expect('red')
+            # Cross a cut from a plain clip into one with a separate URI, audio and text.
+            def seek_to(time_string):
+                tap('Go to time')
+                d(className='android.widget.EditText').set_text(time_string)
+                if 'mInputShown=true' in adb('shell','dumpsys','input_method'): d.press('back')
+                tap('Go')
+            seek_to('7:34.000')
+            expect('red')
+            tap('Play')
+            assert d(text='NINE').wait(timeout=15)
+            expect('green')
+            tap('Pause')
+            snap('played-cut')
+            seek_to('2:51.000')
+            expect('gray')
+            snap('saturation-zero')
+            seek_to('2:56.000')
+            expect('red')
+            snap('saturation-one')
             measured(find('Next clip').get(),228,'red')
-        print('PASS repeated effect boundaries')
-    print('PASS navigation',mode)
+            for iteration in range(3):
+                measured(find('Previous clip').get(),171,'gray')
+                measured(find('Next clip').get(),228,'red')
+            print('PASS repeated effect boundaries')
+    except Exception as e:
+        snap("preview-mismatch")
+        preview_failure=e
+        print("Preview check failed",e)
+    if not preview_failure: print('PASS navigation',mode)
     if count>=12:
         exports(1)
         info=subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
@@ -969,6 +975,7 @@ def long_navigation(count):
         if count==12: assert '00:11:22' in info or '00:11:21.9' in info
         if count==50: assert '00:30:00' in info or '00:29:59.9' in info
         if count==100: assert '01:00:00' in info or '00:59:59.9' in info
+    if preview_failure: raise preview_failure
 
 
 if mode.startswith('nav'):
