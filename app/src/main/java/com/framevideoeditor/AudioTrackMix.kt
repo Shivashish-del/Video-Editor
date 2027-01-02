@@ -21,6 +21,7 @@ internal fun AudioTrackPreview(tracks: List<AudioTrackItem>, time: Long, total: 
         if (item.muted || time < item.start - 400 || time >= item.end(total)) continue
         key(item.id, item.uri) {
             val audio = remember { ExoPlayer.Builder(context).build().apply {
+                PlaybackProbe.attach(this, "mix")
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,true).build()
                 setMediaItem(MediaItem.fromUri(item.uri))
@@ -38,6 +39,7 @@ internal fun AudioTrackPreview(tracks: List<AudioTrackItem>, time: Long, total: 
                     val local = latest - item.start
                     val target = if (item.loop && audio.duration > 0) local.coerceAtLeast(0) % audio.duration
                         else item.from + local.coerceAtLeast(0)
+                    if (PlaybackProbe.enabled && audio.isPlaying) PlaybackProbe.mark("mix drift ${audio.currentPosition-target}")
                     if (first || abs(audio.currentPosition - target) > (if (playing) 100L else 0L)) {
                         audio.seekTo(target)
                         first = false

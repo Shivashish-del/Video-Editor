@@ -453,7 +453,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
         ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
-            setVideoFrameMetadataListener { ptsUs, _, _, _ -> previewHold.frameUs = ptsUs }
+            PlaybackProbe.attach(this, "main")
+            setVideoFrameMetadataListener { ptsUs, releaseNs, _, _ ->
+                previewHold.frameUs = ptsUs
+                if (PlaybackProbe.enabled) PlaybackProbe.mark("frame $ptsUs $releaseNs")
+            }
             // Playback is paused throughout a scrub. Don't tear down/recreate AAC on every tap.
             setScrubbingModeParameters(androidx.media3.exoplayer.ScrubbingModeParameters.Builder()
                 .setDisabledTrackTypes(setOf(C.TRACK_TYPE_METADATA)).build())
@@ -721,6 +725,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             player.setPlaybackSpeed(previewClock?.speedAt(offsetUs) ?: activeClip.speed)
             positionMs = player.currentPosition.coerceIn(activeClip.startMs,
                 activeClip.endMs.takeIf { it > activeClip.startMs } ?: Long.MAX_VALUE)
+            if (PlaybackProbe.enabled) PlaybackProbe.mark("clock $positionMs ${previewHold.frameUs}")
             delay(35)
         }
     }
@@ -2053,6 +2058,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             } else {
                 player.pause()
                 extracting = true
+                PlaybackProbe.mark("extract start")
                 val at = clipStartInProjectUs / 1000
                 val snapshot = clips
                 editorScope.launch {
@@ -2065,6 +2071,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         rememberEdit()
                         clips = clips.toMutableList().also { it[index] = clip.copy(audioDetached = true) }
                         tracks = tracks + track
+                        PlaybackProbe.mark("extract committed")
                         audioId = track.id
                         activeTool = "Audio"
                         Toast.makeText(context, "Audio extracted. Original clip muted.", Toast.LENGTH_SHORT).show()
