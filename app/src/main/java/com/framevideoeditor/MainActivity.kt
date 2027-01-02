@@ -447,6 +447,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
         ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
+            setVideoFrameMetadataListener { ptsUs, _, _, _ -> previewHold.frameUs = ptsUs }
             // Playback is paused throughout a scrub. Don't tear down/recreate AAC on every tap.
             setScrubbingModeParameters(androidx.media3.exoplayer.ScrubbingModeParameters.Builder()
                 .setDisabledTrackTypes(setOf(C.TRACK_TYPE_METADATA)).build())
@@ -823,6 +824,25 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
             player.setPlaybackSpeed(clip.speedAt(((at-clip.startMs).toFloat() / clip.length().coerceAtLeast(1L)).coerceIn(0f,1f)))
             player.playWhenReady = autoplay
+            if (!scrubbing && !autoplay && previewHold.effectsEnabled) {
+                // READY can precede actual delivery of a paused GL frame. Check the
+                // renderer timestamp, not currentPosition (which advances immediately).
+                // A later gesture, undo, export or disposal cancels this one-shot check.
+                previewHold.pending = exportScope.launch {
+                    delay(1250)
+                    while (player.playbackState == Player.STATE_BUFFERING) delay(100)
+                    val frame = previewHold.frameUs
+                    if (selected == index && positionMs == at && !player.playWhenReady &&
+                        player.playbackState == Player.STATE_READY && !previewScrubbing &&
+                        player.currentMediaItem?.localConfiguration?.uri == clip.uri &&
+                        (frame == C.TIME_UNSET || kotlin.math.abs(frame - at * 1000L) > 500000L)) {
+                        previewHold.capture(scopeSurface)
+                        player.stop()
+                        player.setMediaItem(MediaItem.fromUri(clip.uri),at)
+                        player.prepare()
+                    }
+                }
+            }
         }
         // Don't prepare every intermediate URI during a flick across multiple cuts.
         if (scrubbing && !reuse) previewHold.pending = exportScope.launch {

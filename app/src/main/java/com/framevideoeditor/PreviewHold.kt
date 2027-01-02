@@ -17,6 +17,7 @@ internal class PreviewHold {
         private set
     var request by mutableStateOf<(() -> Unit)?>(null)
     var applied: List<androidx.media3.common.Effect>? = null
+    @Volatile var frameUs = androidx.media3.common.C.TIME_UNSET
     var effectsEnabled = false
     var pending: Job? = null
     private var serial = 0
