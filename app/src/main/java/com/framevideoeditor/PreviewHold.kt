@@ -15,6 +15,8 @@ import kotlinx.coroutines.Job
 internal class PreviewHold {
     var image by mutableStateOf<ImageBitmap?>(null)
         private set
+    var request by mutableStateOf<(() -> Unit)?>(null)
+    var applied: List<androidx.media3.common.Effect>? = null
     var effectsEnabled = false
     var pending: Job? = null
     private var serial = 0

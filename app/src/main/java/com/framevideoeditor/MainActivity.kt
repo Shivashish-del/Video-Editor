@@ -477,6 +477,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewPlayer = player
+    // A decoder that keeps its output surface across a reset may not re-emit
+    // onRenderedFirstFrame. Never leave the old cover on top of a ready player.
+    LaunchedEffect(previewHold.image,selected,previewScrubbing) {
+        val cover = previewHold.image ?: return@LaunchedEffect
+        if (previewScrubbing) return@LaunchedEffect
+        while (player.playbackState == Player.STATE_BUFFERING) delay(50)
+        delay(180)
+        if (player.playbackState == Player.STATE_READY && previewHold.image === cover) previewHold.rendered()
+    }
     val previewClock = projectClock.maps.getOrNull(selected)
     val audioTotal = projectClock.total / 1000
     val clipStartInProjectUs = projectClock.cuts.getOrElse(selected) { 0L }
@@ -591,23 +600,6 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         clipChroma.enabled || clipRemoval.enabled || clipMask.enabled || useBlendPreview ||
         activeClip.join.type != ClipTransition.Cut ||
         clips.getOrNull(selected - 1)?.join?.type?.let { it != ClipTransition.Cut } == true)
-    LaunchedEffect(previewEffects, needsPipeline) {
-        if (needsPipeline && !previewHold.effectsEnabled) {
-            val prepared = player.playbackState != Player.STATE_IDLE
-            if (prepared) {
-                previewHold.capture(scopeSurface)
-                player.stop()
-            }
-            player.setVideoEffects(previewEffects)
-            previewHold.effectsEnabled = true
-            if (prepared && !previewSuspended) {
-                player.seekTo(positionMs)
-                player.prepare()
-            }
-        } else if (previewHold.effectsEnabled) {
-            player.setVideoEffects(if (needsPipeline) previewEffects else emptyList())
-        }
-    }
     // Recover once from transient decoder / GL startup errors. Leave permanent
     // failures visible and retain the manual Retry control.
     var retried by remember(selected,activeClip?.uri) { mutableStateOf(false) }
@@ -658,6 +650,29 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (clipFollowsNull) baseRig.at(clipCurves, timeUs / 1_000L).videoTransform() else VideoTransform()
         }
     }
+    // Publish render callbacks for this clip before the decoder can submit its
+    // first paused frame. A subsequent selection supersedes any pending request.
+    val request = previewHold.request
+    LaunchedEffect(previewEffects, needsPipeline, request) {
+        val firstUse = needsPipeline && !previewHold.effectsEnabled
+        val restart = firstUse && player.playbackState != Player.STATE_IDLE
+        if (restart) {
+            previewHold.capture(scopeSurface)
+            player.stop()
+        }
+        if (firstUse || (previewHold.effectsEnabled && previewHold.applied != previewEffects)) {
+            player.setVideoEffects(previewEffects)
+            previewHold.applied = previewEffects
+            previewHold.effectsEnabled = true
+        }
+        if (request != null && request === previewHold.request) {
+            previewHold.request = null
+            if (!previewSuspended) request()
+        } else if (restart && !previewSuspended) {
+            player.seekTo(positionMs)
+            player.prepare()
+        }
+    }
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null, blendedLayers))
     LaunchedEffect(player,selected) {
@@ -683,6 +698,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     DisposableEffect(player) { onDispose { player.release() } }
 
     fun restoreSnapshot(snapshot: EditorSnapshot) {
+        previewHold.pending?.cancel()
+        previewHold.request = null
         clips = snapshot.clips
         selected = snapshot.selected.coerceIn(0, (snapshot.clips.size - 1).coerceAtLeast(0))
         startMs = snapshot.startMs
@@ -773,6 +790,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val clip = clips.getOrNull(index) ?: return
         if (!continueJoinPreview) joinPreviewEnd = null
         previewError = null
+        val changing = selected != index
         selected = index
         startMs = clip.startMs
         endMs = clip.endMs
@@ -780,7 +798,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         // Overlay intervals are half-open. Keep the final frame inside them at the end marker.
         positionMs = if (showLastFrame) endMs - 1 else fromMs ?: startMs
         previewHold.pending?.cancel()
-        if (!autoplay) player.pause()
+        previewHold.request = null
+        if (!autoplay || changing) player.pause()
         if (scrubbing != previewScrubbing) {
             previewScrubbing = scrubbing
             player.setScrubbingModeEnabled(scrubbing)
@@ -792,7 +811,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             player.playbackState != Player.STATE_IDLE
         if (!reuse) durationMs = 0L
         fun show() {
-            if (reuse) {
+            if (reuse && player.playbackState != Player.STATE_IDLE &&
+                !(changing && previewHold.effectsEnabled && player.currentPosition == at)) {
                 durationMs = player.duration.coerceAtLeast(0L)
                 if (endMs == 0L) endMs = durationMs
                 player.seekTo(at)
@@ -808,6 +828,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         if (scrubbing && !reuse) previewHold.pending = exportScope.launch {
             delay(110)
             if (previewScrubbing && selected == index && clips.getOrNull(index)?.uri == clip.uri) show()
+        } else if (changing || !reuse) {
+            previewHold.request = {
+                if (selected == index && clips.getOrNull(index)?.uri == clip.uri) show()
+            }
         } else show()
     }
 
@@ -1045,6 +1069,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             return
         }
         player.pause()
+        previewHold.pending?.cancel()
+        previewHold.request = null
         resumePreview = true
         player.stop()
         exporting = true
