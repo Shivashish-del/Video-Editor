@@ -183,6 +183,15 @@ def run_profile(env):
     track=state['audioTracks'][0]
     if mode=='perfEdit':
         assert track['start']==100 and 500<track['from']<1500, track
+        from PIL import Image, ImageStat
+        def brightness(stamp):
+            exact(stamp)
+            name='join-'+stamp.replace(':','-')
+            snap(name)
+            return ImageStat.Stat(Image.open(out/(name+'.png')).convert('L').crop((110,320,610,475))).mean[0]
+        values=[brightness(t) for t in ('0:06.000','0:07.990','0:08.010','0:09.000')]
+        print('JOIN brightness',values)
+        assert min(values[0],values[3])>45 and max(values[1:3])<25
     if mode=='perfRender':
         assert track['uri']!=uris[0] and abs(track['until']-8000)<150, track
         durations[0]=8
