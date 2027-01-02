@@ -87,23 +87,26 @@ def run_profile(env):
         time.sleep(1)
         button=find('Play').get()
         clear()
-        raw=open(title+'.raw','wb')
-        rec=subprocess.Popen(['parec','-d','measurement.monitor','--format=s16le','--channels=1','--rate=16000'],stdout=raw)
-        time.sleep(.3)
+        assert adb('shell','getprop','ro.kernel.qemu')=='1'
+        # Internal audio of our disposable synthetic test only. No microphone, screen or control.
+        rec=subprocess.Popen(['scrcpy','--audio-source=output','--no-video','--no-control','--no-playback',
+            '--audio-codec=flac','--record='+title+'.flac'])
+        time.sleep(2)
         button.click()
         start=time.monotonic()
         time.sleep(3)
         memory(title)
-        print("SINK",subprocess.getoutput('pactl list short sink-inputs'))
         (out/(title+'-audio.txt')).write_text(adb('shell','dumpsys','media.audio_flinger'))
         time.sleep(max(0,seconds-(time.monotonic()-start)))
-        rec.terminate()
-        rec.wait(timeout=5)
-        raw.close()
-        if find('Pause').exists: tap('Pause')
+        rec.send_signal(2)
+        rec.wait(timeout=8)
+        if long:
+            if find('Pause').exists: tap('Pause')
+        else:
+            assert find('Play').wait(timeout=18)
         time.sleep(.6)
         stats(title)
-        pcm=np.fromfile(title+'.raw',dtype='<i2')
+        pcm=np.frombuffer(subprocess.check_output([ff,'-v','error','-i',title+'.flac','-ac','1','-ar','16000','-f','s16le','-']),dtype='<i2')
         pcm=pcm[:len(pcm)//320*320].reshape(-1,320)
         if len(pcm):
             levels=np.abs(pcm.astype(float)).max(axis=1)
@@ -181,6 +184,12 @@ def run_profile(env):
         durations[0]=8
     elif 'profile' not in adb('shell','dumpsys package '+package+' | grep versionName'):
         assert track['uri']==uris[0], track
+    if mode in ('perfBefore','perfCapture'):
+        play('detached',15)
+        freq=np.loadtxt(out/'detached-tone.txt')
+        assert all(sum(abs(freq-hz)<30)>120 for hz in (440,660,880)), 'incomplete audio capture'
+        print('PASS recorded three distinct internal playback tones')
+        return
     if mode=='perfRun':
         tap('Jump to start')
         adb('logcat','-G','16M')
@@ -222,7 +231,10 @@ def run_profile(env):
     assert abs(len(samples)/16000-sum(durations))<.4
     for i in range(count):
         start=sum(durations[:i])*16000+8000
-        level=abs(np.fft.rfft(samples[start:start+16000]))[440+i%3*220]/16000
+        spectrum=abs(np.fft.rfft(samples[start:start+16000]))/16000
+        expected=220 if mode=='perfRender' and i==0 else 440+i%3*220
+        print('SPECTRUM',i,np.argmax(spectrum),max(spectrum),'expected',expected)
+        level=spectrum[expected]
         print('TONE',i,level)
         assert (1050 if i==0 else 1400)<level<2400
     # Locate each AAC transition from the actual decoded PCM with a sliding 20 ms DFT.
