@@ -5,8 +5,9 @@ import numpy as np
 def run_profile(env):
     globals().update({k:env[k] for k in ('mode','adb','ff','out','launch','snap','tap','find','memory','package','d','back','reopen','exports')})
     assert adb('shell','getprop','ro.kernel.qemu') == '1'
-    long = mode=='perfLong'
+    long = mode in ('perfLong','perfRun')
     durations=[57]*11+[55] if long else [4]*3
+    if mode=='perfSafety': durations=[4,48,4]
     count=len(durations)
     root='/data/user/0/'+package
     path=root+'/shared_prefs/projects.xml'
@@ -24,8 +25,8 @@ def run_profile(env):
         dest=root+'/files/'+name
         subprocess.run([ff,'-v','error','-y','-f','lavfi','-i','testsrc2=size=640x360:rate=24',
             '-f','lavfi','-i',f'sine=frequency={440+i*220}:sample_rate=44100',
-            '-t',str(durations[0]),'-pix_fmt','yuv420p','-c:v','libx264','-preset','veryfast',
-            '-g','48','-bf','2','-c:a','aac',name],check=True)
+            '-t',str(durations[i]),'-pix_fmt','yuv420p','-c:v','libx264','-preset','veryfast',
+            '-g','48','-bf','2','-c:a','aac',*(['-an'] if mode=='perfSafety' and i==0 else []),name],check=True)
         adb('push',name,dest)
         adb('shell',f'chown $(stat -c %u {path}) {dest} && chmod 600 {dest} && restorecon {dest}')
         uris.append('file://'+dest)
@@ -34,6 +35,7 @@ def run_profile(env):
     if mode=='perfEdit':
         clips[1]['transition']='Dip'
         clips[1]['transitionMs']=600
+    if mode=='perfSafety': clips[1].update(speed=.5)
     if mode=='perfRender':
         clips[0].update(speed=0.5)
     project.update(clips=clips,selected=0,startMs=0,endMs=clips[0]['endMs'],audioTracks=[])
@@ -112,6 +114,38 @@ def run_profile(env):
             np.savetxt(out/(title+'-tone.txt'),freq,fmt='%d')
             print('OUTPUT',title,'ms near each tone',[int(20*sum(abs(freq-hz)<30)) for hz in (440,660,880)])
         snap(title)
+    if mode=='perfSafety':
+        tap('Audio')
+        tap('Extract audio')
+        time.sleep(2)
+        assert find('Extract audio').exists
+        assert not saved()[2]['audioTracks'] and not saved()[2]['clips'][0]['audioDetached']
+        print('PASS no audio leaves the original unchanged')
+        back()
+        tap('Next clip')
+        tap('Audio')
+        find('Extract audio').click(timeout=9)
+        d(text='Cancel extraction').click(timeout=6)
+        time.sleep(2)
+        snap('cancelled')
+        assert not saved()[2]['audioTracks'] and not saved()[2]['clips'][1]['audioDetached']
+        assert not adb('shell',f'find {root}/files/extracted-audio -name "*.m4a" 2>/dev/null || true')
+        print('PASS cancel leaves original audio and no incomplete render')
+        back()
+        tap('Next clip')
+        tap('Audio')
+        tap('Extract audio')
+        assert d(textContains='Clip 3 · chart2.mp4').exists(timeout=8)
+        tap('Restore audio')
+        time.sleep(1.5)
+        state=saved()[2]
+        assert not state['clips'][2]['audioDetached'] and state['audioTracks'][0]['muted']
+        tap('Extract audio')
+        time.sleep(1.5)
+        state=saved()[2]
+        assert len(state['audioTracks'])==1 and not state['audioTracks'][0]['muted'] and state['clips'][2]['audioDetached']
+        print('PASS restore and re-extract reuse the existing track without doubling')
+        return
     if mode in ('perfShort','perfLong'):
         play('original',14 if not long else 11)
     tap('Jump to start')
@@ -147,6 +181,22 @@ def run_profile(env):
         durations[0]=8
     elif 'profile' not in adb('shell','dumpsys package '+package+' | grep versionName'):
         assert track['uri']==uris[0], track
+    if mode=='perfRun':
+        tap('Jump to start')
+        adb('logcat','-G','16M')
+        clear()
+        tap('Play')
+        for t in range(12):
+            time.sleep(55)
+            memory('minute'+str(t+1))
+            assert adb('shell','pidof',package)
+            if t==5: snap('halfway')
+        assert find('11:22 / 11:22').wait(timeout=65)
+        snap('ended')
+        stats('continuous')
+        assert not (out/'crash.txt').exists()
+        print('PASS continuous playback to the project end')
+        return
     play('detached',18 if mode=='perfRender' else 14 if not long else 11)
     clear()
     l,t,r,b=find('Project overview').get().bounds

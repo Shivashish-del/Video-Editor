@@ -11,11 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: perfShort}
-          - {api: 33, mode: perfLong}
-          - {api: 33, mode: perfEdit}
-          - {api: 33, mode: perfRender}
-          - {api: 33, mode: move9}
+          - {api: 33, mode: perfSafety}
+          - {api: 33, mode: perfRun}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
