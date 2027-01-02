@@ -1053,6 +1053,7 @@ def reorder_checks(count):
             time.sleep(.57)
             print('METRIC touch',x,y,target)
             snap('lift-'+where.replace(' ','-'))
+            assert 'Moving clip ' in (out/('lift-'+where.replace(' ','-')+'.xml')).read_text()
             for i in range(1,11):
                 d.touch.move(x+(target-x)*i//10,y)
                 time.sleep(.033)
@@ -1064,7 +1065,11 @@ def reorder_checks(count):
                 y-=210
                 d.touch.move(target,y)
                 time.sleep(.5)
-            snap('held-'+where.replace(' ','-')+('-cancel' if cancel else ''))
+            held='held-'+where.replace(' ','-')+('-cancel' if cancel else '')
+            snap(held)
+            view=(out/(held+'.xml')).read_text()
+            if cancel: assert 'Release to cancel' in view
+            else: assert where in view and 'Insert at position '+where.split()[-1] in view
         finally:
             d.touch.up(target,y)
         time.sleep(.6)
@@ -1135,15 +1140,27 @@ def reorder_checks(count):
     reopen()
     check('EDBCA','A')
     tap('Jump to start')
-    time.sleep(1)
+    assert find('0:00.000').wait(timeout=6)
+    snap('jumped-start')
     tap('Play')
-    for i,expected in enumerate([1,0,1,2,0]):
-        assert d(text='0:%02d / 0:15'%(3*i+1)).wait(timeout=12)
+    # UIAutomator waits for an idle UI and can miss timestamps during playback.
+    # Check the consecutive decoded colors instead of transient second labels.
+    sequence=[]
+    start=time.monotonic()
+    while time.monotonic()-start<25:
         frame=Image.open(io.BytesIO(subprocess.check_output(['adb','exec-out','screencap','-p'])))
-        frame.save(out/f'play-{i}.png')
         pixel=frame.convert('RGB').getpixel((132,390))
-        print('METRIC playback',i,pixel)
-        assert pixel[expected]>150 and sum(pixel)-pixel[expected]<140,pixel
+        channel=max(range(3),key=lambda i:pixel[i])
+        if pixel[channel]>150 and sum(pixel)-pixel[channel]<140 and (not sequence or sequence[-1]!=channel):
+            frame.save(out/f'play-{len(sequence)}.png')
+            sequence.append(channel)
+            print('METRIC playback',round(time.monotonic()-start,2),pixel)
+            if len(sequence)>=5: break
+        time.sleep(.15)
+    assert sequence==[1,0,1,2,0],sequence
+    assert find('Play').wait(timeout=12)
+    snap('finished-playback')
+    assert find('0:15 / 0:15').exists
     print('PASS playback after reopen E-D-B-C-A')
 
 
