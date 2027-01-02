@@ -498,13 +498,33 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
     }
     val previewSuspended = exporting || savedExport != null
+    // A paused decoder may send its only output to a placeholder surface if
+    // prepare races the first AndroidView composition (restore/import/export).
+    var waitForSurface by remember { mutableStateOf(false) }
+    fun preparePreview() {
+        val surface = scopeSurface
+        if (surface != null && surface.holder.surface.isValid && surface.isAttachedToWindow) {
+            waitForSurface = false
+            player.prepare()
+        } else waitForSurface = true
+    }
+    LaunchedEffect(scopeSurface, waitForSurface, previewSuspended) {
+        val surface = scopeSurface ?: return@LaunchedEffect
+        if (!waitForSurface || previewSuspended) return@LaunchedEffect
+        do {
+            withFrameNanos { }
+        } while (!surface.isAttachedToWindow || !surface.holder.surface.isValid)
+        if (scopeSurface === surface && waitForSurface && player.currentMediaItem != null) {
+            preparePreview()
+        }
+    }
     var resumePreview by remember { mutableStateOf(false) }
     LaunchedEffect(previewSuspended) {
         if (!previewSuspended && resumePreview) {
             resumePreview = false
             if (player.currentMediaItem != null && player.playbackState == Player.STATE_IDLE) {
                 player.seekTo(positionMs)
-                player.prepare()
+                preparePreview()
             }
         }
     }
@@ -615,7 +635,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             retried = true
             previewError = null
             player.seekTo(positionMs)
-            player.prepare()
+            preparePreview()
         }
     }
     SideEffect {
@@ -671,7 +691,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             if (!previewSuspended) request()
         } else if (restart && !previewSuspended) {
             player.seekTo(positionMs)
-            player.prepare()
+            preparePreview()
         }
     }
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
@@ -743,11 +763,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         player.setPlaybackSpeed(clips.getOrNull(selected)?.speed ?: 1f)
         val clip = clips.getOrNull(selected)
         if (clip == null) {
+            waitForSurface = false
             player.clearMediaItems()
         } else {
-            player.setMediaItem(MediaItem.fromUri(clip.uri))
-            player.prepare()
-            player.seekTo(startMs)
+            player.setMediaItem(MediaItem.fromUri(clip.uri),startMs)
+            preparePreview()
             player.pause()
         }
     }
@@ -820,7 +840,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             } else {
                 previewHold.capture(scopeSurface)
                 player.setMediaItem(MediaItem.fromUri(clip.uri), at)
-                player.prepare()
+                preparePreview()
             }
             player.setPlaybackSpeed(clip.speedAt(((at-clip.startMs).toFloat() / clip.length().coerceAtLeast(1L)).coerceIn(0f,1f)))
             player.playWhenReady = autoplay
@@ -839,7 +859,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         previewHold.capture(scopeSurface)
                         player.stop()
                         player.setMediaItem(MediaItem.fromUri(clip.uri),at)
-                        player.prepare()
+                        preparePreview()
                     }
                 }
             }
@@ -2588,7 +2608,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 IconButton(onClick = {
                     if (previewError != null) {
                         previewError = null
-                        player.prepare()
+                        preparePreview()
                         player.play()
                     } else if (playing) player.pause()
                     else {
