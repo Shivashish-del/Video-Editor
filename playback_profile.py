@@ -31,6 +31,11 @@ def run_profile(env):
         uris.append('file://'+dest)
     clips=[dict(project['clips'][0],clipId=str(i),uri=uris[i%3],startMs=0,endMs=sec*1000)
            for i,sec in enumerate(durations)]
+    if mode=='perfEdit':
+        clips[1]['transition']='Dip'
+        clips[1]['transitionMs']=600
+    if mode=='perfRender':
+        clips[0].update(speed=0.5)
     project.update(clips=clips,selected=0,startMs=0,endMs=clips[0]['endMs'],audioTracks=[])
     entry.text=json.dumps(project,separators=(',',':'))
     ET.ElementTree(xml).write('fixture.xml',encoding='utf-8',xml_declaration=True)
@@ -41,6 +46,7 @@ def run_profile(env):
     assert find(f'{count} clips').wait(timeout=30)
     time.sleep(3)
     snap('loaded')
+    adb("shell","cmd media_session volume --stream 3 --set 12")
     def exact(stamp):
         tap('Go to time')
         d(className='android.widget.EditText').set_text(stamp)
@@ -86,6 +92,8 @@ def run_profile(env):
         start=time.monotonic()
         time.sleep(3)
         memory(title)
+        print("SINK",subprocess.getoutput('pactl list short sink-inputs'))
+        (out/(title+'-audio.txt')).write_text(adb('shell','dumpsys','media.audio_flinger'))
         time.sleep(max(0,seconds-(time.monotonic()-start)))
         rec.terminate()
         rec.wait(timeout=5)
@@ -100,8 +108,12 @@ def run_profile(env):
             active=np.flatnonzero(levels>20)
             print('OUTPUT',title,'20ms windows',len(active),'max silence ms',max(np.diff(active)-1,default=0)*20)
             np.savetxt(out/(title+'-peaks.txt'),levels,fmt='%d')
+            freq=np.argmax(abs(np.fft.rfft(pcm,1600,axis=1)),axis=1)*10
+            np.savetxt(out/(title+'-tone.txt'),freq,fmt='%d')
+            print('OUTPUT',title,'ms near each tone',[int(20*sum(abs(freq-hz)<30)) for hz in (440,660,880)])
         snap(title)
-    play('original',14 if not long else 11)
+    if mode in ('perfShort','perfLong'):
+        play('original',14 if not long else 11)
     tap('Jump to start')
     tap('Audio')
     clear()
@@ -112,13 +124,30 @@ def run_profile(env):
     snap('extraction')
     data=log('extract')
     print('EXTRACT TRACE',[s for s in data.splitlines() if 'extract' in s])
+    if mode=='perfEdit':
+        tap('Move')
+        tap('+0.1s')
+        tap('Trim')
+        snap('trim')
+        slider=d(description='Source in').info['bounds']
+        d.click(int(slider['left']+.25*(slider['right']-slider['left'])),int((slider['top']+slider['bottom'])/2))
+        time.sleep(.8)
+        snap('edited')
     back()
     reopen()
     state=saved()[2]
     assert len(state['audioTracks'])==1 and state['clips'][0]['audioDetached']
     print('RESTORED',state['audioTracks'][0])
     assert d(descriptionStartsWith='Move A1').exists(timeout=10)
-    play('detached',14 if not long else 11)
+    track=state['audioTracks'][0]
+    if mode=='perfEdit':
+        assert track['start']==100 and 500<track['from']<1500, track
+    if mode=='perfRender':
+        assert track['uri']!=uris[0] and abs(track['until']-8000)<150, track
+        durations[0]=8
+    elif 'profile' not in adb('shell','dumpsys package '+package+' | grep versionName'):
+        assert track['uri']==uris[0], track
+    play('detached',18 if mode=='perfRender' else 14 if not long else 11)
     clear()
     l,t,r,b=find('Project overview').get().bounds
     y=(t+b)//2
@@ -146,4 +175,18 @@ def run_profile(env):
         level=abs(np.fft.rfft(samples[start:start+16000]))[440+i%3*220]/16000
         print('TONE',i,level)
         assert (1050 if i==0 else 1400)<level<2400
+    # Locate each AAC transition from the actual decoded PCM with a sliding 20 ms DFT.
+    offsets=[]
+    for i in range(1,count):
+        cut=sum(durations[:i])*16000
+        before=440+(i-1)%3*220
+        after=440+i%3*220
+        basis=np.exp(-2j*np.pi*np.array([before,after])[:,None]*np.arange(320)/16000)
+        changes=[ms for ms in range(-180,181,2)
+                 if (abs(basis @ samples[cut+ms*16-160:cut+ms*16+160])[1]>320*800)]
+        offsets.append(changes[0] if changes else None)
+    print('EXPORT audio onset offsets ms',offsets)
+    if mode=='perfEdit':
+        assert np.max(abs(samples[300:1000]))<150
+        assert np.max(abs(samples[55500:59000]))<150
     print('PASS single audio, draft and export')
