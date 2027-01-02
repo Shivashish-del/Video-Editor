@@ -150,7 +150,7 @@ def exports(count):
         tap('Watch Ad and Export')
         started = time.monotonic()
         ready = False
-        while time.monotonic()-started < (750 if mode.startswith('nav') else 100):
+        while time.monotonic()-started < (750 if mode.startswith(('nav','perf')) else 100):
             if find('Video ready').exists:
                 ready = True
                 break
@@ -1164,9 +1164,10 @@ def reorder_checks(count):
     print('PASS playback after reopen E-D-B-C-A')
 
 
-if mode.startswith('nav') or mode.endswith('9'):
+if mode.startswith('nav') or mode.endswith('9') or mode.startswith('perf'):
     print(adb('root'))
     adb('wait-for-device')
+if mode.startswith('perf'): adb('shell','setprop','log.tag.PulsePerf','DEBUG')
 install('previous.apk' if mode=='upgrade' else 'PulseSplice.apk')
 d = ui.connect()
 d.set_orientation('natural')
@@ -1205,7 +1206,10 @@ try:
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')
-    if mode.endswith('9'): reorder_checks(5 if mode=='move9' else 12)
+    if mode.startswith('perf'):
+        from playback_profile import run_profile
+        run_profile(globals())
+    elif mode.endswith('9'): reorder_checks(5 if mode=='move9' else 12)
     elif mode.startswith('nav'): long_navigation(int(mode[3:]))
     else: exercise()
     memory('end')
