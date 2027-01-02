@@ -938,7 +938,7 @@ def long_navigation(count):
             return list(subprocess.check_output([ff,'-v','error','-ss',str(seconds),'-i','check.mp4',
                 '-frames:v','1','-vf','crop=16:16:40:40,scale=1:1,format=rgb24','-f','rawvideo','-']))
         tail=subprocess.check_output([ff,'-v','error','-sseof','-2','-i','check.mp4',
-            '-vf','crop=16:16:40:40,scale=1:1,format=rgb24','-vsync','0','-f','rawvideo','-'])
+            '-vf','crop=16:16:40:40,scale=1:1,format=rgb24','-fps_mode','passthrough','-f','rawvideo','-'])
         colors=[sample_at(at) for at in (1,length*8+1,total-3)]+[list(tail[-3:])]
         print('METRIC decoded RGB',colors)
         assert colors[0][0]>160 and colors[1][1]>160 and colors[2][2]>160 and min(colors[3][:2])>160
