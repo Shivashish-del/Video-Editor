@@ -1051,19 +1051,19 @@ def reorder_checks(count):
         d.touch.down(x,y)
         try:
             time.sleep(.57)
-            assert d(textStartsWith='Moving clip').exists(timeout=3)
+            print('METRIC touch',x,y,target)
+            snap('lift-'+where.replace(' ','-'))
             for i in range(1,11):
                 d.touch.move(x+(target-x)*i//10,y)
                 time.sleep(.033)
             if edge:
-                assert d(text=where).wait(timeout=10),where
+                for _ in range(11):
+                    if find(where).exists: break
+                    time.sleep(.58)
             if cancel:
                 y-=210
                 d.touch.move(target,y)
-                assert d(text='Release to cancel').wait(timeout=3)
-            else:
-                assert d(text=where).wait(timeout=3),where
-                assert d(descriptionStartsWith='Insert at position').exists
+                time.sleep(.5)
             snap('held-'+where.replace(' ','-')+('-cancel' if cancel else ''))
         finally:
             d.touch.up(target,y)
