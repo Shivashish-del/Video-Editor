@@ -25,25 +25,39 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+
+private val thumbnailLock = kotlinx.coroutines.sync.Mutex()
+private val thumbnails = object : android.util.LruCache<Pair<Uri,Long>,ImageBitmap>(6*1024*1024) {
+    override fun sizeOf(key: Pair<Uri,Long>, value: ImageBitmap) = value.width*value.height*4
+}
 
 @Composable
 internal fun rememberClipFrame(uri: Uri?, timeMs: Long): ImageBitmap? {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     return key(uri, timeMs) {
         val image by produceState<ImageBitmap?>(null) {
             if (uri == null) return@produceState
             value = withContext(Dispatchers.IO) {
+                thumbnailLock.withLock {
+                val key = uri to timeMs
+                thumbnails.get(key)?.let { return@withLock it }
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, uri)
                     val timeUs = timeMs * 1_000
                     val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                     if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(timeUs, option, 256, 256)?.asImageBitmap()
-                    else retriever.getFrameAtTime(timeUs, option)?.asImageBitmap()
+                    else retriever.getFrameAtTime(timeUs, option)?.let { frame ->
+                        val small = android.graphics.Bitmap.createScaledBitmap(frame,256,256,true)
+                        if (frame !== small) frame.recycle()
+                        small.asImageBitmap()
+                    }
                 } catch (_: Exception) {
                     null
                 } finally {
                     runCatching { retriever.release() }
+                }?.also { thumbnails.put(key,it) }
                 }
             }
         }

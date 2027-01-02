@@ -67,6 +67,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 
 internal data class StickerTransform(val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
@@ -215,8 +216,8 @@ internal fun TimelineClipCard(
             else Box(Modifier.fillMaxSize().background(Color(0xFF252832)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Videocam, null, tint = Color(0xFF777B88), modifier = Modifier.size(24.dp)) }
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xCC08090D)).padding(horizontal = 6.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Clip ${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                    Text(formatTime(clip.timeMap().durationUs / 1000), maxLines = 1, color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
+                    Text("Clip ${index + 1}", maxLines = 1, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                    Text(remember(clip) { formatTime(clip.timeMap().durationUs / 1000) }, maxLines = 1, color = Color(0xFFE4E6EB), style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (selected && trimHandles == null) Icon(Icons.Default.CheckCircle, "Selected clip", tint = Color(0xFF42E5CF), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
@@ -284,6 +285,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var startMs by remember { mutableLongStateOf(0L) }
     var endMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
+    var scopeSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
+    val previewHold = remember { PreviewHold() }
+    var previewScrubbing by remember { mutableStateOf(false) }
+    val motion = remember(project.id) { TimelineMotion() }
     var previewError by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableStateOf<Float?>(null) }
@@ -360,6 +365,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         redoHistory.clear()
     }
     val activeClip = clips.getOrNull(selected)
+    val projectClock = remember(clips) { ProjectClock(clips.map { it.timeMap() }) }
     val firstClipUri = clips.firstOrNull()?.uri
     val firstClipAspect by produceState<Float?>(null, firstClipUri) {
         value = null
@@ -439,9 +445,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewTransitions = remember { TransitionRenderer() }
     val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
             setVideoEffects(listOf(previewTransform, previewCamera, standardFinish) + previewTransitions.effects)
             addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() { previewHold.rendered() }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     previewError = "Preview couldn’t play this clip (${error.errorCodeName})."
                 }
@@ -452,7 +459,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     }
                 }
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) {
+                    if (state == Player.STATE_READY && currentMediaItem?.localConfiguration?.uri == clips.getOrNull(selected)?.uri) {
                         durationMs = duration.coerceAtLeast(0L)
                         if (endMs == 0L && durationMs > 0) {
                             endMs = durationMs
@@ -467,13 +474,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     val previewPlayer = player
-    val previewClock = remember(activeClip?.startMs, activeClip?.endMs, activeClip?.speed, activeClip?.speedPoints) {
-        activeClip?.timeMap()
-    }
-    val audioTotal = remember(clips) { clips.sumOf { it.playbackOffsetUs(it.length()) } / 1000 }
-    val clipStartInProjectUs = remember(clips, selected) { clips.take(selected).sumOf { it.playbackOffsetUs(it.length()) } }
-    val audioNow = (clipStartInProjectUs + (previewClock?.outputAt(
-        (positionMs - (activeClip?.startMs ?: 0L)).coerceAtLeast(0L) * 1000L) ?: 0L)) / 1000
+    val previewClock = projectClock.maps.getOrNull(selected)
+    val audioTotal = projectClock.total / 1000
+    val clipStartInProjectUs = projectClock.cuts.getOrElse(selected) { 0L }
+    val projectUs = projectClock.position(selected,(positionMs - startMs).coerceAtLeast(0))
+    val audioNow = projectUs / 1000
     SideEffect {
         player.volume = if (removeOriginalAudio || activeClip?.audioDetached == true) 0f else activeClip?.curves.orEmpty()
             .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
@@ -489,7 +494,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
     }
-    if (!previewSuspended) AudioTrackPreview(tracks, audioNow, audioTotal, playing,
+    if (!previewSuspended && !previewScrubbing) AudioTrackPreview(tracks, audioNow, audioTotal, playing,
         activeClip?.curves.orEmpty().value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume))
     val legacy = tracks.firstOrNull { it.duration == 0L && it.loop }
     LaunchedEffect(legacy?.uri) {
@@ -611,10 +616,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null, blendedLayers))
-    LaunchedEffect(player) {
-        snapshotFlow { previewEdit.value }.conflate().collect {
+    LaunchedEffect(player,selected) {
+        snapshotFlow { previewEdit.value }.drop(1).conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
-            if (!player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) && player.duration > 1L) {
+            if (!previewScrubbing && !player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) && player.duration > 1L) {
                 val limit = player.duration - 1L
                 val current = player.currentPosition.coerceIn(0L, limit)
                 val target = if (current == limit && current % 2 == 0L) current - 1L else current xor 1L
@@ -624,7 +629,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
     LaunchedEffect(player, playing, activeClip, durationMs) {
-        while (playing && activeClip != null) {
+        while (playing && player.playWhenReady && !previewScrubbing && activeClip != null) {
             val offsetUs = (player.currentPosition - activeClip.startMs).coerceAtLeast(0L) * 1_000L
             player.setPlaybackSpeed(previewClock?.speedAt(offsetUs) ?: activeClip.speed)
             positionMs = player.currentPosition
@@ -720,7 +725,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         }
     }
 
-    fun loadClip(index: Int, fromMs: Long? = null, autoplay: Boolean = false, continueJoinPreview: Boolean = false) {
+    fun loadClip(index: Int, fromMs: Long? = null, autoplay: Boolean = false, continueJoinPreview: Boolean = false, scrubbing: Boolean = false) {
         val clip = clips.getOrNull(index) ?: return
         if (!continueJoinPreview) joinPreviewEnd = null
         previewError = null
@@ -728,21 +733,36 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         startMs = clip.startMs
         endMs = clip.endMs
         positionMs = fromMs ?: startMs
-        // Split segments share a decoder and source time base. Replacing the item
-        // here would clear the paused frame and reset the duration until STATE_READY.
-        val reuseSource = player.currentMediaItem?.localConfiguration?.uri == clip.uri &&
-            player.playbackState != Player.STATE_IDLE && player.duration > 0
-        if (reuseSource) {
-            durationMs = player.duration
-            if (endMs == 0L) endMs = durationMs
-            player.seekTo(positionMs)
-        } else {
-            durationMs = 0L
-            player.setMediaItem(MediaItem.fromUri(clip.uri), positionMs)
-            player.prepare()
+        previewHold.pending?.cancel()
+        if (!autoplay) player.pause()
+        if (scrubbing != previewScrubbing) {
+            previewScrubbing = scrubbing
+            player.setScrubbingModeEnabled(scrubbing)
+            player.setSeekParameters(if (scrubbing) androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+                else androidx.media3.exoplayer.SeekParameters.EXACT)
         }
-        player.setPlaybackSpeed(clip.speed)
-        player.playWhenReady = autoplay
+        val at = positionMs.coerceAtMost((endMs-1).takeIf { it >= startMs } ?: Long.MAX_VALUE)
+        val reuse = player.currentMediaItem?.localConfiguration?.uri == clip.uri &&
+            player.playbackState != Player.STATE_IDLE
+        if (!reuse) durationMs = 0L
+        fun show() {
+            if (reuse) {
+                durationMs = player.duration.coerceAtLeast(0L)
+                if (endMs == 0L) endMs = durationMs
+                player.seekTo(at)
+            } else {
+                previewHold.capture(scopeSurface)
+                player.setMediaItem(MediaItem.fromUri(clip.uri), at)
+                player.prepare()
+            }
+            player.setPlaybackSpeed(clip.speedAt(((at-clip.startMs).toFloat() / clip.length().coerceAtLeast(1L)).coerceIn(0f,1f)))
+            player.playWhenReady = autoplay
+        }
+        // Don't prepare every intermediate URI during a flick across multiple cuts.
+        if (scrubbing && !reuse) previewHold.pending = exportScope.launch {
+            delay(110)
+            if (previewScrubbing && selected == index && clips.getOrNull(index)?.uri == clip.uri) show()
+        } else show()
     }
 
     LaunchedEffect(player, selected, activeClip) {
@@ -768,7 +788,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             delay(20)
         }
     }
-    val unknownLengths = clips.filter { it.endMs == 0L }.map { it.uri }.distinct()
+    val unknownLengths = remember(clips) { clips.filter { it.endMs == 0L }.map { it.uri }.distinct() }
     LaunchedEffect(unknownLengths) {
         if (unknownLengths.isEmpty()) return@LaunchedEffect
         val lengths = withContext(Dispatchers.IO) {
@@ -1783,10 +1803,12 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     var fullScreenPreview by remember { mutableStateOf(false) }
     var scopesEnabled by remember { mutableStateOf(false) }
-    var scopeSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
+
     val showScopes = activeTool == "Adjust" && scopesEnabled && !fullScreenPreview && activeClip != null
     var showResolution by remember { mutableStateOf(false) }
+    var navigator by remember { mutableIntStateOf(0) }
     var timelineZoom by rememberSaveable(project.id) { mutableFloatStateOf(1f) }
+    fun zoomBy(factor: Float) { timelineZoom = projectClock.zoomBy(timelineZoom,factor) }
     val toolGroup = when (activeTool) {
         "Trim" -> "Edit"
         "Speed", "Rotation" -> "Adjust"
@@ -2192,7 +2214,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
 
     Scaffold(
-        modifier = Modifier.imePadding(),
+        modifier = Modifier.imePadding().pointerInput(motion) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (event.changes.any { it.pressed && !it.previousPressed }) motion.stop()
+                }
+            }
+        },
         containerColor = Color(0xFF08090D),
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
@@ -2258,6 +2287,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             AndroidView(
                                 factory = {
                                     PlayerView(it).apply {
+                                        setKeepContentOnPlayerReset(true)
+                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                         setPlayer(previewPlayer)
                                         useController = false
                                         scopeSurface = videoSurfaceView as? android.view.SurfaceView
@@ -2269,6 +2300,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     it.player = null
                                 }
                             )
+                            previewHold.image?.let { Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
                             if (!fullScreenPreview && (activeTool == "Transform" || activeTool == "Advanced transform")) {
                                 val transform = clipTransform.at(clipCurves, positionMs)
                                 val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = .65f)
@@ -2569,17 +2601,25 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val timeline: @Composable () -> Unit = {
             // Multi-clip timeline.
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 14.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+                Modifier.fillMaxWidth().background(Color(0xFF101116)).padding(top = 2.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Timeline", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    val ready = clips.isNotEmpty() && unknownLengths.isEmpty()
+                    TextButton(onClick = { player.pause(); navigator = 1 }, enabled = ready,
+                        contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text("${clips.size} clips",maxLines = 1)
+                        Icon(Icons.Default.ExpandMore,null,Modifier.size(18.dp))
+                    }
                     Spacer(Modifier.weight(1f))
-                    Text("${clips.size} clips", color = Color(0xFF9295A1), style = MaterialTheme.typography.labelSmall)
-                    IconButton(onClick = { timelineZoom = (timelineZoom / 2).coerceAtLeast(.5f) }, enabled = clips.isNotEmpty() && timelineZoom > .5f) {
+                    IconButton(onClick = { timelineZoom = 0f }, enabled = ready) {
+                        Icon(Icons.Default.FitScreen, "Fit entire project",
+                            tint = if (timelineZoom == 0f) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    }
+                    IconButton(onClick = { zoomBy(.5f) }, enabled = ready && timelineZoom > 0f) {
                         Icon(Icons.Default.ZoomOut, "Zoom timeline out")
                     }
-                    IconButton(onClick = { timelineZoom = (timelineZoom * 2).coerceAtMost(8f) }, enabled = clips.isNotEmpty() && timelineZoom < 8f) {
+                    IconButton(onClick = { zoomBy(2f) }, enabled = ready && projectClock.window(timelineZoom)>projectClock.minimum) {
                         Icon(Icons.Default.ZoomIn, "Zoom timeline in")
                     }
                     Box {
@@ -2644,7 +2684,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     selectAudio = { audioId = it; activeTool = "Audio" },
                     startAudioEdit = { player.pause(); rememberEdit() },
                     updateAudio = ::updateAudio,
-                    sourceOffsetMs = (positionMs - startMs).coerceIn(0L, activeClip?.length() ?: 0L),
+                    clock = projectClock, motion = motion, playhead = projectUs, onZoom = ::zoomBy,
+                    navigator = navigator, closeNavigator = { navigator = 0 }, exact = { player.pause(); navigator = 2 },
                     playing = playing, pause = { player.pause() },
                     onSelect = { index ->
                         if (index != selected) loadClip(index)
@@ -2653,20 +2694,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     move = ::moveClip,
                     join = { joinIndex = it; activeTool = "Transitions" },
                     handles = { showStart, showEnd ->
-                        if (activeClip != null && activeTool in setOf("Edit","Trim") && durationMs >= activeClip.endMs) {
+                        if (activeClip != null && activeTool == "Trim" && durationMs >= activeClip.endMs) {
                             ClipTrimHandles(activeClip,durationMs,showStart,showEnd,{ player.pause() }) { from,to,isStart ->
                                 saveClipRange(from,to,seekToEnd = !isStart)
                             }
                         }
                     },
-                    onSeek = { index, offset ->
-                        player.pause()
-                        val at = clips[index].startMs + offset
-                        if (index != selected) loadClip(index, at)
-                        else {
-                            positionMs = at
-                            player.seekTo(at)
-                        }
+                    onSeek = { index, offset, final, atEnd ->
+                        val clip = clips[index]
+                        val at = if (atEnd) clip.endMs else minOf(clip.startMs + offset,clip.endMs-1)
+                        loadClip(index,at,scrubbing = !final)
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
                 )

@@ -67,9 +67,10 @@ private val waveformLock = Mutex()
 private val waveformCache = LinkedHashMap<Uri, AudioWaveform>(16, .75f, true)
 
 @Composable
-internal fun rememberAudioWaveforms(uris: Set<Uri>): Map<Uri, AudioWaveform> {
+internal fun rememberAudioWaveforms(uris: Set<Uri>, paused: Boolean = false): Map<Uri, AudioWaveform> {
     val context = LocalContext.current.applicationContext
-    return produceState(emptyMap<Uri, AudioWaveform>(), uris) {
+    return produceState(emptyMap<Uri, AudioWaveform>(), uris, paused) {
+        if (paused) return@produceState
         value = value.filterKeys { it in uris }
         uris.forEach { uri ->
             val waveform = withContext(Dispatchers.IO) {

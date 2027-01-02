@@ -2,7 +2,14 @@ package com.framevideoeditor
 
 import android.net.Uri
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlin.math.abs
+import kotlin.math.exp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +32,11 @@ import kotlin.math.roundToLong
 internal fun ProjectTimeline(
     clips: List<Clip>,
     selected: Int,
-    sourceOffsetMs: Long,
+    clock: ProjectClock,
+    motion: TimelineMotion,
+    playhead: Long,
+    onZoom: (Float) -> Unit,
+    navigator: Int, closeNavigator: () -> Unit, exact: () -> Unit,
     zoom: Float,
     clipAudioMuted: Boolean,
     tracks: List<AudioTrackItem>,
@@ -33,25 +44,25 @@ internal fun ProjectTimeline(
     selectAudio: (String) -> Unit,
     startAudioEdit: () -> Unit,
     updateAudio: (AudioTrackItem) -> Unit,
-    onSeek: (Int, Long) -> Unit,
+    onSeek: (Int, Long, Boolean, Boolean) -> Unit,
     playing: Boolean, pause: () -> Unit, onSelect: (Int) -> Unit,
     move: (Int, Int) -> Unit, join: (Int) -> Unit,
     handles: @Composable (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (clips.isEmpty() || clips.any { it.length() <= 0L }) return
-    val timing = clips.map { listOf(it.startMs, it.endMs, it.speed, it.speedPoints) }
-    val clocks = remember(timing) { clips.map { it.timeMap() } }
-    val boundaries = remember(clocks) { clocks.runningFold(0L) { time, clock -> time + clock.durationUs } }
-    val total = boundaries.last()
-    val playhead = boundaries.getOrElse(selected) { 0 } + (clocks.getOrNull(selected)?.outputAt(sourceOffsetMs * 1_000L) ?: 0L)
+    val clocks = clock.maps
+    val boundaries = clock.cuts
+    val total = clock.total
+    val scope = rememberCoroutineScope()
+    val zoomBy by rememberUpdatedState(onZoom)
     var scrub by remember(boundaries) { mutableStateOf<Double?>(null) }
     val current = scrub ?: playhead.toDouble()
     val latestPlayhead by rememberUpdatedState(playhead)
     val seek by rememberUpdatedState(onSeek)
-    val windowUs = (maxOf(12_000_000L, total / 18) / zoom.toDouble()).roundToLong().coerceAtLeast(1_000_000L)
+    val windowUs = clock.window(zoom)
     var pinned by remember(boundaries,windowUs) { mutableStateOf<Double?>(null) }
-    val position = pinned?.takeIf { !playing && kotlin.math.abs(it-current) <= windowUs/2 } ?: current
+    val position = if (zoom == 0f) total/2.0 else pinned?.takeIf { !playing && kotlin.math.abs(it-current) <= windowUs/2 } ?: current
     val cursor = (.5 + (current-position)/windowUs).toFloat()
     LaunchedEffect(playing) { if (playing) pinned = null }
     val latestCenter by rememberUpdatedState(position)
@@ -59,31 +70,50 @@ internal fun ProjectTimeline(
     var dragStart by remember { mutableDoubleStateOf(0.0) }
     var dragCenter by remember { mutableDoubleStateOf(0.0) }
     var lastSeek by remember { mutableLongStateOf(0L) }
-    val ticks = listOf(1L, 2L, 5L, 10L, 15L, 30L, 60L, 120L, 300L)
-    val tickUs = (ticks.firstOrNull { it * 6_000_000L >= windowUs } ?: 600L) * 1_000_000L
+    val tickUs = listOf(100L,200L,500L,1000L,2000L,5000L,10000L,15000L,30000L,60000L,120000L,300000L,600000L,900000L,1800000L)
+        .firstOrNull { it*5000 >= windowUs }?.times(1000) ?: maxOf(3600000000L,windowUs/4)
     val viewportStart = (position - windowUs / 2).toLong().coerceAtLeast(0)
     val viewportEnd = (position + windowUs / 2).toLong().coerceAtMost(total)
-    val visible = clips.indices.filter { boundaries[it] < viewportEnd && boundaries[it + 1] > viewportStart }
+    val visible = clipAtTime(boundaries,viewportStart)..clipAtTime(boundaries,viewportEnd-1)
+    val detailed = visible.count() <= 24
     val uris = buildSet {
-        if (!clipAudioMuted) visible.forEach { add(clips[it].uri) }
+        if (!clipAudioMuted && detailed) visible.forEach { add(clips[it].uri) }
         tracks.forEach { add(it.uri) }
     }
-    val waveforms = rememberAudioWaveforms(uris)
+    val waveforms = rememberAudioWaveforms(uris, scrub != null)
     val colors = MaterialTheme.colorScheme
     val label = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val textMeasurer = rememberTextMeasurer()
-    fun commit(time: Double) {
+    fun commit(time: Double, final: Boolean = true) {
         val target = time.roundToLong().coerceIn(0L, total)
-        val index = clipAtTime(boundaries,target)
-        seek(index, clocks[index].sourceAt(target - boundaries[index]) / 1_000L)
+        val (index,offset) = clock.locate(target)
+        seek(index, offset, final, target == total)
     }
 
-    fun pan(fraction: Float?) {
-        if (fraction == null) {
-            scrub?.let(::commit)
-            scrub = null
-            return
+    fun update(next: Double) {
+        scrub = next
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastSeek >= 85L) {
+            commit(next,false)
+            lastSeek = now
         }
+    }
+    fun finish() {
+        scrub?.let { commit(it) }
+        scrub = null
+        lastSeek = 0L
+    }
+    fun jump(at:Long, final:Boolean) {
+        stop()
+        pinned = null
+        if (final) {
+            scrub = null
+            lastSeek = 0L
+            commit(at.toDouble())
+        } else update(at.toDouble())
+    }
+    fun pan(fraction: Float?) {
+        if (fraction == null) { finish(); return }
         if (scrub == null) {
             stop()
             dragStart = latestPlayhead.toDouble()
@@ -91,40 +121,80 @@ internal fun ProjectTimeline(
             lastSeek = 0L
         }
         val next = (dragStart - fraction.toDouble()*windowUs).coerceIn(0.0,total.toDouble())
-        scrub = next
         pinned = dragCenter + next - dragStart
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastSeek >= 55L) {
-            commit(next)
-            lastSeek = now
+        update(next)
+    }
+    fun release(velocity:Float) {
+        val from = scrub
+        if (from == null || !velocity.isFinite() || abs(velocity)<.65f) { finish(); return }
+        val speed = -velocity.coerceIn(-10f,10f) * windowUs.toDouble()
+        motion.fling = scope.launch {
+            val t0 = withFrameNanos { it }
+            while (true) {
+                val t = (withFrameNanos { it } - t0)/1e9
+                val decay = exp(-5.5*t)
+                val next = (from + speed*(1-decay)/5.5).coerceIn(0.0,total.toDouble())
+                pinned = dragCenter + next - dragStart
+                update(next)
+                if (next <= 0 || next >= total || decay < .012) break
+            }
+            motion.fling = null
+            finish()
         }
     }
-
+    DisposableEffect(motion,clock) {
+        motion.settle = ::finish
+        onDispose {
+            motion.fling?.cancel()
+            motion.fling = null
+            motion.settle = null
+        }
+    }
+    if (navigator != 0) Navigator(clips,clock,selected,current.toLong(),navigator == 2,closeNavigator) {
+        closeNavigator()
+        jump(it,true)
+    }
+    OverviewBar(clock,selected,current.toLong(),position,windowUs,::jump,exact)
+    Column(Modifier.fillMaxWidth().pointerInput(clock) {
+        awaitEachGesture {
+            awaitFirstDown(false,PointerEventPass.Initial)
+            var pinching=false
+            do {
+                val event=awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    pinching=true
+                    val factor=event.calculateZoom()
+                    if (factor != 1f) zoomBy(factor)
+                }
+                if (pinching) event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    }) {
     Canvas(
         modifier.fillMaxWidth().height(65.dp)
             .pointerInput(boundaries, windowUs) {
                 detectTapGestures { tap ->
-                    stop()
                     val at = latestCenter + (tap.x / size.width - 0.5) * windowUs
-                    pinned = null
-                    commit(at)
+                    jump(at.toLong(),true)
                 }
             }
             .pointerInput(boundaries, windowUs) {
                 var dx = 0f
+                val velocity = VelocityTracker()
                 detectHorizontalDragGestures(
-                    onDragStart = { dx = 0f },
+                    onDragStart = { dx = 0f; velocity.resetTracking() },
                     onDragCancel = { pan(null) },
-                    onDragEnd = { pan(null) }
+                    onDragEnd = { release(velocity.calculateVelocity().x / size.width.coerceAtLeast(1)) }
                 ) { change, distance ->
                     change.consume()
+                    velocity.addPosition(change.uptimeMillis,change.position)
                     dx += distance
                     pan(dx / size.width.coerceAtLeast(1))
                 }
             }.semantics {
                 contentDescription = if (tracks.isEmpty()) "Timeline and clip audio waveform" else "Timeline, clip audio and music waveforms"
-                progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..total.toFloat())
-                setProgress { commit(it.toDouble()); true }
+                progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..total.toFloat())
+                setProgress { jump(it.toLong(),true); true }
             }
     ) {
         fun x(time: Long) = (size.width / 2 + (time - position) * size.width / windowUs).toFloat()
@@ -132,7 +202,7 @@ internal fun ProjectTimeline(
         val firstTick = (viewportStart / tickUs + if (viewportStart % tickUs == 0L) 0 else 1) * tickUs
         for (tick in firstTick..viewportEnd step tickUs) {
             val offset = x(tick)
-            val text = textMeasurer.measure(formatTime(tick / 1_000L), label)
+            val text = textMeasurer.measure(if (tickUs < 1000000) projectStamp(tick).dropLast(2) else projectStamp(tick,false), label)
             val labelStart = (offset - text.size.width / 2f).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
             drawText(text, topLeft = Offset(labelStart, 4.dp.toPx()))
             drawLine(colors.outline, Offset(offset, 22.dp.toPx()), Offset(offset, 27.dp.toPx()))
@@ -150,7 +220,7 @@ internal fun ProjectTimeline(
             }
         }
         val clipY = 49.dp.toPx()
-        if (!clipAudioMuted) visible.forEach { index ->
+        if (!clipAudioMuted && detailed) visible.forEach { index ->
             val clip = clips[index]
             if (clip.audioDetached) return@forEach
             val waveform = waveforms[clip.uri] ?: return@forEach
@@ -164,19 +234,31 @@ internal fun ProjectTimeline(
         }
         drawLine(colors.primary, Offset(size.width * cursor, 21.dp.toPx()), Offset(size.width * cursor, size.height), 2.dp.toPx())
     }
-    VideoStrip(clips, boundaries, position, windowUs, cursor, selected, modifier, ::pan, pause,
+    VideoStrip(clips, boundaries, position, windowUs, cursor, selected, modifier, ::pan, ::release, pause,
         select = { index ->
             pause()
             pinned = position
             onSelect(index)
         }, move = move, join = join, handles = handles)
+    }
     tracks.forEachIndexed { index, item ->
         key(item.id) {
             AudioLane(item, index+1, item.id == chosenId, waveforms[item.uri], position, windowUs, total,
-                cursor = cursor, select = { selectAudio(item.id) }, jump = { pinned = null; commit(item.start*1000.0) },
+                cursor = cursor, select = { selectAudio(item.id) }, jump = { jump(item.start*1000,true) },
                 begin = startAudioEdit, move = { start ->
                     if (item.duration > 0) updateAudio(item.copy(start=start,loop=false))
                 })
         }
+    }
+}
+
+internal class TimelineMotion {
+    var fling: Job? = null
+    var settle: (() -> Unit)? = null
+    fun stop() {
+        if (fling == null) return
+        fling?.cancel()
+        fling = null
+        settle?.invoke()
     }
 }
