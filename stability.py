@@ -929,6 +929,10 @@ def long_navigation(count):
         expect('red')
         snap('saturation-one')
         measured(find('Next clip').get(),228,'red')
+        for iteration in range(3):
+            measured(find('Previous clip').get(),171,'gray')
+            measured(find('Next clip').get(),228,'red')
+        print('PASS repeated effect boundaries')
     print('PASS navigation',mode)
     if count>=12:
         exports(1)
