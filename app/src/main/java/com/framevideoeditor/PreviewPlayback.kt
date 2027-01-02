@@ -37,8 +37,8 @@ internal class DriftGuard {
     }
 }
 
-internal fun Clip.plainCut(): Boolean =
-    startMs == 0L && endMs > 0 && join.type == ClipTransition.Cut &&
+internal fun Clip.canQueuePreview(): Boolean =
+    startMs == 0L && endMs > 0 &&
         speed == 1f && speedPoints.isEmpty() && transform == VideoTransform() &&
         !followsNull && camera == null && (look == null || look == VideoLook()) && curves.isEmpty() &&
         !chroma.enabled && !backgroundRemoval.enabled && !mask.enabled && shapes.none { it.blend != LayerBlend.Normal }

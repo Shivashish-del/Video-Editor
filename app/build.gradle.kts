@@ -19,7 +19,7 @@ android {
         applicationId = "com.framevideoeditor"
         minSdk = 23
         targetSdk = 36
-        versionCode = 11
+        versionCode = 12
         versionName = "0.8.2"
         testInstrumentationRunner = "com.framevideoeditor.ReleaseSmokeRunner"
     }

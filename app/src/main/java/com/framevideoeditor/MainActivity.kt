@@ -35,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.Modifier
@@ -675,8 +676,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val needsPipeline = activeClip != null && (rotationDegrees != 0 || clipTransform != VideoTransform() ||
         clipFollowsNull || activeClip.camera != null || clipLook != VideoLook() || clipCurves.keys.any { it != EditChannel.ClipVolume && it != EditChannel.MusicVolume && it != EditChannel.Speed } ||
         clipChroma.enabled || clipRemoval.enabled || clipMask.enabled || useBlendPreview ||
-        activeClip.join.type != ClipTransition.Cut ||
-        clips.getOrNull(selected - 1)?.join?.type?.let { it != ClipTransition.Cut } == true)
+        (android.os.Build.VERSION.SDK_INT < 24 && (activeClip.join.type != ClipTransition.Cut ||
+            clips.getOrNull(selected - 1)?.join?.type?.let { it != ClipTransition.Cut } == true)))
     // Recover once from transient decoder / GL startup errors. Leave permanent
     // failures visible and retain the manual Retry control.
     var retried by remember(selected,activeClip?.uri) { mutableStateOf(false) }
@@ -694,10 +695,16 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             preparePreview()
         }
     }
-    SideEffect {
-        previewTransitions.windows = if (activeClip == null) ClipTransitionWindows(null, null)
+    val transitionWindows = remember(clips,selected) {
+        if (activeClip == null) ClipTransitionWindows(null, null)
         else clips.transitionWindows(selected) { (activeClip.startMs + it) * 1_000 }
     }
+    SideEffect { previewTransitions.windows = transitionWindows }
+    // A plain join only needs translation, scale and a black/white veil. Keep it
+    // below all other layers. A running GL pipeline already applies these values.
+    val surfaceJoin = if (!needsPipeline && !previewHold.effectsEnabled &&
+        (transitionWindows.incoming != null || transitionWindows.outgoing != null))
+        transitionWindows.visualAt(positionMs * 1000) else null
     SideEffect {
         val bypassColor = compareColor
         val bypassEffects = compareEffects
@@ -768,10 +775,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     // timestamps. Trimmed ends, joins and GL changes keep their explicit handoff.
     LaunchedEffect(player,playing,selected,clips,durationMs,needsPipeline,previewScrubbing,previewSuspended,joinPreviewEnd) {
         val next = clips.getOrNull(selected+1)
-        val queue = player.playWhenReady && !previewScrubbing && !previewSuspended && joinPreviewEnd == null &&
+        val queue = player.playWhenReady && !previewScrubbing && !previewSuspended &&
+            (joinPreviewEnd == null || joinPreviewEnd?.first == selected + 1) && android.os.Build.VERSION.SDK_INT >= 24 &&
             !needsPipeline && !previewHold.effectsEnabled && activeClip != null &&
             player.currentMediaItem?.localConfiguration?.uri == activeClip.uri &&
-            activeClip.plainCut() && durationMs == activeClip.endMs && next?.plainCut() == true && !next.audioDetached
+            activeClip.canQueuePreview() && durationMs == activeClip.endMs && next?.canQueuePreview() == true && !next.audioDetached
         val index = player.currentMediaItemIndex
         val ahead = index+1
         if (player.mediaItemCount > ahead && (!queue || player.getMediaItemAt(ahead).mediaId != next?.id ||
@@ -2516,7 +2524,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     contentAlignment = Alignment.Center
                 ) {
                     if (!previewSuspended && activeClip != null) {
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                        BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
                             AndroidView(
                                 factory = {
                                     PlayerView(it).apply {
@@ -2527,13 +2535,23 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                         scopeSurface = videoSurfaceView as? android.view.SurfaceView
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    val frame = surfaceJoin
+                                    scaleX = frame?.scale ?: 1f
+                                    scaleY = scaleX
+                                    translationX = (frame?.x ?: 0f) * size.width / 2f
+                                    translationY = -(frame?.y ?: 0f) * size.height / 2f
+                                },
                                 onRelease = {
                                     if (scopeSurface === it.videoSurfaceView) scopeSurface = null
                                     it.player = null
                                 }
                             )
                             previewHold.image?.let { Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
+                            if (surfaceJoin != null && surfaceJoin.brightness < 1f) {
+                                val tint = if (surfaceJoin.white > 0f) Color.White else Color.Black
+                                Box(Modifier.fillMaxSize().background(tint.copy(alpha = 1f - surfaceJoin.brightness)))
+                            }
                             if (!fullScreenPreview && (activeTool == "Transform" || activeTool == "Advanced transform")) {
                                 val transform = clipTransform.at(clipCurves, positionMs)
                                 val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = .65f)
