@@ -89,8 +89,8 @@ def run_profile(env):
         clear()
         assert adb('shell','getprop','ro.kernel.qemu')=='1'
         # Internal audio of our disposable synthetic test only. No microphone, screen or control.
-        rec=subprocess.Popen(['scrcpy','--audio-source=output','--no-video','--no-control','--no-playback',
-            '--audio-codec=flac','--record='+title+'.flac'])
+        rec=subprocess.Popen(['env','SDL_VIDEODRIVER=dummy','scrcpy','--no-window','--audio-source=output','--no-video','--no-control','--no-playback',
+            '--audio-codec=flac','--record='+title+'.flac']) if mode in ('perfCapture','perfBefore') else None
         time.sleep(2)
         button.click()
         start=time.monotonic()
@@ -98,14 +98,18 @@ def run_profile(env):
         memory(title)
         (out/(title+'-audio.txt')).write_text(adb('shell','dumpsys','media.audio_flinger'))
         time.sleep(max(0,seconds-(time.monotonic()-start)))
-        rec.send_signal(2)
-        rec.wait(timeout=8)
+        if rec is not None:
+            rec.send_signal(2)
+            rec.wait(timeout=8)
         if long:
             if find('Pause').exists: tap('Pause')
         else:
             assert find('Play').wait(timeout=18)
         time.sleep(.6)
         stats(title)
+        if rec is None:
+            snap(title)
+            return
         pcm=np.frombuffer(subprocess.check_output([ff,'-v','error','-i',title+'.flac','-ac','1','-ar','16000','-f','s16le','-']),dtype='<i2')
         pcm=pcm[:len(pcm)//320*320].reshape(-1,320)
         if len(pcm):
