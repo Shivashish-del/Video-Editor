@@ -947,10 +947,18 @@ def long_navigation(count):
         print('METRIC decoded RGB',colors)
         assert colors[0][0]>160 and colors[1][1]>160 and colors[2][2]>160 and min(colors[3][:2])>160
         if count==12:
+            def white_count(seconds):
+                pixels=subprocess.check_output([ff,'-v','error','-ss',str(seconds),'-i','check.mp4',
+                    '-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'])
+                return sum(min(rgb)>180 for rgb in zip(pixels[::3],pixels[1::3],pixels[2::3]))
+            visible=white_count(length*8+1)
+            after=white_count(length*8+5)
+            print('METRIC text layer white pixels at +1s, +5s',visible,after)
             gray=sample_at(length*3+1)
             assert gray[0]>24 and max(gray)-min(gray)<10,gray
             assert sample_at(length*3+5)[0]>160
             print('METRIC animated saturation',gray,sample_at(length*3+5))
+            assert visible>10 and after==0
         import array,cmath
         samples=array.array('h',subprocess.check_output([ff,'-v','error','-ss',str(length*8+2),'-i','check.mp4',
             '-t','1','-ac','1','-ar','16000','-f','s16le','-']))
