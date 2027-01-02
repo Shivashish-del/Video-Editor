@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 internal class PreviewHold {
     var image by mutableStateOf<ImageBitmap?>(null)
         private set
+    var effectsEnabled = false
     var pending: Job? = null
     private var serial = 0
     private var copying = false

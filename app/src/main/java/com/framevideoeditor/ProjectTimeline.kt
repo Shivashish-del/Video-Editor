@@ -50,7 +50,7 @@ internal fun ProjectTimeline(
     handles: @Composable (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (clips.isEmpty() || clips.any { it.length() <= 0L }) return
+    if (remember(clips) { clips.isEmpty() || clips.any { it.length() <= 0L } }) return
     val clocks = clock.maps
     val boundaries = clock.cuts
     val total = clock.total
@@ -75,10 +75,17 @@ internal fun ProjectTimeline(
     val viewportStart = (position - windowUs / 2).toLong().coerceAtLeast(0)
     val viewportEnd = (position + windowUs / 2).toLong().coerceAtMost(total)
     val visible = clipAtTime(boundaries,viewportStart)..clipAtTime(boundaries,viewportEnd-1)
-    val detailed = visible.count() <= 24
-    val uris = buildSet {
-        if (!clipAudioMuted && detailed) visible.forEach { add(clips[it].uri) }
-        tracks.forEach { add(it.uri) }
+    val uris = remember(clips,visible,tracks,clipAudioMuted) {
+        buildSet {
+            if (!clipAudioMuted) {
+                // Bound distinct decoders even with the entire project visible.
+                for (i in visible) {
+                    if (size >= 16) break
+                    if (!clips[i].audioDetached) add(clips[i].uri)
+                }
+            }
+            tracks.forEach { add(it.uri) }
+        }
     }
     val waveforms = rememberAudioWaveforms(uris, scrub != null)
     val colors = MaterialTheme.colorScheme
@@ -220,7 +227,7 @@ internal fun ProjectTimeline(
             }
         }
         val clipY = 49.dp.toPx()
-        if (!clipAudioMuted && detailed) visible.forEach { index ->
+        if (!clipAudioMuted) visible.forEach { index ->
             val clip = clips[index]
             if (clip.audioDetached) return@forEach
             val waveform = waveforms[clip.uri] ?: return@forEach

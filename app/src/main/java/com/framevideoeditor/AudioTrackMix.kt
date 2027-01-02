@@ -21,6 +21,8 @@ internal fun AudioTrackPreview(tracks: List<AudioTrackItem>, time: Long, total: 
         if (item.muted || time < item.start - 400 || time >= item.end(total)) continue
         key(item.id, item.uri) {
             val audio = remember { ExoPlayer.Builder(context).build().apply {
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,true).build()
                 setMediaItem(MediaItem.fromUri(item.uri))
                 prepare()
             } }

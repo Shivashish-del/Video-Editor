@@ -287,6 +287,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var playing by remember { mutableStateOf(false) }
     var scopeSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
     val previewHold = remember { PreviewHold() }
+    var showLastFrame by remember { mutableStateOf(false) }
     var previewScrubbing by remember { mutableStateOf(false) }
     val motion = remember(project.id) { TimelineMotion() }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -446,7 +447,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewBlend = remember { BlendLayerEffect() }
     val player = remember {
         ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
-            setVideoEffects(listOf(previewTransform, previewCamera, standardFinish) + previewTransitions.effects)
+            // Playback is paused throughout a scrub. Don't tear down/recreate AAC on every tap.
+            setScrubbingModeParameters(androidx.media3.exoplayer.ScrubbingModeParameters.Builder()
+                .setDisabledTrackTypes(setOf(C.TRACK_TYPE_METADATA)).build())
             addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() { previewHold.rendered() }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -477,7 +480,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewClock = projectClock.maps.getOrNull(selected)
     val audioTotal = projectClock.total / 1000
     val clipStartInProjectUs = projectClock.cuts.getOrElse(selected) { 0L }
-    val projectUs = projectClock.position(selected,(positionMs - startMs).coerceAtLeast(0))
+    val atProjectEnd = showLastFrame && selected == clips.lastIndex && positionMs == endMs-1 && !playing
+    val projectUs = if (atProjectEnd) projectClock.total else projectClock.position(selected,(positionMs - startMs).coerceAtLeast(0))
     val audioNow = projectUs / 1000
     SideEffect {
         player.volume = if (removeOriginalAudio || activeClip?.audioDetached == true) 0f else activeClip?.curves.orEmpty()
@@ -580,7 +584,47 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
     }
-    LaunchedEffect(previewEffects) { player.setVideoEffects(previewEffects) }
+    // A plain clip needs no GL pipeline. Initializing one for every raw preview can
+    // time out on slow GPUs. Media3 requires the first effect list before prepare.
+    val needsPipeline = activeClip != null && (rotationDegrees != 0 || clipTransform != VideoTransform() ||
+        clipFollowsNull || activeClip.camera != null || clipLook != VideoLook() || clipCurves.isNotEmpty() ||
+        clipChroma.enabled || clipRemoval.enabled || clipMask.enabled || useBlendPreview ||
+        activeClip.join.type != ClipTransition.Cut ||
+        clips.getOrNull(selected - 1)?.join?.type?.let { it != ClipTransition.Cut } == true)
+    LaunchedEffect(previewEffects, needsPipeline) {
+        if (needsPipeline && !previewHold.effectsEnabled) {
+            val prepared = player.playbackState != Player.STATE_IDLE
+            if (prepared) {
+                previewHold.capture(scopeSurface)
+                player.stop()
+            }
+            player.setVideoEffects(previewEffects)
+            previewHold.effectsEnabled = true
+            if (prepared && !previewSuspended) {
+                player.seekTo(positionMs)
+                player.prepare()
+            }
+        } else if (previewHold.effectsEnabled) {
+            player.setVideoEffects(if (needsPipeline) previewEffects else emptyList())
+        }
+    }
+    // Recover once from transient decoder / GL startup errors. Leave permanent
+    // failures visible and retain the manual Retry control.
+    var retried by remember(selected,activeClip?.uri) { mutableStateOf(false) }
+    LaunchedEffect(previewError,previewSuspended,previewScrubbing,selected) {
+        val error = player.playerError ?: return@LaunchedEffect
+        if (retried || previewSuspended || previewScrubbing || previewError == null ||
+            error.errorCode !in setOf(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
+                androidx.media3.common.PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
+                androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)) return@LaunchedEffect
+        delay(300)
+        if (player.playerError === error && player.currentMediaItem?.localConfiguration?.uri == activeClip?.uri) {
+            retried = true
+            previewError = null
+            player.seekTo(positionMs)
+            player.prepare()
+        }
+    }
     SideEffect {
         previewTransitions.windows = if (activeClip == null) ClipTransitionWindows(null, null)
         else clips.transitionWindows(selected) { (activeClip.startMs + it) * 1_000 }
@@ -732,7 +776,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         selected = index
         startMs = clip.startMs
         endMs = clip.endMs
-        positionMs = fromMs ?: startMs
+        showLastFrame = index == clips.lastIndex && fromMs == endMs && endMs > startMs
+        // Overlay intervals are half-open. Keep the final frame inside them at the end marker.
+        positionMs = if (showLastFrame) endMs - 1 else fromMs ?: startMs
         previewHold.pending?.cancel()
         if (!autoplay) player.pause()
         if (scrubbing != previewScrubbing) {
@@ -2500,7 +2546,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         player.play()
                     } else if (playing) player.pause()
                     else {
-                        if (positionMs >= endMs && endMs > startMs) player.seekTo(startMs)
+                        if ((atProjectEnd || positionMs >= endMs) && endMs > startMs) {
+                            showLastFrame = false
+                            player.seekTo(startMs)
+                        }
                         player.play()
                     }
                 }, enabled = activeClip != null && textDraft == null) {

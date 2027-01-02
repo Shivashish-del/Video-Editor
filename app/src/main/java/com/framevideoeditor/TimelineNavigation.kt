@@ -1,5 +1,6 @@
 package com.framevideoeditor
 
+import kotlin.math.roundToLong
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -91,7 +92,7 @@ internal fun OverviewBar(clock: ProjectClock, selected: Int, current: Long, cent
             awaitEachGesture {
                 val down=awaitFirstDown()
                 down.consume()
-                fun at(x:Float) = ((x/size.width).coerceIn(0f,1f).toDouble()*clock.total).toLong()
+                fun at(x:Float) = (x.toDouble().coerceIn(0.0,size.width.toDouble())*clock.total/size.width).roundToLong()
                 var target=at(down.position.x)
                 go(target,false)
                 try {

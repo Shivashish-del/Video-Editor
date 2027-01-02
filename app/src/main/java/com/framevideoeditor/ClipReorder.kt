@@ -134,6 +134,30 @@ internal fun VideoStrip(
         val first = clipAtTime(boundaries,origin.toLong())
         val last = clipAtTime(boundaries,(origin+windowUs).toLong())
         val visible = first..last
+        // A fitted hour can contain a hundred slivers. Draw them in a single node
+        // and resolve taps using the same boundaries as the scrubber.
+        if (moving < 0 && visible.count() > 20 &&
+            visible.all { w*(fraction(it+1)-fraction(it)) < 44.dp }) {
+            val latestOrigin by rememberUpdatedState(origin)
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().pointerInput(boundaries,windowUs) {
+                detectTapGestures { tap ->
+                    val at = (latestOrigin + tap.x.toDouble()/size.width*windowUs).toLong()
+                    if (at in 0 until boundaries.last()) choose(clipAtTime(boundaries,at))
+                }
+            }) {
+                for (i in visible) {
+                    val left = size.width*fraction(i)
+                    val right = size.width*fraction(i+1)
+                    drawRect(if (i == selected) Color(0xFF31C9C1) else if (i%2 == 0)
+                        Color(0xFF455569) else Color(0xFF293546),
+                        androidx.compose.ui.geometry.Offset(left,0f),
+                        androidx.compose.ui.geometry.Size(right-left,size.height))
+                }
+                drawLine(Color(0xFF42E5CF),androidx.compose.ui.geometry.Offset(size.width*cursor,0f),
+                    androidx.compose.ui.geometry.Offset(size.width*cursor,size.height),2.dp.toPx())
+            }
+            return@BoxWithConstraints
+        }
         val indices: Iterable<Int> = if (moving >= 0 && moving !in visible) visible.toList()+moving else visible
         for (i in indices) {
             val left = fraction(i)

@@ -40,24 +40,24 @@ internal fun rememberClipFrame(uri: Uri?, timeMs: Long): ImageBitmap? {
             if (uri == null) return@produceState
             value = withContext(Dispatchers.IO) {
                 thumbnailLock.withLock {
-                val key = uri to timeMs
-                thumbnails.get(key)?.let { return@withLock it }
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    val timeUs = timeMs * 1_000
-                    val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                    if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(timeUs, option, 256, 256)?.asImageBitmap()
-                    else retriever.getFrameAtTime(timeUs, option)?.let { frame ->
-                        val small = android.graphics.Bitmap.createScaledBitmap(frame,256,256,true)
-                        if (frame !== small) frame.recycle()
-                        small.asImageBitmap()
-                    }
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
-                }?.also { thumbnails.put(key,it) }
+                    val key = uri to timeMs
+                    thumbnails.get(key)?.let { return@withLock it }
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        val timeUs = timeMs * 1_000
+                        val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                        if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(timeUs, option, 256, 256)?.asImageBitmap()
+                        else retriever.getFrameAtTime(timeUs, option)?.let { frame ->
+                            val small = android.graphics.Bitmap.createScaledBitmap(frame,256,256,true)
+                            if (frame !== small) frame.recycle()
+                            small.asImageBitmap()
+                        }
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }?.also { thumbnails.put(key,it) }
                 }
             }
         }
