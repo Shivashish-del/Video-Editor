@@ -8,6 +8,7 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("clips", JSONArray().apply {
         clips.forEach { clip ->
             put(JSONObject().apply {
+                put("clipId", clip.id)
                 put("uri", clip.uri.toString())
                 put("startMs", clip.startMs)
                 put("endMs", clip.endMs)
@@ -173,9 +174,14 @@ internal fun EditorSnapshot.toJson() = JSONObject().apply {
     put("stickerRotation", stickerRotation.toDouble())
 }
 
-internal fun JSONObject.editorSnapshot() = EditorSnapshot(
-    clips = objects("clips") {
+private fun JSONObject.readClips(): List<Clip> {
+    val seen = HashSet<String>()
+    return objects("clips") {
+        val savedId = optString("clipId")
+        val stableId = savedId.takeIf { it.isNotBlank() && seen.add(it) }
+            ?: java.util.UUID.randomUUID().toString().also { seen.add(it) }
         Clip(
+            id = stableId,
             uri = Uri.parse(getString("uri")),
             startMs = optLong("startMs"),
             endMs = optLong("endMs"),
@@ -277,7 +283,11 @@ internal fun JSONObject.editorSnapshot() = EditorSnapshot(
                 optLong("transitionMs", 600).coerceIn(200, 2_000)
             )
         )
-    },
+    }
+}
+
+internal fun JSONObject.editorSnapshot() = EditorSnapshot(
+    clips = readClips(),
     stickerUris = optJSONArray("stickerUris")?.let { array -> List(array.length()) { Uri.parse(array.getString(it)) } }.orEmpty(),
     stickerTransforms = objects("stickerTransforms") {
         StickerTransform(getDouble("x").toFloat(), getDouble("y").toFloat(), getDouble("scale").toFloat(),

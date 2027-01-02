@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import kotlin.math.roundToInt
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -101,7 +103,8 @@ internal data class Clip(
     val drawings: List<DrawPath> = emptyList(),
     val shapes: List<ShapeLayer> = emptyList(),
     val otherOverlays: List<OverlaySegment> = emptyList(),
-    val audioDetached: Boolean = false
+    val audioDetached: Boolean = false,
+    val id: String = java.util.UUID.randomUUID().toString()
 ) {
     fun length() = (endMs - startMs).coerceAtLeast(0L)
     private val orderedSpeeds by lazy { speedPoints.sortedBy { it.progress } }
@@ -198,7 +201,8 @@ internal data class EditorSnapshot(
     val finishStrengths: Map<FinishEffect, Float> = emptyMap(),
     val textFollowsNull: Boolean = false,
     val audioTracks: List<AudioTrackItem> = emptyList(),
-    val selectedAudio: String? = null
+    val selectedAudio: String? = null,
+    val historyPositionMs: Long? = null
 )
 
 @Composable
@@ -207,7 +211,9 @@ internal fun TimelineClipCard(
     trimHandles: (@Composable () -> Unit)? = null, onClick: () -> Unit
 ) {
     val thumbnail = rememberClipFrame(clip.uri, clip.startMs)
-    Surface(onClick = onClick, modifier = modifier.height(66.dp),
+    Surface(modifier = modifier.height(66.dp).semantics {
+        this.onClick { onClick(); true }
+    },
         color = if (selected) Color(0xFF245B54) else Color(0xFF30333D),
         shape = RoundedCornerShape(6.dp),
         border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF42E5CF) else Color(0xFF454955))) {
@@ -361,7 +367,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
 
     fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull, tracks, audioId)
     fun rememberEdit() {
-        undoHistory.add(currentSnapshot())
+        undoHistory.add(currentSnapshot().copy(historyPositionMs = positionMs))
         if (undoHistory.size > 50) undoHistory.removeAt(0)
         redoHistory.clear()
     }
@@ -696,7 +702,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     val previewEdit = rememberUpdatedState(listOf(compareColor, compareEffects, clipLook, rotationDegrees, clipTransform, activeClip?.camera, clipCurves, clipChroma, clipRemoval, clipMask,
         if (clipFollowsNull) baseRig else null, blendedLayers))
-    LaunchedEffect(player,selected) {
+    LaunchedEffect(player,activeClip?.id) {
         snapshotFlow { previewEdit.value }.drop(1).conflate().collect {
             // Request fresh frames while adjusting a paused video without flooding the decoder.
             if (!previewScrubbing && !player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) && player.duration > 1L) {
@@ -710,9 +716,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     }
     LaunchedEffect(player, playing, activeClip, durationMs) {
         while (playing && player.playWhenReady && !previewScrubbing && activeClip != null) {
+            if (clips.getOrNull(selected)?.id != activeClip.id) break
             val offsetUs = (player.currentPosition - activeClip.startMs).coerceAtLeast(0L) * 1_000L
             player.setPlaybackSpeed(previewClock?.speedAt(offsetUs) ?: activeClip.speed)
-            positionMs = player.currentPosition
+            positionMs = player.currentPosition.coerceIn(activeClip.startMs,
+                activeClip.endMs.takeIf { it > activeClip.startMs } ?: Long.MAX_VALUE)
             delay(35)
         }
     }
@@ -726,7 +734,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         startMs = snapshot.startMs
         endMs = snapshot.endMs
         durationMs = 0L
-        positionMs = startMs
+        positionMs = (snapshot.historyPositionMs ?: startMs).coerceIn(startMs,maxOf(startMs,endMs-1))
+        showLastFrame = false
+        joinPreviewEnd = null
         overlayText = snapshot.overlayText
         stickerUris = snapshot.stickerUris
         stickerTransforms = snapshot.stickerTransforms
@@ -766,7 +776,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             waitForSurface = false
             player.clearMediaItems()
         } else {
-            player.setMediaItem(MediaItem.fromUri(clip.uri),startMs)
+            player.setMediaItem(MediaItem.fromUri(clip.uri),positionMs)
             preparePreview()
             player.pause()
         }
@@ -852,7 +862,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     delay(1250)
                     while (player.playbackState == Player.STATE_BUFFERING) delay(100)
                     val frame = previewHold.frameUs
-                    if (selected == index && positionMs == at && !player.playWhenReady &&
+                    if (clips.getOrNull(selected)?.id == clip.id && positionMs == at && !player.playWhenReady &&
                         player.playbackState == Player.STATE_READY && !previewScrubbing &&
                         player.currentMediaItem?.localConfiguration?.uri == clip.uri &&
                         (frame == C.TIME_UNSET || kotlin.math.abs(frame - at * 1000L) > 500000L)) {
@@ -867,10 +877,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         // Don't prepare every intermediate URI during a flick across multiple cuts.
         if (scrubbing && !reuse) previewHold.pending = exportScope.launch {
             delay(110)
-            if (previewScrubbing && selected == index && clips.getOrNull(index)?.uri == clip.uri) show()
+            if (previewScrubbing && clips.getOrNull(selected)?.id == clip.id) show()
         } else if (changing || !reuse) {
             previewHold.request = {
-                if (selected == index && clips.getOrNull(index)?.uri == clip.uri) show()
+                if (clips.getOrNull(selected)?.id == clip.id) show()
             }
         } else show()
     }
@@ -879,6 +889,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         val clip = activeClip ?: return@LaunchedEffect
         // Follow the project sequence during playback, including an explicitly trimmed clip end.
         while (true) {
+            if (clips.getOrNull(selected)?.id != clip.id) break
             val previewEnd = joinPreviewEnd
             if (previewEnd != null && selected == previewEnd.first && player.playWhenReady &&
                 (player.currentPosition >= previewEnd.second || player.playbackState == Player.STATE_ENDED)) {
@@ -1065,7 +1076,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             clip.withTrim(clip.startMs, positionMs).copy(join = TransitionJoin(),
                 textLayers = clip.textLayers.mapNotNull { it.within(clip.startMs, positionMs) },
                 shapes = clip.shapes.mapNotNull { it.within(clip.startMs, positionMs) }).withSegmentsWithin(clip),
-            clip.withTrim(positionMs, end).copy(
+            clip.withTrim(positionMs, end).copy(id = java.util.UUID.randomUUID().toString(),
                 textLayers = clip.textLayers.mapNotNull { it.within(positionMs, end) },
                 shapes = clip.shapes.mapNotNull { it.within(positionMs, end) }).withSegmentsWithin(clip)
         )
@@ -1075,11 +1086,22 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    fun moveClip(from: Int, to: Int) {
-        if (from !in clips.indices || to !in clips.indices || from == to) return
+    fun moveClip(move: ClipMove) {
+        val anchor = clips.getOrNull(selected)?.id ?: return
+        val ordered = move.applyTo(clips) { it.id } ?: return
+        val next = ordered.indexOfFirst { it.id == anchor }
+        val audio = tracks.followClips(clips,ordered)
+        player.pause()
         rememberEdit()
-        clips = clips.toMutableList().also { val item = it.removeAt(from); it.add(to, item) }
-        loadClip(to)
+        joinPreviewEnd = null
+        previewHold.pending?.cancel()
+        previewHold.request = null
+        clips = ordered
+        tracks = audio
+        selected = next
+        // The new project time follows from the reordered speed maps.
+        if (player.currentMediaItem?.localConfiguration?.uri != ordered[next].uri || previewScrubbing)
+            loadClip(next, positionMs)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
@@ -2075,11 +2097,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             EditorTool("Speed", Icons.Default.Speed) { activeTool = "Speed" },
             EditorTool("Transform", Icons.Default.RotateRight) { activeTool = "Transform" },
             EditorTool("Duplicate", Icons.Default.ContentCopy) {
-                activeClip?.let { clip -> rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, clip.copy()) } }
+                activeClip?.let { clip -> rememberEdit(); clips = clips.toMutableList().also { it.add(selected + 1, clip.copy(id = java.util.UUID.randomUUID().toString())) } }
             }
         ) + buildList {
-            if (selected > 0) add(EditorTool("Move earlier", Icons.Default.ChevronLeft) { moveClip(selected, selected - 1) })
-            if (selected < clips.lastIndex) add(EditorTool("Move later", Icons.Default.ChevronRight) { moveClip(selected, selected + 1) })
+            if (selected > 0) add(EditorTool("Move earlier", Icons.Default.ChevronLeft) { moveClip(ClipMove(clips.map { it.id }, clips[selected].id, selected - 1)) })
+            if (selected < clips.lastIndex) add(EditorTool("Move later", Icons.Default.ChevronRight) { moveClip(ClipMove(clips.map { it.id }, clips[selected].id, selected + 2)) })
         }
         "Audio" -> buildList {
             add(EditorTool("Add audio", Icons.Default.LibraryMusic) { pickMusic() })
@@ -2330,7 +2352,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    if (event.changes.any { it.pressed && !it.previousPressed }) motion.stop()
+                    event.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { motion.stop(it.uptimeMillis) }
                 }
             }
         },
@@ -2663,10 +2685,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     KeyframeRhombus(color, keyed, if (activeTool != "Keyframes") "Keyframes"
                         else if (keyed) "Remove current keyframe" else "Add current keyframe")
                 }
-                IconButton(onClick = { redoHistory.add(currentSnapshot()); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty() && textDraft == null) {
+                IconButton(onClick = { redoHistory.add(currentSnapshot().copy(historyPositionMs = positionMs)); restoreSnapshot(undoHistory.removeAt(undoHistory.lastIndex)) }, enabled = undoHistory.isNotEmpty() && textDraft == null) {
                     Icon(Icons.Default.Undo, "Undo")
                 }
-                IconButton(onClick = { undoHistory.add(currentSnapshot()); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) }, enabled = redoHistory.isNotEmpty() && textDraft == null) {
+                IconButton(onClick = { undoHistory.add(currentSnapshot().copy(historyPositionMs = positionMs)); restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex)) }, enabled = redoHistory.isNotEmpty() && textDraft == null) {
                     Icon(Icons.Default.Redo, "Redo")
                 }
             }
@@ -2802,8 +2824,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     clock = projectClock, motion = motion, playhead = projectUs, onZoom = ::zoomBy,
                     navigator = navigator, closeNavigator = { navigator = 0 }, exact = { player.pause(); navigator = 2 },
                     playing = playing, pause = { player.pause() },
-                    onSelect = { index ->
-                        if (index != selected) loadClip(index)
+                    onSelect = { index, offset ->
+                        if (index != selected) loadClip(index, clips[index].startMs + offset)
                         activeTool = "Edit"
                     },
                     move = ::moveClip,

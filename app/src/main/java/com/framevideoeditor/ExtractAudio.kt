@@ -45,7 +45,7 @@ internal suspend fun extractClipAudio(context: Context, clip: Clip, index: Int, 
         transformer.start(item, output.absolutePath)
         done.await()
         val track = withContext(Dispatchers.IO) { context.readAudioTrack(Uri.fromFile(output)) }
-        return track.copy(name="Clip ${index+1} · ${source.name}", start=at, until=minOf(track.duration, (clock.durationUs/1000).coerceAtLeast(1)))
+        return track.copy(sourceClipId=clip.id, name="Clip ${index+1} · ${source.name}", start=at, until=minOf(track.duration, (clock.durationUs/1000).coerceAtLeast(1)))
     } catch (failure: Throwable) {
         runCatching { transformer.cancel() }
         output.delete()

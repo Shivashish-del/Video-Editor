@@ -45,8 +45,8 @@ internal fun ProjectTimeline(
     startAudioEdit: () -> Unit,
     updateAudio: (AudioTrackItem) -> Unit,
     onSeek: (Int, Long, Boolean, Boolean) -> Unit,
-    playing: Boolean, pause: () -> Unit, onSelect: (Int) -> Unit,
-    move: (Int, Int) -> Unit, join: (Int) -> Unit,
+    playing: Boolean, pause: () -> Unit, onSelect: (Int, Long) -> Unit,
+    move: (ClipMove) -> Unit, join: (Int) -> Unit,
     handles: @Composable (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -62,7 +62,7 @@ internal fun ProjectTimeline(
     val seek by rememberUpdatedState(onSeek)
     val windowUs = clock.window(zoom)
     var pinned by remember(boundaries,windowUs) { mutableStateOf<Double?>(null) }
-    val position = if (zoom == 0f) total/2.0 else pinned?.takeIf { !playing && kotlin.math.abs(it-current) <= windowUs/2 } ?: current
+    val position = motion.browse ?: if (zoom == 0f) total/2.0 else pinned?.takeIf { !playing && kotlin.math.abs(it-current) <= windowUs/2 } ?: current
     val cursor = (.5 + (current-position)/windowUs).toFloat()
     LaunchedEffect(playing) { if (playing) pinned = null }
     val latestCenter by rememberUpdatedState(position)
@@ -133,8 +133,8 @@ internal fun ProjectTimeline(
     }
     fun release(velocity:Float) {
         val from = scrub
-        if (from == null || !velocity.isFinite() || abs(velocity)<.65f) { finish(); return }
-        val speed = -velocity.coerceIn(-10f,10f) * windowUs.toDouble()
+        if (from == null || zoom == 0f || !velocity.isFinite() || abs(velocity)<.65f) { finish(); return }
+        val speed = -velocity.coerceIn(-5f,5f) * minOf(windowUs, 45000000L).toDouble()
         motion.fling = scope.launch {
             val t0 = withFrameNanos { it }
             while (true) {
@@ -155,6 +155,7 @@ internal fun ProjectTimeline(
             motion.fling?.cancel()
             motion.fling = null
             motion.settle = null
+            motion.browse = null
         }
     }
     if (navigator != 0) Navigator(clips,clock,selected,current.toLong(),navigator == 2,closeNavigator) {
@@ -171,7 +172,7 @@ internal fun ProjectTimeline(
                 if (event.changes.count { it.pressed } >= 2) {
                     pinching=true
                     val factor=event.calculateZoom()
-                    if (factor != 1f) zoomBy(factor)
+                    if (factor != 1f && motion.browse == null) zoomBy(factor)
                 }
                 if (pinching) event.changes.forEach { it.consume() }
             } while (event.changes.any { it.pressed })
@@ -181,7 +182,7 @@ internal fun ProjectTimeline(
         modifier.fillMaxWidth().height(65.dp)
             .pointerInput(boundaries, windowUs) {
                 detectTapGestures { tap ->
-                    val at = latestCenter + (tap.x / size.width - 0.5) * windowUs
+                    val at = latestCenter + (tap.x.toDouble() / size.width - 0.5) * windowUs
                     jump(at.toLong(),true)
                 }
             }
@@ -241,11 +242,16 @@ internal fun ProjectTimeline(
         }
         drawLine(colors.primary, Offset(size.width * cursor, 21.dp.toPx()), Offset(size.width * cursor, size.height), 2.dp.toPx())
     }
-    VideoStrip(clips, boundaries, position, windowUs, cursor, selected, modifier, ::pan, ::release, pause,
-        select = { index ->
+    VideoStrip(clips, boundaries, position, windowUs, cursor, selected, modifier, zoom == 0f, motion, ::pan, ::release, pause,
+        select = { index, fraction ->
             pause()
-            pinned = position
-            onSelect(index)
+            pinned = latestCenter
+            // A partly visible clip may start many minutes before the screen.
+            // Select its visible frame instead of jumping back to that hidden cut.
+            val at = latestCenter + (fraction - .5) * windowUs
+            val offset = if (index != selected && boundaries[index] < latestCenter - windowUs/2.0)
+                clocks[index].sourceAt((at.roundToLong()-boundaries[index]).coerceAtLeast(0L))/1000 else 0L
+            onSelect(index,offset)
         }, move = move, join = join, handles = handles)
     }
     tracks.forEachIndexed { index, item ->
@@ -260,10 +266,13 @@ internal fun ProjectTimeline(
 }
 
 internal class TimelineMotion {
+    var browse by mutableStateOf<Double?>(null)
+    var interruptedAt = -1L
     var fling: Job? = null
     var settle: (() -> Unit)? = null
-    fun stop() {
+    fun stop(at: Long) {
         if (fling == null) return
+        interruptedAt = at
         fling?.cancel()
         fling = null
         settle?.invoke()

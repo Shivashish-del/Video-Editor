@@ -20,7 +20,8 @@ internal data class AudioTrackItem(
     val muted: Boolean = false,
     val fadeIn: Long = 0,
     val fadeOut: Long = 0,
-    val loop: Boolean = false
+    val loop: Boolean = false,
+    val sourceClipId: String? = null
 ) {
     val length get() = until - from
     fun end(total: Long) = if (loop) total else minOf(total, start + length)
@@ -41,7 +42,7 @@ internal data class AudioTrackItem(
     fun json() = JSONObject().put("id",id).put("name",name).put("uri",uri.toString())
         .put("duration",duration).put("start",start).put("from",from).put("until",until)
         .put("gain",gain.toDouble()).put("muted",muted).put("fadeIn",fadeIn)
-        .put("fadeOut",fadeOut).put("loop",loop)
+        .put("fadeOut",fadeOut).put("loop",loop).put("sourceClipId",sourceClipId)
 }
 
 internal fun JSONObject.readAudioTracks(): List<AudioTrackItem> {
@@ -51,7 +52,7 @@ internal fun JSONObject.readAudioTracks(): List<AudioTrackItem> {
         val item = AudioTrackItem(Uri.parse(o.getString("uri")), o.getString("name"), o.getLong("duration"),
             o.getString("id"),o.getLong("start"),o.getLong("from"),o.getLong("until"),
             o.optDouble("gain",1.0).toFloat().coerceIn(0f,1f),o.optBoolean("muted"),
-            o.optLong("fadeIn"),o.optLong("fadeOut"),o.optBoolean("loop"))
+            o.optLong("fadeIn"),o.optLong("fadeOut"),o.optBoolean("loop"),o.optString("sourceClipId").takeIf { it.isNotBlank() })
         require(item.start in 0L..(Long.MAX_VALUE/2000) && item.duration in 0L..(Long.MAX_VALUE/2000))
         require(item.from >= 0 && item.until <= item.duration && item.gain.isFinite())
         require(if (item.loop) item.start == 0L && item.from == 0L && item.until == item.duration else item.length > 0)

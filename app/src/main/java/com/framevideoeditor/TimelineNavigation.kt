@@ -42,7 +42,7 @@ internal fun Navigator(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { time?.let(jump) }))
             if (!timeOnly) LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp),state=list) {
-                items(clips.size) { index ->
+                items(clips.size, key = { clips[it].id }) { index ->
                     val clip = clips[index]
                     val image = rememberClipFrame(clip.uri,clip.startMs)
                     val accent = MaterialTheme.colorScheme.primary
@@ -90,22 +90,34 @@ internal fun OverviewBar(clock: ProjectClock, selected: Int, current: Long, cent
             setProgress { go(it.toLong(),true); true }
         }.pointerInput(clock) {
             awaitEachGesture {
-                val down=awaitFirstDown()
-                down.consume()
+                val down = awaitFirstDown()
                 fun at(x:Float) = (x.toDouble().coerceIn(0.0,size.width.toDouble())*clock.total/size.width).roundToLong()
-                var target=at(down.position.x)
-                go(target,false)
+                var target = at(down.position.x)
+                var seeking = false
                 try {
                     while (true) {
-                        val event=awaitPointerEvent()
-                        val p=event.changes.first()
-                        if (p.isConsumed || event.changes.size!=1) break
-                        p.consume()
-                        target=at(p.position.x)
-                        if (!p.pressed) break
-                        go(target,false)
+                        val p = awaitPointerEvent().changes.singleOrNull() ?: break
+                        if (p.isConsumed || p.id != down.id) break
+                        val delta = p.position-down.position
+                        if (!seeking && delta.getDistance() > viewConfiguration.touchSlop) {
+                            if (kotlin.math.abs(delta.y) >= kotlin.math.abs(delta.x)) break
+                            seeking = true
+                        }
+                        if (p.changedToUp()) {
+                            p.consume()
+                            seeking = false
+                            go(at(p.position.x),true)
+                            break
+                        }
+                        if (seeking) {
+                            p.consume()
+                            target = at(p.position.x)
+                            go(target,false)
+                        }
                     }
-                } finally { go(target,true) }
+                } finally {
+                    if (seeking) go(target,true)
+                }
             }
         }) {
             fun x(us:Double) = (size.width * us/clock.total).toFloat().coerceIn(0f,size.width)

@@ -13,9 +13,9 @@ class ClipEditingTest {
         assertEquals(9_000L, draggedTrimTime(false, 2_000, 6_000, 9_000, 2f))
     }
 
-    @Test fun dropUsesPlaybackTimeAndFiveSecondHold() {
+    @Test fun dropUsesPlaybackTimeAndShortHold() {
         val cuts = listOf(0L, 500L, 4500L, 6000L)
-        assertEquals(5000L, MOVE_HOLD_MS)
+        assertEquals(400L, MOVE_HOLD_MS)
         assertEquals(0, clipAtTime(cuts,-1))
         assertEquals(1, clipAtTime(cuts,500))
         assertEquals(1, clipAtTime(cuts,4499))
