@@ -40,9 +40,9 @@ internal fun ProjectTimeline(
     zoom: Float,
     clipAudioMuted: Boolean,
     tracks: List<AudioTrackItem>,
-    chosenId: String?,
+    chosenId: String?, pendingId: String?,
     selectAudio: (String) -> Unit,
-    startAudioEdit: () -> Unit,
+    startAudioEdit: (String) -> Unit,
     updateAudio: (AudioTrackItem) -> Unit,
     onSeek: (Int, Long, Boolean, Boolean) -> Unit,
     playing: Boolean, pause: () -> Unit, onSelect: (Int, Long) -> Unit,
@@ -75,7 +75,7 @@ internal fun ProjectTimeline(
     val viewportStart = (position - windowUs / 2).toLong().coerceAtLeast(0)
     val viewportEnd = (position + windowUs / 2).toLong().coerceAtMost(total)
     val visible = clipAtTime(boundaries,viewportStart)..clipAtTime(boundaries,viewportEnd-1)
-    val uris = remember(clips,visible,tracks,clipAudioMuted) {
+    val uris = remember(clips,visible,tracks,clipAudioMuted,pendingId) {
         buildSet {
             if (!clipAudioMuted) {
                 // Bound distinct decoders even with the entire project visible.
@@ -84,10 +84,11 @@ internal fun ProjectTimeline(
                     if (!clips[i].audioDetached) add(clips[i].uri)
                 }
             }
-            tracks.forEach { add(it.uri) }
+            tracks.forEach { if (it.id != pendingId) add(it.uri) }
         }
     }
-    val waveforms = rememberAudioWaveforms(uris, scrub != null)
+    // Retain decoded peaks while the renderers have priority over background analysis.
+    val waveforms = rememberAudioWaveforms(uris, scrub != null || playing)
     val colors = MaterialTheme.colorScheme
     val label = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val textMeasurer = rememberTextMeasurer()
@@ -256,9 +257,9 @@ internal fun ProjectTimeline(
     }
     tracks.forEachIndexed { index, item ->
         key(item.id) {
-            AudioLane(item, index+1, item.id == chosenId, waveforms[item.uri], position, windowUs, total,
+            AudioLane(item, index+1, item.id == chosenId, if (pendingId == item.id) null else waveforms[item.uri], position, windowUs, total,
                 cursor = cursor, select = { selectAudio(item.id) }, jump = { jump(item.start*1000,true) },
-                begin = startAudioEdit, move = { start ->
+                begin = { startAudioEdit(item.id) }, move = { start ->
                     if (item.duration > 0) updateAudio(item.copy(start=start,loop=false))
                 })
         }

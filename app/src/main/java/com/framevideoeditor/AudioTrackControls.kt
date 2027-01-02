@@ -85,7 +85,7 @@ internal fun AudioLane(item: AudioTrackItem, number: Int, chosen: Boolean, wavef
 }
 
 @Composable
-internal fun AudioControls(items: List<AudioTrackItem>, item: AudioTrackItem, now: Long, total: Long,
+internal fun AudioControls(items: List<AudioTrackItem>, item: AudioTrackItem, now: Long, total: Long, preparing: Boolean,
     select: (String) -> Unit, begin: () -> Unit, update: (AudioTrackItem) -> Unit,
     split: () -> Unit, duplicate: () -> Unit, replace: () -> Unit, remove: () -> Unit) {
     var mode by remember { mutableStateOf("Volume") }
@@ -146,6 +146,7 @@ internal fun AudioControls(items: List<AudioTrackItem>, item: AudioTrackItem, no
                 {update(item.copy(fadeOut=it.roundToLong()))})
         }
     }
+    if (preparing) return
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         TextButton(onClick=split,enabled=!item.loop && now>item.start && now<item.end(total)) { Text("Split") }
         TextButton(onClick={name=item.name;rename=true}) { Text("Rename") }

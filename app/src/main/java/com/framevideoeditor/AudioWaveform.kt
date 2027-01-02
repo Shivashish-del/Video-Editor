@@ -72,7 +72,11 @@ internal fun rememberAudioWaveforms(uris: Set<Uri>, paused: Boolean = false): Ma
     return produceState(emptyMap<Uri, AudioWaveform>(), uris, paused) {
         if (paused) return@produceState
         value = value.filterKeys { it in uris }
-        uris.forEach { uri ->
+        // Do not evict and re-decode previously visible tracks on every lane change.
+        val missing = uris.filterNot(value::containsKey)
+        if (missing.isEmpty()) return@produceState
+        kotlinx.coroutines.delay(120)
+        missing.forEach { uri ->
             val waveform = withContext(Dispatchers.IO) {
                 waveformLock.withLock {
                     waveformCache[uri] ?: decodeWaveform(context, uri)?.also {

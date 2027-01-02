@@ -8,17 +8,33 @@ import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.*
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.*
 
+/** A lane may be edited during validation/rendering, but is never mixed or persisted until committed. */
+internal fun Clip.canReferenceAudio() = speed == 1f && speedPoints.all { it.speed == 1f } &&
+    curves[EditChannel.ClipVolume].isNullOrEmpty()
+
+internal fun Clip.pendingAudio(index: Int, at: Long, sourceDuration: Long): AudioTrackItem {
+    val direct = canReferenceAudio()
+    val length = if (direct) maxOf(endMs,sourceDuration) else (timeMap().durationUs/1000).coerceAtLeast(1)
+    return AudioTrackItem(uri,"Clip ${index+1} · Preparing audio",length,start=at,sourceClipId=id,
+        from=if (direct) startMs else 0, until=if (direct) endMs else length, gain=if (direct) volume else 1f)
+}
+
+internal fun AudioTrackItem.completeWith(source: AudioTrackItem, index: Int): AudioTrackItem {
+    val last = minOf(until,source.duration)
+    check(last > from) { "No audio in this range." }
+    return copy(uri=source.uri, name="Clip ${index+1} · ${source.name}", duration=source.duration,
+        until=last, fadeIn=minOf(fadeIn,last-from), fadeOut=minOf(fadeOut,last-from))
+}
+
+// Only retimed audio or a baked volume curve needs an independent render.
 @UnstableApi
-internal suspend fun extractClipAudio(context: Context, clip: Clip, index: Int, at: Long): AudioTrackItem {
-    val directory = File(context.filesDir,"extracted-audio")
-    val output = File(directory, "${UUID.randomUUID()}.m4a")
-    val source = withContext(Dispatchers.IO) {
+internal suspend fun renderClipAudio(context: Context, clip: Clip, output: File,
+    progress: (Int) -> Unit): AudioTrackItem {
+    withContext(Dispatchers.IO) {
+        val directory = requireNotNull(output.parentFile)
         check(directory.isDirectory || directory.mkdirs()) { "Unable to create audio folder." }
-        runCatching { context.readAudioTrack(clip.uri) }.getOrNull()
-            ?: error("No readable audio track in this clip.")
     }
     val clock = clip.timeMap()
     val media = MediaItem.Builder().setUri(clip.uri).setClippingConfiguration(
@@ -43,12 +59,16 @@ internal suspend fun extractClipAudio(context: Context, clip: Clip, index: Int, 
         }).build()
     try {
         transformer.start(item, output.absolutePath)
+        val status = ProgressHolder()
+        while (!done.isCompleted) {
+            if (transformer.getProgress(status) == Transformer.PROGRESS_STATE_AVAILABLE)
+                progress(status.progress)
+            withTimeoutOrNull(180) { done.await() }
+        }
         done.await()
-        val track = withContext(Dispatchers.IO) { context.readAudioTrack(Uri.fromFile(output)) }
-        return track.copy(sourceClipId=clip.id, name="Clip ${index+1} · ${source.name}", start=at, until=minOf(track.duration, (clock.durationUs/1000).coerceAtLeast(1)))
+        return withContext(Dispatchers.IO) { context.readAudioTrack(Uri.fromFile(output)) }
     } catch (failure: Throwable) {
         runCatching { transformer.cancel() }
-        output.delete()
         throw failure
     }
 }

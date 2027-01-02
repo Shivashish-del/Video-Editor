@@ -110,7 +110,9 @@ internal fun VideoOverlayPreview(
     val context = LocalContext.current
     val error by rememberUpdatedState(onError)
     val player = remember(layer.uri, layer.startMs) {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context).setLoadControl(previewBuffers(overlay=true)).build().apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,true).build()
             volume = 0f
             setMediaItem(MediaItem.fromUri(layer.uri), timeMs)
             addListener(object : Player.Listener {
@@ -120,10 +122,12 @@ internal fun VideoOverlayPreview(
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    val guard = remember(player,playing) { DriftGuard() }
     LaunchedEffect(player, timeMs, playing) {
         val drift = abs(player.currentPosition - timeMs)
-        if ((!playing && drift > 30) || drift > 160 || player.playbackState == Player.STATE_ENDED) player.seekTo(timeMs)
-        player.playWhenReady = playing
+        if ((!playing && drift > 30) || (playing && !player.playWhenReady && drift > 40) ||
+            (player.isPlaying && guard.needsSeek(drift,android.os.SystemClock.elapsedRealtime()))) player.seekTo(timeMs)
+        if (player.playWhenReady != playing) player.playWhenReady = playing
     }
 
     val startDrag by rememberUpdatedState(onDragStart)

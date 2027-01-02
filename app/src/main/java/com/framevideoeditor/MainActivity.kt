@@ -281,10 +281,22 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     var joinPreviewEnd by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var tracks by remember { mutableStateOf<List<AudioTrackItem>>(emptyList()) }
     var audioId by remember { mutableStateOf<String?>(null) }
-    val currentAudio = tracks.firstOrNull { it.id == audioId } ?: tracks.firstOrNull()
+    var pendingAudio by remember { mutableStateOf<AudioTrackItem?>(null) }
+    var extractionJob by remember { mutableStateOf<Job?>(null) }
+    var extractionPercent by remember { mutableIntStateOf(-1) }
+    val extracting = pendingAudio != null
+    val visibleTracks = remember(tracks,pendingAudio) { pendingAudio?.let { tracks + it } ?: tracks }
+    val currentAudio = visibleTracks.firstOrNull { it.id == audioId } ?: visibleTracks.firstOrNull()
+    fun cancelExtraction() {
+        extractionJob?.cancel()
+        if (audioId == pendingAudio?.id) audioId = tracks.firstOrNull()?.id
+        pendingAudio = null
+        extractionJob = null
+    }
     val musicUri = tracks.firstOrNull()?.uri
     fun updateAudio(item: AudioTrackItem) {
-        tracks = tracks.map { if (it.id == item.id) item else it }
+        if (item.id == pendingAudio?.id) pendingAudio = item
+        else tracks = tracks.map { if (it.id == item.id) item else it }
     }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -365,7 +377,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val undoHistory = remember { mutableStateListOf<EditorSnapshot>() }
     val redoHistory = remember { mutableStateListOf<EditorSnapshot>() }
 
-    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull, tracks, audioId)
+    fun currentSnapshot() = EditorSnapshot(clips.toList(), selected, startMs, endMs, overlayText, stickerUris.toList(), stickerTransforms.toList(), selectedStickerIndex, musicUri, musicVolume, exportResolution, rotationDegrees, removeOriginalAudio, filterPreset, overlayX, overlayY, nullCreated, nullX, nullY, nullZ, nullRotationZ, nullRotationX, nullRotationY, stickerX, stickerY, stickerScale, stickerRotation, effectKeyframes.toList(), canvasRatio, blurAmount, vignetteAmount, brightness, contrast, saturation, finishStrengths, textFollowsNull, tracks, audioId?.takeIf { id -> tracks.any { it.id == id } })
     fun rememberEdit() {
         undoHistory.add(currentSnapshot().copy(historyPositionMs = positionMs))
         if (undoHistory.size > 50) undoHistory.removeAt(0)
@@ -451,8 +463,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val previewCamera = remember { CameraObjectEffect() }
     val previewTransitions = remember { TransitionRenderer() }
     val previewBlend = remember { BlendLayerEffect() }
+    var previewState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     val player = remember {
-        ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
+        ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setLoadControl(previewBuffers()).build().apply {
             PlaybackProbe.attach(this, "main")
             setVideoFrameMetadataListener { ptsUs, releaseNs, _, _ ->
                 previewHold.frameUs = ptsUs
@@ -472,7 +486,24 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                         sourceAspect = (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(0.2f, 5f)
                     }
                 }
+                override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || item == null) return
+                    val next = clips.getOrNull(selected+1)
+                    if (next == null || item.mediaId != next.id || next.uri != item.localConfiguration?.uri) {
+                        pause()
+                        return
+                    }
+                    // ExoPlayer has already switched renderers. Do not load or seek this item again.
+                    selected++
+                    startMs = next.startMs
+                    endMs = next.endMs
+                    durationMs = duration.coerceAtLeast(0L)
+                    positionMs = currentPosition.coerceIn(startMs,endMs)
+                    showLastFrame = false
+                    previewHold.rendered()
+                }
                 override fun onPlaybackStateChanged(state: Int) {
+                    previewState = state
                     if (state == Player.STATE_READY && currentMediaItem?.localConfiguration?.uri == clips.getOrNull(selected)?.uri) {
                         durationMs = duration.coerceAtLeast(0L)
                         if (endMs == 0L && durationMs > 0) {
@@ -503,9 +534,22 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val atProjectEnd = showLastFrame && selected == clips.lastIndex && positionMs == endMs-1 && !playing
     val projectUs = if (atProjectEnd) projectClock.total else projectClock.position(selected,(positionMs - startMs).coerceAtLeast(0))
     val audioNow = projectUs / 1000
+    val inlineAudio = remember(tracks,activeClip,clipStartInProjectUs) {
+        activeClip?.let { clip -> tracks.firstOrNull { it.aligned(clip,clipStartInProjectUs/1000) } }
+    }
+    val mixTracks = remember(tracks,inlineAudio) {
+        if (inlineAudio == null) tracks else tracks.filterNot { it.id == inlineAudio.id }
+    }
+    val mixGain = activeClip?.curves.orEmpty().value(EditChannel.MusicVolume,positionMs,activeClip?.musicGain ?: musicVolume)
     SideEffect {
-        player.volume = if (removeOriginalAudio || activeClip?.audioDetached == true) 0f else activeClip?.curves.orEmpty()
-            .value(EditChannel.ClipVolume, positionMs, activeClip?.volume ?: 1f)
+        // The detached lane owns the gain. When source timestamps agree it can use the
+        // same audio sink as video, eliminating the second decoder and a second clock.
+        val volume = when {
+            inlineAudio != null -> mixGain * inlineAudio.level(audioNow - inlineAudio.start,audioTotal)
+            removeOriginalAudio || activeClip?.audioDetached == true -> 0f
+            else -> activeClip?.curves.orEmpty().value(EditChannel.ClipVolume,positionMs,activeClip?.volume ?: 1f)
+        }
+        if (player.volume != volume) player.volume = volume
     }
     val previewSuspended = exporting || savedExport != null
     // A paused decoder may send its only output to a placeholder surface if
@@ -538,8 +582,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
     }
-    if (!previewSuspended && !previewScrubbing) AudioTrackPreview(tracks, audioNow, audioTotal, playing,
-        activeClip?.curves.orEmpty().value(EditChannel.MusicVolume, positionMs, activeClip?.musicGain ?: musicVolume))
+    if (!previewSuspended) AudioTrackPreview(mixTracks,audioNow,audioTotal,playing,mixGain,previewScrubbing) {
+        projectClock.position(selected,(player.currentPosition - startMs).coerceAtLeast(0L)) / 1000
+    }
     val legacy = tracks.firstOrNull { it.duration == 0L && it.loop }
     LaunchedEffect(legacy?.uri) {
         if (legacy != null) {
@@ -550,8 +595,9 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             }
         }
     }
-    val projectLook = VideoLook(finishStrengths, blurAmount, vignetteAmount, brightness, contrast, saturation,
-        VideoFilter.fromLabel(filterPreset))
+    val projectLook = remember(finishStrengths,blurAmount,vignetteAmount,brightness,contrast,saturation,filterPreset) {
+        VideoLook(finishStrengths, blurAmount, vignetteAmount, brightness, contrast, saturation, VideoFilter.fromLabel(filterPreset))
+    }
     var compareColor by remember(selected, activeTool) { mutableStateOf(false) }
     var compareEffects by remember(selected, activeTool) { mutableStateOf(false) }
     val clipLook = activeClip?.look ?: projectLook
@@ -560,11 +606,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     val clipMask = activeClip?.mask ?: ClipMask()
     val clipCurves = activeClip?.curves.orEmpty()
     val videoLook = clipLook.at(clipCurves, positionMs)
-    val catalogEnabled = usesEffectCatalog(clipLook, clipCurves)
-    val motionCatalog = motionCatalogGroups(clipLook, clipCurves)
-    val outputCatalog = outputCatalogGroups(clipLook, clipCurves)
-    val temporalEnabled = usesTemporalEffects(clipLook, clipCurves)
-    val previewTemporal = remember(activeClip?.uri, activeClip?.startMs, activeClip?.endMs) { TemporalCatalogEffect() }
+    val catalogEnabled = remember(clipLook,clipCurves) { usesEffectCatalog(clipLook, clipCurves) }
+    val motionCatalog = remember(clipLook,clipCurves) { motionCatalogGroups(clipLook, clipCurves) }
+    val outputCatalog = remember(clipLook,clipCurves) { outputCatalogGroups(clipLook, clipCurves) }
+    val temporalEnabled = remember(clipLook,clipCurves) { usesTemporalEffects(clipLook, clipCurves) }
+    val previewTemporal = remember(if (temporalEnabled) activeClip?.id else null, activeClip?.startMs.takeIf { temporalEnabled }, activeClip?.endMs.takeIf { temporalEnabled }) { TemporalCatalogEffect() }
     val previewFinish = remember(catalogEnabled, motionCatalog, outputCatalog) {
         if (catalogEnabled || motionCatalog.isNotEmpty() || outputCatalog.isNotEmpty()) FinishEffects(
             previewMaskIntervalUs = 85_000L, catalogEnabled = catalogEnabled, motionCatalog = motionCatalog,
@@ -627,7 +673,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
     // A plain clip needs no GL pipeline. Initializing one for every raw preview can
     // time out on slow GPUs. Media3 requires the first effect list before prepare.
     val needsPipeline = activeClip != null && (rotationDegrees != 0 || clipTransform != VideoTransform() ||
-        clipFollowsNull || activeClip.camera != null || clipLook != VideoLook() || clipCurves.isNotEmpty() ||
+        clipFollowsNull || activeClip.camera != null || clipLook != VideoLook() || clipCurves.keys.any { it != EditChannel.ClipVolume && it != EditChannel.MusicVolume && it != EditChannel.Speed } ||
         clipChroma.enabled || clipRemoval.enabled || clipMask.enabled || useBlendPreview ||
         activeClip.join.type != ClipTransition.Cut ||
         clips.getOrNull(selected - 1)?.join?.type?.let { it != ClipTransition.Cut } == true)
@@ -718,20 +764,29 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             delay(85)
         }
     }
-    LaunchedEffect(player, playing, activeClip, durationMs) {
-        while (playing && player.playWhenReady && !previewScrubbing && activeClip != null) {
-            if (clips.getOrNull(selected)?.id != activeClip.id) break
-            val offsetUs = (player.currentPosition - activeClip.startMs).coerceAtLeast(0L) * 1_000L
-            player.setPlaybackSpeed(previewClock?.speedAt(offsetUs) ?: activeClip.speed)
-            positionMs = player.currentPosition.coerceIn(activeClip.startMs,
-                activeClip.endMs.takeIf { it > activeClip.startMs } ?: Long.MAX_VALUE)
-            if (PlaybackProbe.enabled) PlaybackProbe.mark("clock $positionMs ${previewHold.frameUs}")
-            delay(35)
+    // Queue just one compatible successor. The timeline retains source-relative
+    // timestamps. Trimmed ends, joins and GL changes keep their explicit handoff.
+    LaunchedEffect(player,playing,selected,clips,durationMs,needsPipeline,previewScrubbing,previewSuspended,joinPreviewEnd) {
+        val next = clips.getOrNull(selected+1)
+        val queue = player.playWhenReady && !previewScrubbing && !previewSuspended && joinPreviewEnd == null &&
+            !needsPipeline && !previewHold.effectsEnabled && activeClip != null &&
+            player.currentMediaItem?.localConfiguration?.uri == activeClip.uri &&
+            activeClip.plainCut() && durationMs == activeClip.endMs && next?.plainCut() == true && !next.audioDetached
+        val index = player.currentMediaItemIndex
+        val ahead = index+1
+        if (player.mediaItemCount > ahead && (!queue || player.getMediaItemAt(ahead).mediaId != next?.id ||
+                player.getMediaItemAt(ahead).localConfiguration?.uri != next?.uri)) {
+            player.removeMediaItems(ahead,player.mediaItemCount)
+        }
+        if (index > 0) player.removeMediaItems(0,index)
+        if (queue && next != null && player.mediaItemCount == 1) {
+            player.addMediaItem(MediaItem.Builder().setUri(next.uri).setMediaId(next.id).build())
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
 
     fun restoreSnapshot(snapshot: EditorSnapshot) {
+        cancelExtraction()
         previewHold.pending?.cancel()
         previewHold.request = null
         clips = snapshot.clips
@@ -851,14 +906,15 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                 !(changing && previewHold.effectsEnabled && player.currentPosition == at)) {
                 durationMs = player.duration.coerceAtLeast(0L)
                 if (endMs == 0L) endMs = durationMs
-                player.seekTo(at)
+                if (!scrubbing || player.currentPosition != at) player.seekTo(at)
             } else {
                 previewHold.capture(scopeSurface)
                 player.setMediaItem(MediaItem.fromUri(clip.uri), at)
                 preparePreview()
             }
-            player.setPlaybackSpeed(clip.speedAt(((at-clip.startMs).toFloat() / clip.length().coerceAtLeast(1L)).coerceIn(0f,1f)))
-            player.playWhenReady = autoplay
+            val rate = clip.speedAt(((at-clip.startMs).toFloat() / clip.length().coerceAtLeast(1L)).coerceIn(0f,1f))
+            if (rate != player.playbackParameters.speed) player.setPlaybackSpeed(rate)
+            if (player.playWhenReady != autoplay) player.playWhenReady = autoplay
             if (!scrubbing && !autoplay && previewHold.effectsEnabled) {
                 // READY can precede actual delivery of a paused GL frame. Check the
                 // renderer timestamp, not currentPosition (which advances immediately).
@@ -890,28 +946,36 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         } else show()
     }
 
-    LaunchedEffect(player, selected, activeClip) {
+    // The player is the master clock. No polling when paused, no second cut timer
+    // and no playback-parameter writes unless a ramp actually changes rate.
+    LaunchedEffect(player,selected,activeClip,playing,previewState,previewScrubbing) {
         val clip = activeClip ?: return@LaunchedEffect
-        // Follow the project sequence during playback, including an explicitly trimmed clip end.
-        while (true) {
-            if (clips.getOrNull(selected)?.id != clip.id) break
+        while (player.playWhenReady && !previewScrubbing && clips.getOrNull(selected)?.id == clip.id) {
+            val now = player.currentPosition
+            val ended = player.playbackState == Player.STATE_ENDED
+            if (!player.isPlaying && !ended) break
             val previewEnd = joinPreviewEnd
-            if (previewEnd != null && selected == previewEnd.first && player.playWhenReady &&
-                (player.currentPosition >= previewEnd.second || player.playbackState == Player.STATE_ENDED)) {
+            if (previewEnd != null && selected == previewEnd.first && (now >= previewEnd.second || ended)) {
                 player.pause()
-                positionMs = player.currentPosition.coerceAtMost(clip.endMs)
+                positionMs = now.coerceAtMost(clip.endMs)
                 joinPreviewEnd = null
-            } else if (player.playWhenReady && (player.playbackState == Player.STATE_ENDED ||
-                    (player.isPlaying && clip.endMs > clip.startMs && player.currentPosition >= clip.endMs))) {
+                break
+            }
+            if (ended || (clip.length() > 0 && now >= clip.endMs && !player.hasNextMediaItem())) {
                 if (selected < clips.lastIndex) {
                     loadClip(selected + 1, autoplay = true, continueJoinPreview = true)
-                    break
                 } else {
                     player.pause()
-                    positionMs = player.currentPosition.coerceAtMost(clip.endMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                    positionMs = now.coerceAtMost(clip.endMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
                 }
+                break
             }
-            delay(20)
+            val rate = previewClock?.speedAt((now - clip.startMs).coerceAtLeast(0L)*1000L) ?: clip.speed
+            if (player.playbackParameters.speed != rate) player.setPlaybackSpeed(rate)
+            positionMs = now.coerceIn(clip.startMs,clip.endMs.takeIf { it > clip.startMs } ?: Long.MAX_VALUE)
+            if (PlaybackProbe.enabled) PlaybackProbe.mark("clock $positionMs ${previewHold.frameUs}")
+            val boundary = if (previewEnd?.first == selected) previewEnd.second else clip.endMs
+            delay(((boundary-now)/rate).toLong().coerceIn(6L,40L))
         }
     }
     val unknownLengths = remember(clips) { clips.filter { it.endMs == 0L }.map { it.uri }.distinct() }
@@ -1034,6 +1098,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         musicPicker.launch(arrayOf("audio/*"))
     }
     fun removeTrack(id: String) {
+        if (pendingAudio?.id == id) return cancelExtraction()
         rememberEdit()
         tracks = tracks.filterNot { it.id == id }
         audioId = tracks.firstOrNull()?.id
@@ -2044,42 +2109,69 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         add(EditorTool(if (nullCreated) "Null" else "Add Null", Icons.Default.Layers) { openOrCreateNull() })
         add(EditorTool("Add media", Icons.Default.VideoLibrary) { mediaPicker = "video" })
     }
-    var extracting by remember { mutableStateOf(false) }
     val extractTool = EditorTool(when {
-        extracting -> "Extracting…"
+        extracting -> "Cancel extraction"
         activeClip?.audioDetached == true -> "Restore audio"
         else -> "Extract audio"
     }, Icons.Default.LibraryMusic) {
         val index = selected
         val clip = clips.getOrNull(index)
-        if (!extracting && clip != null && clip.length() > 0) {
-            if (clip.audioDetached) {
-                setLayerClip(clip.copy(audioDetached = false))
+        if (extracting && pendingAudio != null) cancelExtraction()
+        else if (clip != null && pendingAudio == null && clip.length() > 0) {
+            player.pause()
+            val linked = tracks.filter { it.sourceClipId == clip.id }
+            if (clip.audioDetached || linked.isNotEmpty()) {
+                // Restore keeps edited lanes, but never plays the source and its extraction twice.
+                val restore = clip.audioDetached
+                setLayerClip(clip.copy(audioDetached = !restore))
+                tracks = tracks.map { if (it.sourceClipId != clip.id) it else it.copy(muted = restore) }
+                if (!restore) {
+                    audioId = linked.first().id
+                    activeTool = "Audio"
+                }
             } else {
-                player.pause()
-                extracting = true
                 PlaybackProbe.mark("extract start")
                 val at = clipStartInProjectUs / 1000
+                val draft = clip.pendingAudio(index, at, durationMs)
                 val snapshot = clips
-                editorScope.launch {
+                val output = if (clip.canReferenceAudio()) null
+                    else File(context.filesDir, "extracted-audio/${draft.id}.m4a")
+                pendingAudio = draft
+                extractionPercent = -1
+                audioId = draft.id
+                activeTool = "Audio"
+                extractionJob = editorScope.launch {
+                    var committed = false
                     try {
-                        val track = extractClipAudio(context, clip, index, at)
-                        if (clips != snapshot) {
-                            track.uri.path?.let { File(it).delete() }
-                            error("The video changed. Please extract again.")
+                        val source = withContext(Dispatchers.IO) { context.readAudioTrack(clip.uri) }
+                        val ready = if (output == null) source else {
+                            renderClipAudio(context,clip,output) { extractionPercent = it }.copy(name=source.name)
                         }
+                        val current = pendingAudio?.takeIf { it.id == draft.id } ?: return@launch
+                        check(clips == snapshot) { "The video changed. Please extract again." }
+                        val track = current.completeWith(ready,index)
+                        player.pause()
                         rememberEdit()
                         clips = clips.toMutableList().also { it[index] = clip.copy(audioDetached = true) }
                         tracks = tracks + track
+                        committed = true
                         PlaybackProbe.mark("extract committed")
-                        audioId = track.id
-                        activeTool = "Audio"
-                        Toast.makeText(context, "Audio extracted. Original clip muted.", Toast.LENGTH_SHORT).show()
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
-                        Toast.makeText(context, error.message ?: "Audio extraction failed.", Toast.LENGTH_LONG).show()
-                    } finally { extracting = false }
+                        val message = (error as? IllegalStateException)?.message ?: "No readable audio in this clip."
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    } finally {
+                        if (pendingAudio?.id == draft.id) {
+                            pendingAudio = null
+                            extractionJob = null
+                            if (!committed && audioId == draft.id) audioId = tracks.firstOrNull()?.id
+                        }
+                        // Never delete the source URI. Only our private render can be temporary.
+                        if (!committed && output != null) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                            output.delete()
+                        }
+                    }
                 }
             }
         }
@@ -2823,10 +2915,10 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                     selected = selected,
                     zoom = timelineZoom,
                     clipAudioMuted = removeOriginalAudio,
-                    tracks = tracks,
+                    tracks = visibleTracks, pendingId = pendingAudio?.id,
                     chosenId = currentAudio?.id,
                     selectAudio = { audioId = it; activeTool = "Audio" },
-                    startAudioEdit = { player.pause(); rememberEdit() },
+                    startAudioEdit = { id -> player.pause(); if (pendingAudio?.id != id) rememberEdit() },
                     updateAudio = ::updateAudio,
                     clock = projectClock, motion = motion, playhead = projectUs, onZoom = ::zoomBy,
                     navigator = navigator, closeNavigator = { navigator = 0 }, exact = { player.pause(); navigator = 2 },
@@ -3473,8 +3565,14 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                             Text("Original music unavailable. Replace it or remove this track.")
                             TextButton(onClick = { pickMusic(currentAudio.id) }) { Text("Replace audio") }
                         } else key(currentAudio.id, currentAudio.uri) {
-                            AudioControls(tracks, currentAudio, audioNow, audioTotal,
-                                select = { audioId = it }, begin = ::rememberEdit, update = ::updateAudio,
+                            val preparing = currentAudio.id == pendingAudio?.id
+                            if (preparing) {
+                                TextButton(onClick = ::cancelExtraction) { Text("Cancel extraction") }
+                                if (extractionPercent < 0) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else LinearProgressIndicator(progress = { extractionPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            }
+                            AudioControls(visibleTracks, currentAudio, audioNow, audioTotal, preparing,
+                                select = { audioId = it }, begin = { if (!preparing) rememberEdit() }, update = ::updateAudio,
                                 split = {
                                     val halves = currentAudio.cut(audioNow)
                                     rememberEdit()
@@ -3482,7 +3580,7 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
                                     audioId = halves.last().id
                                 }, duplicate = {
                                     rememberEdit()
-                                    val copy = currentAudio.copy(id = java.util.UUID.randomUUID().toString(),
+                                    val copy = currentAudio.copy(id = java.util.UUID.randomUUID().toString(), sourceClipId = null,
                                         name = currentAudio.name + " copy",
                                         start = currentAudio.end(audioTotal).takeIf { it < audioTotal } ?: currentAudio.start)
                                     tracks = tracks + copy

@@ -13,40 +13,50 @@ import androidx.media3.transformer.Effects
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+@UnstableApi
 @Composable
 internal fun AudioTrackPreview(tracks: List<AudioTrackItem>, time: Long, total: Long,
-    playing: Boolean, master: Float) {
+    playing: Boolean, master: Float, scrubbing: Boolean, clock: () -> Long) {
     val context = LocalContext.current
+    // Freeze the set of prepared tracks during a gesture. Never seek every crossed lane.
+    var lastStable by remember { mutableLongStateOf(time) }
+    if (!scrubbing && !playing) SideEffect { lastStable = time }
+    val anchor = if (scrubbing) lastStable else time
+    val readClock by rememberUpdatedState(clock)
     for (item in tracks) {
-        if (item.muted || time < item.start - 400 || time >= item.end(total)) continue
+        if (item.muted || anchor < item.start - 600 || anchor >= item.end(total)) continue
         key(item.id, item.uri) {
-            val audio = remember { ExoPlayer.Builder(context).build().apply {
+            val audio = remember { ExoPlayer.Builder(context).setLoadControl(previewBuffers(audioOnly=true)).build().apply {
                 PlaybackProbe.attach(this, "mix")
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,true).build()
-                setMediaItem(MediaItem.fromUri(item.uri))
+                setMediaItem(MediaItem.fromUri(item.uri),item.from)
                 prepare()
             } }
             DisposableEffect(audio) { onDispose { audio.release() } }
-            val latest by rememberUpdatedState(time)
             val current by rememberUpdatedState(item)
             val level by rememberUpdatedState(master)
-            LaunchedEffect(audio, playing, total, item.start, item.from, item.loop) {
+            LaunchedEffect(audio, playing, scrubbing, total, item.start, item.from, item.loop) {
                 audio.pause()
                 audio.repeatMode = if (item.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                var first = true
+                if (scrubbing || !playing) return@LaunchedEffect
+                val guard = DriftGuard()
                 while (true) {
-                    val local = latest - item.start
+                    val now = readClock()
+                    val local = now - item.start
                     val target = if (item.loop && audio.duration > 0) local.coerceAtLeast(0) % audio.duration
                         else item.from + local.coerceAtLeast(0)
-                    if (PlaybackProbe.enabled && audio.isPlaying) PlaybackProbe.mark("mix drift ${audio.currentPosition-target}")
-                    if (first || abs(audio.currentPosition - target) > (if (playing) 100L else 0L)) {
+                    val delta = audio.currentPosition - target
+                    if (PlaybackProbe.enabled && audio.isPlaying) PlaybackProbe.mark("mix drift $delta")
+                    val active = local >= 0 && now < current.end(total)
+                    if (active && ((!audio.playWhenReady && abs(delta) > 20) ||
+                            (audio.isPlaying && guard.needsSeek(delta, android.os.SystemClock.elapsedRealtime())))) {
                         audio.seekTo(target)
-                        first = false
                     }
-                    audio.volume = level * current.level(local, total)
-                    audio.playWhenReady = playing && local >= 0 && latest < current.end(total)
-                    delay(if (playing) 25L else 90L)
+                    val gain = level * current.level(local, total)
+                    if (audio.volume != gain) audio.volume = gain
+                    if (audio.playWhenReady != active) audio.playWhenReady = active
+                    delay(if (active) 25L else (-local).coerceIn(10L,50L))
                 }
             }
         }
