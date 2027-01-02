@@ -42,3 +42,7 @@ internal fun Clip.canQueuePreview(): Boolean =
         speed == 1f && speedPoints.isEmpty() && transform == VideoTransform() &&
         !followsNull && camera == null && (look == null || look == VideoLook()) && curves.isEmpty() &&
         !chroma.enabled && !backgroundRemoval.enabled && !mask.enabled && shapes.none { it.blend != LayerBlend.Normal }
+
+/** Evaluate only the last valid sample when Media3 has reached a queued cut. */
+internal fun inlineSample(localMs: Long, lengthMs: Long) =
+    localMs.coerceIn(0L,(lengthMs - 1L).coerceAtLeast(0L))

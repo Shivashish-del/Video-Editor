@@ -546,7 +546,11 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
         // The detached lane owns the gain. When source timestamps agree it can use the
         // same audio sink as video, eliminating the second decoder and a second clock.
         val volume = when {
-            inlineAudio != null -> mixGain * inlineAudio.level(audioNow - inlineAudio.start,audioTotal)
+            // ExoPlayer can report the exact old duration for multiple ticks while
+            // the next sink is already primed. A range check at that instant would
+            // send volume zero to the shared decoder and silence buffered samples.
+            inlineAudio != null -> mixGain * inlineAudio.level(
+                inlineSample(audioNow - inlineAudio.start,inlineAudio.length),audioTotal)
             removeOriginalAudio || activeClip?.audioDetached == true -> 0f
             else -> activeClip?.curves.orEmpty().value(EditChannel.ClipVolume,positionMs,activeClip?.volume ?: 1f)
         }
@@ -983,7 +987,8 @@ fun FrameEditorScreen(project: SavedProject, store: ProjectStore, onBack: () -> 
             positionMs = now.coerceIn(clip.startMs,clip.endMs.takeIf { it > clip.startMs } ?: Long.MAX_VALUE)
             if (PlaybackProbe.enabled) PlaybackProbe.mark("clock $positionMs ${previewHold.frameUs}")
             val boundary = if (previewEnd?.first == selected) previewEnd.second else clip.endMs
-            delay(((boundary-now)/rate).toLong().coerceIn(6L,40L))
+            // A queued boundary is driven by onMediaItemTransition, not a polling race.
+            delay(if (player.hasNextMediaItem()) 40L else ((boundary-now)/rate).toLong().coerceIn(6L,40L))
         }
     }
     val unknownLengths = remember(clips) { clips.filter { it.endMs == 0L }.map { it.uri }.distinct() }
