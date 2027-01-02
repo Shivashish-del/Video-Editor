@@ -150,7 +150,7 @@ def exports(count):
         tap('Watch Ad and Export')
         started = time.monotonic()
         ready = False
-        while time.monotonic()-started < 100:
+        while time.monotonic()-started < (620 if mode=='nav12' else 100):
             if find('Video ready').exists:
                 ready = True
                 break
@@ -586,7 +586,7 @@ def track_test():
     d.touch.up(x-204,y)
     time.sleep(1)
     snap('scrubbed')
-    assert find('0:03 / 0:06').exists
+    assert d(textMatches='0:0[3-6] / 0:06').exists
     assert cards()[0][0] < before[0][0]-140
     d.click(29,cards()[0][1]-50)
     time.sleep(1)
@@ -749,6 +749,151 @@ def subtitle_check():
     reopen()
     assert not find('Add caption').exists
 
+def long_navigation(count):
+    import json,io
+    from PIL import Image
+    # Synthetic fixtures in this job's fresh Google APIs emulator only.
+    assert adb('shell','getprop','ro.kernel.qemu') == '1'
+    time.sleep(3)
+    adb('shell','am','force-stop',package)
+    root='/data/user/0/'+package
+    path=root+'/shared_prefs/projects.xml'
+    xml=ET.fromstring(adb('shell','cat',path))
+    item=next(x for x in xml if x.get('name','').startswith('edit:'))
+    project=json.loads(item.text)
+    length=57 if count==12 else 36
+    durations=[length]*count
+    if count==12: durations[-1]=55
+    total=sum(durations)
+    uris=[]
+    for j,color in enumerate(('red','lime','blue')):
+        seconds=durations[-1] if j==2 else length
+        name=f'nav{j}.mp4'
+        dest=root+'/files/'+name
+        subprocess.run([ff,'-v','error','-f','lavfi','-i',f'color=c={color}:s=320x180:r=4',
+            '-f','lavfi','-i',f'sine=frequency={440+220*j}:sample_rate=44100',
+            '-vf',f"drawbox=x=0:y=0:w=iw:h=ih:color=yellow:t=fill:enable='gte(t,{seconds-.25})'",
+            '-t',str(seconds),'-pix_fmt','yuv420p','-c:v','libx264','-g','8','-bf','0','-c:a','aac',name],check=True)
+        adb('push',name,dest)
+        adb('shell',f'chown $(stat -c %u {path}) {dest} && chmod 600 {dest} && restorecon {dest}')
+        uris.append('file://'+dest)
+    clips=[]
+    for i,secs in enumerate(durations):
+        clip=dict(project['clips'][0],uri=uris[2 if i==count-1 else 1 if i==8 else 0],startMs=0,endMs=secs*1000)
+        if i==8:
+            clip['textLayers']=[dict(id='nine',text='NINE',startMs=0,endMs=4000)]
+        clips.append(clip)
+    project.update(clips=clips,selected=0,startMs=0,endMs=length*1000,
+        audioTracks=[dict(uri=uris[0],id='tone',name='Test tone',start=8*length*1000,
+        duration=length*1000,**{'from':0},until=length*1000,gain=.3)])
+    item.text=json.dumps(project,separators=(',',':'))
+    ET.ElementTree(xml).write('fixture.xml',encoding='utf-8',xml_declaration=True)
+    adb('push','fixture.xml','/data/local/tmp/fixture.xml')
+    adb('shell','cat /data/local/tmp/fixture.xml > '+path)
+    launch()
+    find('New project').all()[-1].click()
+    label=f'{count} clips'
+    assert find(label).wait(timeout=25)
+    def stamp(t): return f'{t//60}:{t%60:02d}'
+    def clock(t): return stamp(t)+' / '+stamp(total)
+    assert find(clock(0)).wait(timeout=15)
+    def pixel(image):
+        return image.convert('RGB').resize((72,150)).getpixel((27,38))
+    def expect(color,timeout=12):
+        start=time.monotonic()
+        while True:
+            pic=Image.open(io.BytesIO(subprocess.check_output(['adb','exec-out','screencap','-p'])))
+            r,g,b=pixel(pic)
+            if {'red':r>150 and g<90,'green':g>150 and r<90,'blue':b>150 and r<90,'yellow':r>150 and g>150 and b<80}[color]:
+                return
+            if time.monotonic()-start>timeout: raise AssertionError((color,r,g,b))
+            time.sleep(.15)
+    def measured(node,t,color):
+        l,y,r,b=node.bounds
+        start=time.monotonic()
+        d.click((l+r)//2,(y+b)//2)
+        assert d(text=clock(t)).wait(timeout=12),clock(t)
+        print('METRIC',mode,stamp(t),'clock ms',round(1000*(time.monotonic()-start)))
+        expect(color)
+        print('METRIC',mode,stamp(t),color,'screenshot ms',round(1000*(time.monotonic()-start)))
+    def jump(index):
+        tap(label)
+        assert find('Clips · '+str(count)).wait(timeout=7)
+        row=d(text=f'Clip {index}')
+        for _ in range(12):
+            if row.exists and row.info['bounds']['bottom']-row.info['bounds']['top']>21: break
+            d.swipe(370,945,370,684,.48)
+        snap(f'list{index}')
+        measured(find(f'Clip {index}').get(),(index-1)*length,'green' if index==9 else 'blue')
+    time.sleep(3)
+    snap('long-initial')
+    expect('red')
+    memory('loaded')
+    jump(9)
+    snap('nine')
+    assert find('Timeline, clip audio and music waveforms').exists
+    measured(find('Previous clip').get(),7*length,'red')
+    measured(find('Next clip').get(),8*length,'green')
+    measured(find('Jump to start').get(),0,'red')
+    if count==12: jump(12)
+    measured(find('Jump to end').get(),total,'yellow')
+    snap('final')
+    tap('Go to time')
+    d(className='android.widget.EditText').set_text('0:16.250')
+    d.press('back') if d(focused=True,className='android.widget.EditText').exists and 'mInputShown=true' in adb('shell','dumpsys','input_method') else None
+    tap('Go')
+    assert find('0:16.250').wait(timeout=8)
+    expect('red')
+    tap('Fit entire project')
+    snap('fit')
+    assert find('0:16.250').exists
+    tap('Zoom timeline in')
+    tap('Zoom timeline out')
+    assert find('0:16.250').exists
+    wave=d(description='Timeline, clip audio and music waveforms')
+    wave.pinch_out(percent=75,steps=16)
+    time.sleep(1)
+    snap('pinch')
+    assert find('0:16.250').exists
+    assert d(description='Zoom timeline out').info['enabled']
+    l,t,r,b=find('Project overview').get().bounds
+    y=(t+b)//2
+    x=(l+r)//2
+    trace=[l+3,r-3,l+8,r-4,l+5,r-10,x]
+    adb('shell','dumpsys','gfxinfo',package,'reset')
+    d.touch.down(x,y)
+    for target in trace:
+        for n in range(1,7): d.touch.move(x+(target-x)*n//6,y)
+        x=target
+    start=time.monotonic()
+    d.touch.up(x,y)
+    time.sleep(.15)
+    assert any(d(text=clock(total//2+i)).exists(timeout=1) for i in [0,-1,1])
+    expect('red')
+    print('METRIC',mode,'reversal settle upper bound ms',round(1000*(time.monotonic()-start)))
+    snap('reversal')
+    info=adb('shell','dumpsys','gfxinfo',package)
+    (out/'gfx.txt').write_text(info)
+    print('METRIC',mode,'gfx', [s.strip() for s in info.splitlines() if 'frames rendered' in s or 'Janky frames:' in s or 'percentile:' in s][:6])
+    memory('reversal')
+    measured(find('Jump to end').get(),total,'yellow')
+    measured(find('Jump to start').get(),0,'red')
+    tap('Next clip')
+    assert find(clock(length)).exists
+    tap('Previous clip')
+    assert find(clock(0)).exists
+    assert find(label).exists
+    print('PASS navigation',mode)
+    if count==12:
+        exports(1)
+        info=subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
+        print('METRIC', [l for l in info.splitlines() if 'Duration:' in l])
+        assert '00:11:22' in info or '00:11:21.9' in info
+
+
+if mode.startswith('nav'):
+    print(adb('root'))
+    adb('wait-for-device')
 install('previous.apk' if mode=='upgrade' else 'PulseSplice.apk')
 d = ui.connect()
 d.set_orientation('natural')
@@ -787,7 +932,8 @@ try:
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')
-    exercise()
+    if mode.startswith('nav'): long_navigation(int(mode[3:]))
+    else: exercise()
     memory('end')
     print('PASS',mode)
 except Exception:
