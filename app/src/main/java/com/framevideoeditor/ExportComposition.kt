@@ -41,20 +41,20 @@ internal suspend fun prepareExport(
     val effectKeyframes = settings.effectKeyframes
     val hasOverlays = projectClips.any { clip -> clip.segments().any { clip.videoOverlayWindow(it.layer) != null } }
     val mixedCanvasAspect = if (hasOverlays) size.width.toFloat() / size.height else null
-    var projectTimeUs = 0L
+    val projectClock = ProjectClock(projectClips.map { it.timeMap() })
+    val projectTimeUs = projectClock.total
     val exportOverlays = buildList {
-        projectClips.forEach { clip ->
+        projectClips.forEachIndexed { index, clip ->
             clip.segments().forEach { segment ->
                 val layer = segment.layer
                 val window = clip.videoOverlayWindow(layer)
                 if (window != null) {
-                    val clock = clip.timeMap()
-                    add(ExportOverlay(layer, projectTimeUs + window.offsetUs, window) { offsetUs ->
+                    val clock = projectClock.maps[index]
+                    add(ExportOverlay(layer, projectClock.cuts[index] + window.offsetUs, window) { offsetUs ->
                         layer.at(segment.keys, clip.startMs + clock.sourceAt(offsetUs) / 1_000L)
                     })
                 }
             }
-            projectTimeUs += clip.playbackOffsetUs(clip.length())
         }
     }
     val finalClips = projectClips.map { clip ->
@@ -79,21 +79,26 @@ internal suspend fun prepareExport(
     val videoItems = finalClips.mapIndexed { index, media ->
         currentCoroutineContext().ensureActive()
         val clip = projectClips[index]
-        val clock = clip.timeMap()
+        val clock = projectClock.maps[index]
         val speedProvider = clock.speedProvider()
         val builder = EditedMediaItem.Builder(media).setRemoveAudio(removeOriginalAudio)
         val effects = mutableListOf<androidx.media3.common.Effect>()
         val changesSpeed = clip.speed != 1f || clip.speedPoints.any { it.speed != 1f }
         if (changesSpeed) effects.add(SpeedChangeEffect(speedProvider))
         val exportCurves = clip.curves
-        fun sourceMs(timeUs: Long) = clip.startMs + clock.sourceAt(timeUs) / 1_000L
+        // Media3 timestamps video effects on the composition timeline, including
+        // the durations of all earlier clips. Audio processors receive local time.
+        val clipOrigin = projectClock.cuts[index]
+        fun localUs(timeUs: Long) = (timeUs - clipOrigin).coerceIn(0L,clock.durationUs)
+        fun localSourceMs(local: Long) = clip.startMs + clock.sourceAt(local) / 1_000L
+        fun sourceMs(timeUs: Long) = localSourceMs(localUs(timeUs))
         fun rigAtSource(timeMs: Long, linked: Boolean) =
             if (nullCreated && linked) baseRig.at(exportCurves, timeMs) else LayerRig.Identity
         fun rigAt(timeUs: Long, linked: Boolean) = rigAtSource(sourceMs(timeUs), linked)
         val outputLength = clock.durationUs / 1_000L
         val musicBase = clip.musicGain ?: musicVolume
         if (outputLength > 0) musicSections.add(AudioSection(outputLength, musicBase,
-            exportCurves[EditChannel.MusicVolume].orEmpty()) { sourceMs(it * 1_000L) })
+            exportCurves[EditChannel.MusicVolume].orEmpty()) { localSourceMs(it * 1_000L) })
         // Scale before expensive shader passes and keep every clip on one project canvas.
         effects.add(Presentation.createForHeight(settings.exportResolution))
         if (rotationDegrees != 0) {
@@ -114,6 +119,7 @@ internal suspend fun prepareExport(
                 motionCatalog = motionCatalogGroups(baseLook, exportCurves),
                 outputCatalog = outputCatalogGroups(baseLook, exportCurves)).apply {
                 effectDurationSeconds = outputLength / 1_000f
+                effectClockAt = { localUs(it) / 1_000_000f }
                 lookAt = { timeUs -> baseLook.at(exportCurves, sourceMs(timeUs)) }
                 keyAt = { timeUs -> clip.chroma.at(exportCurves, sourceMs(timeUs)) }
                 removalAt = { timeUs -> clip.backgroundRemoval.at(exportCurves, sourceMs(timeUs)) }
@@ -122,16 +128,17 @@ internal suspend fun prepareExport(
         }
         if (usesTemporalEffects(baseLook, exportCurves)) {
             effects.add(TemporalCatalogEffect().apply {
+                clockAt = ::localUs
                 finishAt = { timeUs -> baseLook.temporalFinish(exportCurves, sourceMs(timeUs)) }
             })
         }
         val windows = projectClips.transitionWindows(index) { offset -> offset * 1_000L }
-        if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows, clock::sourceAt).effects)
+        if (windows.incoming != null || windows.outgoing != null) effects.addAll(TransitionRenderer(windows) { clock.sourceAt(localUs(it)) }.effects)
         effects.add(Presentation.createForWidthAndHeight(size.width, size.height, Presentation.LAYOUT_SCALE_TO_FIT))
         val visualOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         val useBlend = clip.shapes.any { it.blend != LayerBlend.Normal } ||
             stickerTransforms.take(stickerUris.size).any { it.blend != LayerBlend.Normal }
-        fun outputTime(timeMs: Long) = clock.outputAt((timeMs - clip.startMs) * 1_000L)
+        fun outputTime(timeMs: Long) = clipOrigin + clock.outputAt((timeMs - clip.startMs) * 1_000L)
         if (useBlend) {
             val layers = buildList {
                 stickerUris.forEachIndexed { index, uri ->
@@ -248,12 +255,12 @@ internal suspend fun prepareExport(
                 .distinct().mapNotNull { uri -> fillBitmap(uri)?.let { uri to it } }.toMap()
             visualOverlays.add(ShapesOverlay(shapes, images, ::sourceMs))
         }
-        clip.captionOverlay(speedProvider)?.let(visualOverlays::add)
+        clip.captionOverlay(speedProvider, clipOrigin)?.let(visualOverlays::add)
         if (visualOverlays.isNotEmpty()) effects.add(OverlayEffect(visualOverlays))
         val audio = if (removeOriginalAudio) emptyList() else buildList<androidx.media3.common.audio.AudioProcessor> {
             if (changesSpeed) add(SpeedChangingAudioProcessor(speedProvider))
             add(AudioAutomation(clock.durationUs) { timeMs ->
-                if (clip.audioDetached) 0f else exportCurves.value(EditChannel.ClipVolume, sourceMs(timeMs * 1_000L), clip.volume)
+                if (clip.audioDetached) 0f else exportCurves.value(EditChannel.ClipVolume, localSourceMs(timeMs * 1_000L), clip.volume)
             })
         }
         builder.setEffects(Effects(audio, effects)).build()
