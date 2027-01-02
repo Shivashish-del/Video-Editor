@@ -11,14 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: perfRun}
-          - {api: 33, mode: perfLong}
-          - {api: 33, mode: perfShort}
-          - {api: 33, mode: perfCapture}
-          - {api: 33, mode: perfEdit}
-          - {api: 33, mode: perfRender}
-          - {api: 33, mode: perfSafety}
-          - {api: 33, mode: move9}
+          - {api: 33, mode: perfOld}
+          - {api: 33, mode: perfRoute}
+          - {api: 33, mode: perfDup}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
@@ -26,18 +21,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-store-unsigned
-          run-id: 53312540143
+          run-id: ${{ matrix.mode == 'perfOld' && '53308861409' || '53312540143' }}
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 137800944 app-release-unsigned.apk > PulseSplice.apk
-          cat signed.tail >> PulseSplice.apk
-          echo '9172df48d3616daf3ffefe2d6d2f9aa59c36f08c190bb9b6ae5920813959a45e  PulseSplice.apk' | sha256sum -c -
+          if [ "${{ matrix.mode }}" = perfOld ]; then
+            head -c 137784560 app-release-unsigned.apk > PulseSplice.apk
+            cat profile.tail >> PulseSplice.apk
+            echo 'bd40acb9b24067fbb945aed226c91d77ec7901a65c48731a80c53bd2a9960bca  PulseSplice.apk' | sha256sum -c -
+          else
+            head -c 137800944 app-release-unsigned.apk > PulseSplice.apk
+            cat signed.tail >> PulseSplice.apk
+            echo '9172df48d3616daf3ffefe2d6d2f9aa59c36f08c190bb9b6ae5920813959a45e  PulseSplice.apk' | sha256sum -c -
+          fi
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
           mkdir evidence
           if [ "${{ matrix.mode }}" = subtitles ]; then sudo apt-get update -qq && sudo apt-get install -y espeak-ng; fi
           pip install uiautomator2 imageio-ffmpeg pillow numpy
-          if [ "${{ matrix.mode }}" = perfCapture ]; then
+          if [[ "${{ matrix.mode }}" = perf* ]]; then
             curl --retry 3 -fsSL https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-linux-x86_64-v5.2.tar.gz -o monitor.tar.gz
             echo "b5a13b73dd82d39dd2816b68e28c2f1ef8944d116b29b21b7f0ffd4cda174a9d  monitor.tar.gz" | sha256sum -c -
             tar -xzf monitor.tar.gz

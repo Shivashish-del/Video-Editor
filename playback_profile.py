@@ -121,6 +121,45 @@ def run_profile(env):
             np.savetxt(out/(title+'-tone.txt'),freq,fmt='%d')
             print('OUTPUT',title,'ms near each tone',[int(20*sum(abs(freq-hz)<30)) for hz in (440,660,880)])
         snap(title)
+    if mode in ('perfOld','perfRoute','perfDup'):
+        # Hold a single capture session open across both passes. No media-service
+        # dumps or polling during playback. The route exists before player init.
+        tap('Audio')
+        tap('Extract audio')
+        assert d(textContains='Clip 1 · chart0.mp4').exists(timeout=45)
+        back()
+        time.sleep(3)
+        adb('shell','am','force-stop',package)
+        args=['--audio-dup'] if mode=='perfDup' else ['--audio-source=output']
+        rec=subprocess.Popen(['env','SDL_VIDEODRIVER=dummy','scrcpy','--no-window',*args,'--no-video','--no-control',
+            '--no-playback','--audio-codec=flac','--record=monitor.flac'])
+        time.sleep(3)
+        launch()
+        find('New project').all()[-1].click()
+        assert find('3 clips').wait(timeout=20)
+        time.sleep(3)
+        for j in range(2):
+            tap('Jump to start')
+            time.sleep(1)
+            clear()
+            tap('Play')
+            time.sleep(14)
+            assert find('Play').wait(timeout=8)
+            stats('held'+str(j))
+        rec.send_signal(2)
+        rec.wait(timeout=10)
+        pcm=np.frombuffer(subprocess.check_output([ff,'-v','error','-i','monitor.flac','-ac','1','-ar','16000','-f','s16le','-']),dtype='<i2')
+        pcm=pcm[:len(pcm)//320*320].reshape(-1,320)
+        freq=np.argmax(abs(np.fft.rfft(pcm,1600,axis=1)),axis=1)*10
+        levels=np.abs(pcm.astype(float)).max(axis=1)
+        np.savetxt(out/'detached-tone.txt',freq,fmt='%d')
+        np.savetxt(out/'detached-peaks.txt',levels,fmt='%d')
+        for hz in (440,660,880):
+            matches=np.flatnonzero(abs(freq-hz)<30)
+            runs=np.split(matches,np.flatnonzero(np.diff(matches)>2)+1)
+            print('OUTPUT',hz,[(int(r[0]*20),int(r[-1]*20+20)) for r in runs if len(r)>1])
+            assert len(matches)>200
+        return
     if mode=='perfSafety':
         tap('Audio')
         tap('Extract audio')
