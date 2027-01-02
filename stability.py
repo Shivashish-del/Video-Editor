@@ -150,7 +150,7 @@ def exports(count):
         tap('Watch Ad and Export')
         started = time.monotonic()
         ready = False
-        while time.monotonic()-started < (620 if mode=='nav12' else 100):
+        while time.monotonic()-started < (750 if mode.startswith('nav') else 100):
             if find('Video ready').exists:
                 ready = True
                 break
@@ -780,6 +780,8 @@ def long_navigation(count):
     clips=[]
     for i,secs in enumerate(durations):
         clip=dict(project['clips'][0],uri=uris[2 if i==count-1 else 1 if i==8 else 0],startMs=0,endMs=secs*1000)
+        if i==3 and count==12:
+            clip['curves']={'Saturation':[{'time':0,'value':0},{'time':2000,'value':0},{'time':4000,'value':1}]}
         if i==8:
             clip['textLayers']=[dict(id='nine',text='NINE',startMs=0,endMs=4000)]
         clips.append(clip)
@@ -804,7 +806,7 @@ def long_navigation(count):
         while True:
             pic=Image.open(io.BytesIO(subprocess.check_output(['adb','exec-out','screencap','-p'])))
             r,g,b=pixel(pic)
-            if {'red':r>150 and g<90,'green':g>150 and r<90,'blue':b>150 and r<90,'yellow':r>150 and g>150 and b<80}[color]:
+            if {'gray':r>24 and max(r,g,b)-min(r,g,b)<10,'red':r>150 and g<90,'green':g>150 and r<90,'blue':b>150 and r<90,'yellow':r>150 and g>150 and b<80}[color]:
                 return
             if time.monotonic()-start>timeout: raise AssertionError((color,r,g,b))
             time.sleep(.15)
@@ -819,10 +821,13 @@ def long_navigation(count):
     def jump(index):
         tap(label)
         assert find('Clips · '+str(count)).wait(timeout=7)
-        row=d(text=f'Clip {index}')
         for _ in range(12):
-            if row.exists and row.info['bounds']['bottom']-row.info['bounds']['top']>21: break
-            d.swipe(370,945,370,684,.48)
+            time.sleep(.4)
+            rows=[(int(n.get('text')[5:]),list(map(int,re.findall(r'\d+',n.get('bounds'))))) for n in
+                ET.fromstring(d.dump_hierarchy()).iter('node') if re.fullmatch(r'Clip [0-9]+',n.get('text',''))]
+            if any(i==index and box[3]-box[1]>14 for i,box in rows): break
+            up=not rows or rows[0][0]<index
+            d.swipe(370,900 if up else 730,370,730 if up else 900,.5)
         snap(f'list{index}')
         measured(find(f'Clip {index}').get(),(index-1)*length,'green' if index==9 else 'blue')
     time.sleep(3)
@@ -831,6 +836,7 @@ def long_navigation(count):
     memory('loaded')
     jump(9)
     snap('nine')
+    assert find('NINE').exists
     assert find('Timeline, clip audio and music waveforms').exists
     measured(find('Previous clip').get(),7*length,'red')
     measured(find('Next clip').get(),8*length,'green')
@@ -859,7 +865,8 @@ def long_navigation(count):
     l,t,r,b=find('Project overview').get().bounds
     y=(t+b)//2
     x=(l+r)//2
-    trace=[l+3,r-3,l+8,r-4,l+5,r-10,x]
+    trace=[l+3,r-3,l+8,r-4,l+5,r-10,x+9]
+    expected=int(total*(trace[-1]-l)/(r-l))
     adb('shell','dumpsys','gfxinfo',package,'reset')
     d.touch.down(x,y)
     for target in trace:
@@ -868,7 +875,7 @@ def long_navigation(count):
     start=time.monotonic()
     d.touch.up(x,y)
     time.sleep(.15)
-    assert any(d(text=clock(total//2+i)).exists(timeout=1) for i in [0,-1,1])
+    assert any(d(text=clock(expected+i)).exists(timeout=1) for i in [0,-1,1])
     expect('red')
     print('METRIC',mode,'reversal settle upper bound ms',round(1000*(time.monotonic()-start)))
     snap('reversal')
@@ -883,12 +890,73 @@ def long_navigation(count):
     tap('Previous clip')
     assert find(clock(0)).exists
     assert find(label).exists
-    print('PASS navigation',mode)
     if count==12:
+        # Sample the video surface during a separate scrub (after gfxinfo).
+        from concurrent.futures import ThreadPoolExecutor
+        def observe():
+            pixels=[]
+            for _ in range(14):
+                data=subprocess.check_output(['adb','exec-out','screencap','-p'])
+                pixels.append(pixel(Image.open(io.BytesIO(data))))
+            return pixels
+        with ThreadPoolExecutor(1) as pool:
+            frames=pool.submit(observe)
+            d.touch.down(l+5,y)
+            for target in [r-5,l+10,r-25,l+55,r-65,l+2]:
+                d.touch.move(target,y)
+                time.sleep(.27)
+            d.touch.up(l+2,y)
+            pixels=frames.result()
+            print('METRIC preview samples',pixels,'dark',sum(max(px)<25 for px in pixels))
+        expect('red')
+        # Cross a cut from a plain clip into one with a separate URI, audio and text.
+        def seek_to(time_string):
+            tap('Go to time')
+            d(className='android.widget.EditText').set_text(time_string)
+            if 'mInputShown=true' in adb('shell','dumpsys','input_method'): d.press('back')
+            tap('Go')
+        seek_to('7:34.000')
+        expect('red')
+        tap('Play')
+        assert d(text='NINE').wait(timeout=15)
+        expect('green')
+        tap('Pause')
+        snap('played-cut')
+        seek_to('2:51.000')
+        expect('gray')
+        snap('saturation-zero')
+        seek_to('2:56.000')
+        expect('red')
+        snap('saturation-one')
+        measured(find('Next clip').get(),228,'red')
+    print('PASS navigation',mode)
+    if count>=12:
         exports(1)
         info=subprocess.run([ff,'-i','check.mp4'],capture_output=True,text=True).stderr
         print('METRIC', [l for l in info.splitlines() if 'Duration:' in l])
-        assert '00:11:22' in info or '00:11:21.9' in info
+        def sample_at(seconds):
+            return list(subprocess.check_output([ff,'-v','error','-ss',str(seconds),'-i','check.mp4',
+                '-frames:v','1','-vf','crop=16:16:40:40,scale=1:1,format=rgb24','-f','rawvideo','-']))
+        tail=subprocess.check_output([ff,'-v','error','-sseof','-2','-i','check.mp4',
+            '-vf','crop=16:16:40:40,scale=1:1,format=rgb24','-vsync','0','-f','rawvideo','-'])
+        colors=[sample_at(at) for at in (1,length*8+1,total-3)]+[list(tail[-3:])]
+        print('METRIC decoded RGB',colors)
+        assert colors[0][0]>160 and colors[1][1]>160 and colors[2][2]>160 and min(colors[3][:2])>160
+        if count==12:
+            gray=sample_at(length*3+1)
+            assert gray[0]>24 and max(gray)-min(gray)<10,gray
+            assert sample_at(length*3+5)[0]>160
+            print('METRIC animated saturation',gray,sample_at(length*3+5))
+        import array,cmath
+        samples=array.array('h',subprocess.check_output([ff,'-v','error','-ss',str(length*8+2),'-i','check.mp4',
+            '-t','1','-ac','1','-ar','16000','-f','s16le','-']))
+        levels=[round(abs(sum(v*cmath.exp(-2j*cmath.pi*hz*i/16000) for i,v in enumerate(samples)))/len(samples))
+            for hz in (440,660)]
+        print('METRIC decoded audio A1 and original',levels)
+        assert min(levels)>80
+        if count==12: assert '00:11:22' in info or '00:11:21.9' in info
+        if count==50: assert '00:30:00' in info or '00:29:59.9' in info
+        if count==100: assert '01:00:00' in info or '00:59:59.9' in info
 
 
 if mode.startswith('nav'):
