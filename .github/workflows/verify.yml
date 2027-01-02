@@ -11,11 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 33, mode: nav12}
-          - {api: 33, mode: nav50}
-          - {api: 33, mode: nav100}
-          - {api: 33, mode: track7}
-          - {api: 33, mode: extract7}
+          - {api: 33, mode: move9}
+          - {api: 33, mode: edge9}
+          - {api: 33, mode: stability9}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
@@ -23,13 +21,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PulseSplice-store-unsigned
-          run-id: 53263664789
+          run-id: 53295987665
           github-token: ${{ github.token }}
       - name: Validate signed package
         run: |
-          head -c 137768172 app-release-unsigned.apk > PulseSplice.apk
+          head -c 137784556 app-release-unsigned.apk > PulseSplice.apk
           cat signed.tail >> PulseSplice.apk
-          echo '66b3bbf88de939cbb304dc01b00a16dd4f79d21e9721b70dea5f45dd70a58219  PulseSplice.apk' | sha256sum -c -
+          echo 'cb75afb6c63f070fc370b21f0b72c7d842c1d0e7d8b2481924847a2083e123fd  PulseSplice.apk' | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs PulseSplice.apk | grep -F 'certificate SHA-256 digest: 5f5c3c36393186cdf6c67187b8145afe4e2337ddcdd4c860ab4ec6e33af95a65'
           mkdir evidence
           if [ "${{ matrix.mode }}" = subtitles ]; then sudo apt-get update -qq && sudo apt-get install -y espeak-ng; fi

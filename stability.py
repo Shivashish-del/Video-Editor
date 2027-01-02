@@ -978,7 +978,176 @@ def long_navigation(count):
     if preview_failure: raise preview_failure
 
 
-if mode.startswith('nav'):
+def reorder_checks(count):
+    import json,io
+    from PIL import Image
+    assert adb('shell','getprop','ro.kernel.qemu') == '1'
+    time.sleep(2)
+    adb('shell','am','force-stop',package)
+    root='/data/user/0/'+package
+    path=root+'/shared_prefs/projects.xml'
+    def read():
+        return ET.fromstring(adb('shell','cat',path))
+    xml=read()
+    def saved(xml):
+        return next(x for x in xml if x.get('name','').startswith('edit:'))
+    item=saved(xml)
+    project=json.loads(item.text)
+    uris=[]
+    for j,color in enumerate(('red','lime','blue')):
+        name=f'clip{j}.mp4'
+        dest=root+'/files/'+name
+        subprocess.run([ff,'-v','error','-f','lavfi','-i',f'color=c={color}:s=320x180:r=10',
+            '-f','lavfi','-i',f'sine=frequency={440+220*j}:sample_rate=44100',
+            '-t','3' if count==5 else '61','-pix_fmt','yuv420p','-c:v','libx264','-g','10','-bf','0','-c:a','aac',name],check=True)
+        adb('push',name,dest)
+        adb('shell',f'chown $(stat -c %u {path}) {dest} && chmod 600 {dest} && restorecon {dest}')
+        uris.append('file://'+dest)
+    original='ABCDEFGHIJKL'[:count]
+    clips=[]
+    for i,id in enumerate(original):
+        duration=3000 if count==5 else 61000 if i==11 else 57000
+        clip=dict(project['clips'][0],clipId=id,uri=uris[i%3],startMs=0,endMs=duration)
+        if i==0 and count==5:
+            clip.update(audioDetached=True,textLayers=[dict(id='letter',text='A-TEXT',startMs=0,endMs=1800)],
+                     captions=[dict(id='cue1',text='A-CAP',startMs=0,endMs=2200)],
+                     videoOverlay=dict(uri=uris[2],durationMs=2000,aspect=1.777,startMs=0,x=.75,y=.5))
+        clips.append(clip)
+    tracks=[dict(id='mix',name='Independent',uri=uris[1],duration=3000,start=1250,**{'from':0},until=3000)]
+    if count==5:
+        tracks.append(dict(id='linked',sourceClipId='A',name='Clip 1 · source.m4a',uri=uris[0],
+                           duration=3000,start=0,**{'from':0},until=3000))
+    project.update(clips=clips,selected=0,startMs=0,endMs=clips[0]['endMs'],audioTracks=tracks)
+    item.text=json.dumps(project,separators=(',',':'))
+    ET.ElementTree(xml).write('fixture.xml',encoding='utf-8',xml_declaration=True)
+    adb('push','fixture.xml','/data/local/tmp/fixture.xml')
+    adb('shell','cat /data/local/tmp/fixture.xml > '+path)
+    launch()
+    find('New project').all()[-1].click()
+    assert find(f'{count} clips').wait(timeout=25)
+    time.sleep(2)
+    def check(order,selected=None):
+        time.sleep(1.4)
+        state=json.loads(saved(read()).text)
+        actual=''.join(c['clipId'] for c in state['clips'])
+        print('METRIC order',actual,'selected',actual[state['selected']])
+        assert actual==order,(order,actual)
+        if selected is not None: assert actual[state['selected']]==selected
+        assert [(c['uri'],c['startMs'],c['endMs']) for c in state['clips']]==[(clips[original.index(c)]['uri'],0,clips[original.index(c)]['endMs']) for c in order]
+        assert state['audioTracks'][0]['start']==1250
+        if count==5:
+            a=state['clips'][order.index('A')]
+            assert a['captions'][0]['id']=='cue1' and a['textLayers'][0]['text']=='A-TEXT'
+            assert a['videoOverlay']['uri']==uris[2] and a['audioDetached']
+            assert state['audioTracks'][1]['start']==order.index('A')*3000
+        assert find('Play').exists
+    def lane():
+        l,t,r,b=find('Video track').get().bounds
+        return l,r,(t+b)//2
+    def drag(origin,dest,where,edge=False,cancel=False):
+        l,r,y=lane()
+        x=round(l+(r-l)*origin)
+        target=round(l+(r-l)*dest)
+        d.touch.down(x,y)
+        try:
+            time.sleep(.57)
+            assert d(textStartsWith='Moving clip').exists(timeout=3)
+            for i in range(1,11):
+                d.touch.move(x+(target-x)*i//10,y)
+                time.sleep(.033)
+            if edge:
+                assert d(text=where).wait(timeout=10),where
+            if cancel:
+                y-=210
+                d.touch.move(target,y)
+                assert d(text='Release to cancel').wait(timeout=3)
+            else:
+                assert d(text=where).wait(timeout=3),where
+                assert d(descriptionStartsWith='Insert at position').exists
+            snap('held-'+where.replace(' ','-')+('-cancel' if cancel else ''))
+        finally:
+            d.touch.up(target,y)
+        time.sleep(.6)
+    def exact(stamp):
+        tap('Go to time')
+        d(className='android.widget.EditText').set_text(stamp)
+        if 'mInputShown=true' in adb('shell','dumpsys','input_method'): d.press('back')
+        tap('Go')
+        assert find(stamp).wait(timeout=7)
+    snap('start')
+    if mode=='stability9':
+        exact('6:38.000')
+        l,r,y=lane()
+        d.click((l+r)//2-90,y)
+        assert find('Extract audio').wait(timeout=10)
+        assert find('6:38.000').exists
+        snap('selected')
+        l,t,r,b=find('Project overview').get().bounds
+        d.swipe(r-7,(t+b)//2,r-6,(t+b)//2-100,.48)
+        time.sleep(1.3)
+        assert find('6:38.000').exists
+        check(original,'G')
+        l,r,y=lane()
+        x=(l+r)//2-85
+        d.touch.down(x,y)
+        for i in range(1,17):
+            d.touch.move(x-7*i,y)
+            time.sleep(.048)
+        time.sleep(.2)
+        d.touch.up(x-112,y)
+        time.sleep(1.5)
+        snap('panned')
+        clock=d(textMatches=r'6:4[34][.][0-9]{3}').get_text(timeout=4)
+        check(original,'H')
+        assert find(clock).exists
+        time.sleep(3)
+        assert find(clock).exists
+        print('PASS stable selection, vertical overview scroll, ordinary swipe',clock)
+        return
+    if mode=='edge9':
+        tap('Zoom timeline out')
+        tap('Zoom timeline out')
+        drag(.62,.995,'Moving clip 1 to 12',True)
+        check(original[1:]+'A','A')
+        drag(.62,.005,'Moving clip 12 to 1',True)
+        check(original,'A')
+        print('PASS both edge scroll directions and end slots')
+        return
+    tap('Fit entire project')
+    exact('0:01.250')
+    drag(.1,.6,'Moving clip 1 to 3',cancel=True)
+    check(original,'A')
+    assert find('0:01.250').exists
+    drag(.1,.6,'Moving clip 1 to 3')
+    check('BCADE','A')
+    assert find('0:07.250').exists
+    tap('Undo')
+    check(original,'A')
+    assert find('0:01.250').exists
+    tap('Redo')
+    check('BCADE','A')
+    assert find('0:07.250').exists
+    drag(.9,.009,'Moving clip 5 to 1')
+    check('EBCAD','A')
+    drag(.9,.2,'Moving clip 5 to 2')
+    check('EDBCA','A')
+    print('PASS cancel, first to middle, last to first, long move, undo/redo, sound, overlay and captions')
+    reopen()
+    check('EDBCA','A')
+    tap('Jump to start')
+    time.sleep(1)
+    tap('Play')
+    for i,expected in enumerate([1,0,1,2,0]):
+        assert d(text='0:%02d / 0:15'%(3*i+1)).wait(timeout=12)
+        frame=Image.open(io.BytesIO(subprocess.check_output(['adb','exec-out','screencap','-p'])))
+        frame.save(out/f'play-{i}.png')
+        pixel=frame.convert('RGB').getpixel((132,390))
+        print('METRIC playback',i,pixel)
+        assert pixel[expected]>150 and sum(pixel)-pixel[expected]<140,pixel
+    print('PASS playback after reopen E-D-B-C-A')
+
+
+if mode.startswith('nav') or mode.endswith('9'):
     print(adb('root'))
     adb('wait-for-device')
 install('previous.apk' if mode=='upgrade' else 'PulseSplice.apk')
@@ -1019,7 +1188,8 @@ try:
     adb('shell','svc','wifi','disable')
     adb('shell','svc','data','disable')
     adb('shell','cmd','connectivity','airplane-mode','enable')
-    if mode.startswith('nav'): long_navigation(int(mode[3:]))
+    if mode.endswith('9'): reorder_checks(5 if mode=='move9' else 12)
+    elif mode.startswith('nav'): long_navigation(int(mode[3:]))
     else: exercise()
     memory('end')
     print('PASS',mode)
